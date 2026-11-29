@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""`MaaRM_Advance` 的区域裁剪与坐标映射回归锁。
+"""`MaaRM_Advance` 的 zone 接缝回归锁。
 
-裁剪是 CPU 治理的主要收益：只把 `zone` 裁出来送文本检测，命中框再映射回整帧
-归一化。坐标语义一旦错位，点击会落到错误位置，所以这里锁三件事：
-检测输入只含区域、映射后的框与整帧口径一致、退化区域回落到整帧。
+裁剪与框映射已收进引擎件 `RapidOcrEngine.recognize_blocks_in`（语义锁见
+`test_core_ocr.py`）；本文件锁的是 advance 对该引擎件的**接缝**——zone 参数
+归一后原样下传、引擎不可用的告警降级、块仍按 zone 边界筛选后才点击。
 """
 from __future__ import annotations
 
@@ -19,12 +19,12 @@ W, H = 1280, 720
 
 
 class _FakeEngine:
-    def __init__(self, blocks: list[OcrBlock]) -> None:
+    def __init__(self, blocks) -> None:
         self.blocks = blocks
-        self.seen: list[tuple[int, ...]] = []
+        self.seen = []
 
-    def recognize_blocks(self, img, *, min_score=0.5):
-        self.seen.append(img.shape)
+    def recognize_blocks_in(self, img, zone, *, min_score=0.5):
+        self.seen.append((zone, min_score))
         return self.blocks
 
 
@@ -44,43 +44,55 @@ def _graph():
     return g
 
 
-def test_detects_only_zone_and_maps_box_back(monkeypatch) -> None:
-    """默认 zone = 下半屏：检测输入高 396，框映射回整帧后 y 带 0.45 偏移。"""
-    monkeypatch.setattr(advance, "_ENGINE",
-                        _FakeEngine([OcrBlock("继续", (0.2, 0.1, 0.4, 0.2))]))
-    rec = advance.AdvanceRecognizer(_graph())
-
-    res = rec.analyze(None, _argv())
-
-    assert advance._ENGINE.seen == [(396, W, 3)]
-    assert res.box is not None
-    bx, by, bw, bh = res.box
-    assert abs(bx - 0.2 * W) < 1
-    assert abs(by - (0.45 + 0.1 * 0.55) * H) < 1
-    assert abs(bw - 0.2 * W) < 1
-    assert abs(bh - 0.1 * 0.55 * H) < 1
-    assert res.detail["word"] == "继续"
+def _recognizer(monkeypatch, blocks):
+    fake = _FakeEngine(blocks)
+    monkeypatch.setattr(advance, "get_det_engine", lambda: fake)
+    return fake, advance.AdvanceRecognizer(_graph())
 
 
-def test_degenerate_zone_falls_back_to_full_frame(monkeypatch) -> None:
-    """区域裁到小于最小边长时退回整帧；zone 过滤仍照常生效。"""
-    monkeypatch.setattr(advance, "_ENGINE",
-                        _FakeEngine([OcrBlock("继续", (0.1, 0.2, 0.2, 0.3))]))
-    rec = advance.AdvanceRecognizer(_graph())
-
-    res = rec.analyze(None, _argv({"zone": [0.5, 0.5, 0.5001, 0.5001]}))
-
-    assert advance._ENGINE.seen == [(H, W, 3)]      # 检测输入退回整帧
-    assert res.box is None                         # 但块在 zone 外，仍不点
-
-
-def test_inverted_zone_is_normalized(monkeypatch) -> None:
-    """zone 左上/右下写反也能用（参数容错，不静默失效）。"""
-    monkeypatch.setattr(advance, "_ENGINE",
-                        _FakeEngine([OcrBlock("继续", (0.1, 0.1, 0.2, 0.2))]))
-    rec = advance.AdvanceRecognizer(_graph())
+def test_zone_param_is_normalized_and_passed_to_engine(monkeypatch) -> None:
+    """zone 写反时归一后下传引擎；命中框按整帧口径交给框架（offset 已由引擎算入）。"""
+    fake, rec = _recognizer(monkeypatch, [OcrBlock("继续", (0.2, 0.6, 0.4, 0.7))])
 
     res = rec.analyze(None, _argv({"zone": [1.0, 1.0, 0.0, 0.0]}))
 
-    assert advance._ENGINE.seen == [(H, W, 3)]
+    assert fake.seen == [((0.0, 0.0, 1.0, 1.0), 0.5)]
     assert res.box is not None
+    bx, by, bw, bh = res.box
+    assert abs(bx - 0.2 * W) < 1
+    assert abs(by - 0.6 * H) < 1
+    assert abs(bw - 0.2 * W) < 1
+    assert abs(bh - 0.1 * H) < 1
+    assert res.detail["word"] == "继续"
+
+
+def test_default_zone_is_lower_half(monkeypatch) -> None:
+    """缺省 zone = 下半屏（顶部 HUD 不进检测区）。"""
+    fake, rec = _recognizer(monkeypatch, [])
+    rec.analyze(None, _argv())
+    assert fake.seen == [((0.0, 0.45, 1.0, 1.0), 0.5)]
+
+
+def test_block_outside_zone_is_not_clicked(monkeypatch) -> None:
+    """块在 zone 边界外（如顶部 HUD 的「领取」）不得成为候选。"""
+    _, rec = _recognizer(monkeypatch, [OcrBlock("领取", (0.75, 0.10, 0.80, 0.14))])
+
+    res = rec.analyze(None, _argv())
+
+    assert res.box is None
+    assert res.detail["blocks"] == 1
+
+
+def test_engine_unavailable_degrades_with_edge_warning(monkeypatch) -> None:
+    """引擎不可用按 ocr_unavailable 降级，且告警按边沿只记一次。"""
+    fake, rec = _recognizer(monkeypatch, None)
+    g = rec._graph
+
+    first = rec.analyze(None, _argv())
+    second = rec.analyze(None, _argv())
+
+    assert fake.seen == [((0.0, 0.45, 1.0, 1.0), 0.5)] * 2
+    assert first.box is None and first.detail == {"error": "ocr_unavailable"}
+    assert second.box is None
+    warns = [c for c in g._log.call_args_list if c.args[1] == "WARNING"]
+    assert len(warns) == 1, "引擎不可用告警必须按边沿去重"

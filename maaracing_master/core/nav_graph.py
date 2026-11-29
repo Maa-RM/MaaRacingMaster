@@ -4,8 +4,9 @@
 
 设计只有三条：
   1. 地图（节点/边/阈值/ROI）写在 pipeline JSON 里，不写在 Python 里；
-  2. 框架负责跑图循环（截图-识别-动作-走边-超时重试），我们只提供两个桥：
+  2. 框架负责跑图循环（截图-识别-动作-走边-超时重试），我们只提供识别与动作桥：
        MaaRM_Template  识别：在宿主帧上找模板，把命中框交给框架
+       MaaRM_Ocr       识别：roi 内 OCR 分块按文案取块（透明底/换肤锚点用）
        MaaRM_Click     动作：把命中框中心交给 core.clicker.Clicker（自动按
                      click_mode 分派 前台鼠标 / 后台手柄导航+A / 意图不确认）
   3. 目标坐标永远来自识别框，不来自代码里写死的百分比。
@@ -53,9 +54,14 @@ from maa.controller import CustomController
 from maa.resource import Resource
 from maa.tasker import Tasker
 
-from maaracing_master.core.advance import AdvanceRecognizer, RECOGNIZER_NAME as ADVANCE_NAME
+from maaracing_master.core.advance import (
+    AdvanceRecognizer,
+    RECOGNIZER_NAME as ADVANCE_NAME,
+    normalize_text,
+)
 from maaracing_master.core.clicker import Clicker
 from maaracing_master.core.logger import logger
+from maaracing_master.core.ocr import clamp_zone, get_det_engine
 from maaracing_master.core.pipeline_logger import PipelineLogger
 from maaracing_master.core.window_utils import is_foreground
 from maaracing_master.core.template_match import (
@@ -142,6 +148,8 @@ def _wait_job_settled(job, timeout_s: float | None = None) -> bool:
 
 
 RECOGNIZER_NAME = "MaaRM_Template"
+OCR_RECOGNIZER_NAME = "MaaRM_Ocr"
+COLOR_RECOGNIZER_NAME = "MaaRM_ColorMatch"
 ACTION_NAME = "MaaRM_Click"
 
 
@@ -293,6 +301,224 @@ class TemplateRecognizer(CustomRecognition):
             # 内部匹配全程 (x1,y1,x2,y2)，只在框架边界转换。
             box=(box[0], box[1], box[2] - box[0], box[3] - box[1]),
             detail={"template": hit_name, "score": round(score, 3), "name": argv.node_name})
+
+
+def pick_expected_block(blocks, expected: list[str]):
+    """按 expected 文案挑块：归一化后「包含」即命中，表序优先、同序取大块。
+
+    与 advance.pick_block 的分工：那边是「未知页面找推进按钮」（白/黑名单 + 区域 +
+    面积全套误点防护）；这边是「已知文案定位」（调用方用紧 roi 保证不串字，判定
+    只剩文案匹配）。抽成纯函数同理——选择规则必须可单测锁住。
+
+    返回 OcrBlock 或 None；expected 空表返回 None（无依据不命中）。
+    """
+    wanted = [normalize_text(w) for w in expected if normalize_text(w)]
+    if not wanted:
+        return None
+    best = None
+    for block in blocks:
+        text = normalize_text(block.text)
+        if not text:
+            continue
+        rank = next((i for i, w in enumerate(wanted) if w in text), None)
+        if rank is None:
+            continue
+        x1, y1, x2, y2 = block.rect
+        area = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+        key = (rank, -area)
+        if best is None or key < best[0]:
+            best = (key, block)
+    return None if best is None else best[1]
+
+
+class OcrRecognizer(CustomRecognition):
+    """OCR 定位桥：`MaaRM_Ocr` 的实现——roi 内 det 分块 + 按文案取块。
+
+    用途：透明底/换肤背景上模板匹配脆的锚点（如大厅底栏「经营」按钮）改走文案
+    定位。OCR 本来就分块且每块带位置，所以只有一条路径：条带内 det 出所有文字块、
+    按 expected 选中目标块、点击其框；rec-only（整条读串）形态不进桥。
+
+    节点参数（契约见 tools/pipeline/schema/custom.recognition.schema.json）：
+        expected   ["经营"]     命中文案（块文本归一化后包含任一即命中，表序优先）
+        roi        [x0,y0,x1,y1] 归一化搜索条带。**必须收紧到目标文字**：宽条带
+                   会把相邻按钮串进同一块（实测「经营」条带稍宽即读成「色经」）
+        min_score  0.5          文字置信度下限
+
+    帧源与识别框语义同 MaaRM_Template（argv.image 注入帧 / MaaFW rect=(x,y,w,h)）。
+    """
+
+    def __init__(self, graph: "NavGraph"):
+        super().__init__()
+        self._graph = graph
+        # 「引擎不可用」与「文案未命中」都要按边沿记录：常驻图里没命中的节点
+        # 每轮都会重试，逐轮打就是稳态重复（与 TemplateRecognizer._miss_nodes 同款）。
+        self._miss_edges: set[str] = set()
+
+    def analyze(self, context, argv):
+        p = _parse(argv.custom_recognition_param)
+        expected = [w for w in (p.get("expected") or []) if isinstance(w, str) and w]
+        if not expected:
+            self._graph._log(f"[v4] 节点「{argv.node_name}」MaaRM_Ocr 无 expected，"
+                             "判为识别失败", "ERROR")
+            return self.AnalyzeResult(box=None, detail={"error": "无识别依据"})
+        frame = getattr(argv, "image", None)
+        if frame is None:
+            frame = self._graph.frame()
+        if frame is None:
+            return self.AnalyzeResult(box=None, detail={"error": "截图失败"})
+        # 注入帧为 BGR（框架契约），OCR 引擎入口收 RGB（见 core/image_io 通道序）；
+        # _last_frame 同步更新，动作桥（MaaRM_Click）据此换算框中心。
+        import cv2
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        self._graph._last_frame = frame
+        H, W = rgb.shape[:2]
+        if H <= 0 or W <= 0:
+            return self.AnalyzeResult(box=None, detail={"error": "帧尺寸非法"})
+
+        zone = clamp_zone(p.get("roi") or (0.0, 0.0, 1.0, 1.0))
+        blocks = get_det_engine().recognize_blocks_in(
+            rgb, zone, min_score=float(p.get("min_score", 0.5)))
+        name = argv.node_name
+        if blocks is None:
+            if name not in self._miss_edges:
+                self._miss_edges.add(name)
+                self._graph._log(f"[v4] 「{name}」OCR 定位不可用（引擎未就绪），"
+                                 "本次不命中", "WARNING")
+            return self.AnalyzeResult(box=None, detail={"error": "ocr_unavailable"})
+
+        hit = pick_expected_block(blocks, expected)
+        if hit is None:
+            if name not in self._miss_edges:
+                self._miss_edges.add(name)
+                self._graph._log(f"[v4] 「{name}」OCR 定位未命中（检出 {len(blocks)} 块，"
+                                 f"无「{expected[0]}」）", "DEBUG")
+            return self.AnalyzeResult(box=None, detail={"blocks": len(blocks)})
+        self._miss_edges.discard(name)
+
+        x1, y1, x2, y2 = hit.rect
+        self._graph._publish_nav(name, phase="hit", template=f"ocr:{hit.text}",
+                                 score=1.0, box=(x1, y1, x2, y2))
+        self._graph._log(f"[v4] 「{name}」OCR 定位：命中「{hit.text}」"
+                         f"@({(x1 + x2) / 2:.2f},{(y1 + y2) / 2:.2f})", "DEBUG")
+        return self.AnalyzeResult(
+            # MaaFW rect 契约 = (x, y, w, h)
+            box=(x1 * W, y1 * H, (x2 - x1) * W, (y2 - y1) * H),
+            detail={"text": hit.text, "expected": expected[0], "name": name})
+
+
+def color_match_block(frame_bgr, roi, lower, upper, *, method=40, connected=True):
+    """HSV 区间取块（`MaaRM_ColorMatch` 的内核，纯函数可单测）。
+
+    语义对齐框架原生 ColorMatch（maafw 5.12.3 `ColorMatcher`）：method 直传
+    `cv::cvtColor`（40 = COLOR_BGR2HSV，H 0-179）；lower/upper 成对走 `inRange`；
+    connected=true 按连通域取块（count = 块包围盒内前景像素数，对齐
+    `count_non_zero_with_connected`），false 数 roi 全体前景（count 总数、
+    box 全域包围盒，对齐 `count_non_zero`）。多区间取掩码并集（框架按区间
+    各出结果再合并，对单块窗口语义等价）。
+
+    返回 (box, count)，box 为全帧像素 (x, y, w, h)；无前景像素返回 None。
+    阈值过滤（count 下限）由调用方做——与框架一致，过滤属结果挑选而非取块。
+    """
+    import cv2
+    import numpy as np
+
+    fh, fw = frame_bgr.shape[:2]
+    rx, ry, rw, rh = roi
+    x0, y0 = max(0, int(rx)), max(0, int(ry))
+    x1, y1 = min(fw, int(rx + rw)), min(fh, int(ry + rh))
+    if x1 - x0 <= 0 or y1 - y0 <= 0:
+        return None
+    color = cv2.cvtColor(frame_bgr[y0:y1, x0:x1], method)
+    mask = None
+    for lo, hi in zip(lower, upper):
+        m = cv2.inRange(color, np.array(lo, dtype=np.uint8), np.array(hi, dtype=np.uint8))
+        mask = m if mask is None else cv2.bitwise_or(mask, m)
+    if mask is None:      # 区间为空（lower/upper 无配对）时无前景可取
+        return None
+    if connected:
+        n, _labels, stats, _cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        best = None  # (count, x, y, w, h)：取像素数最大块，平手取最左
+        for i in range(1, n):
+            bx, by, bw, bh, _area = stats[i]
+            count = int(cv2.countNonZero(mask[by:by + bh, bx:bx + bw]))
+            if best is None or (count, -bx) > (best[0], -best[1]):
+                best = (count, bx, by, bw, bh)
+        if best is None:
+            return None
+        count, bx, by, bw, bh = best
+        return ((x0 + bx, y0 + by, bw, bh), count)
+    count = int(cv2.countNonZero(mask))
+    if count == 0:
+        return None
+    bx, by, bw, bh = cv2.boundingRect(mask)
+    return ((x0 + bx, y0 + by, bw, bh), count)
+
+
+class ColorMatchRecognizer(CustomRecognition):
+    """颜色取块桥：`MaaRM_ColorMatch` 的实现——HSV 区间内按连通/总数取块。
+
+    为什么不是原生 ColorMatch：仓库几何统一「归一化角形式」（truth 对一切
+    rect/roi 键强制 [0,1] 且 x1<x2），而原生识别器的 roi 是像素 (x,y,w,h) 形，
+    进不了真源。本桥把归一化 rect 转像素后走同一套 inRange/连通域语义
+    （见 `color_match_block`）。
+
+    节点参数（契约见 tools/pipeline/schema/custom.recognition.schema.json）：
+        rect       [x0,y0,x1,y1] 归一化搜索区（收紧到目标色块）
+        lower      [[h,s,v], ...] HSV 下限（多区间成对）
+        upper      [[h,s,v], ...] HSV 上限
+        method     40 = COLOR_BGR2HSV（缺省）
+        connected  true = 取像素数最大的连通块（缺省 true）
+        count      命中下限：块（或总数）像素数 ≥ count 才算命中（缺省 1）
+
+    帧源同 MaaRM_Template；命中框 = 取块包围盒（MaaFW rect 契约），点击即框中心。
+    """
+
+    def __init__(self, graph: "NavGraph"):
+        super().__init__()
+        self._graph = graph
+        # 未命中按边沿记录，同 OcrRecognizer：常驻图 miss 节点逐轮重试，不逐轮刷。
+        self._miss_edges: set[str] = set()
+
+    def analyze(self, context, argv):
+        p = _parse(argv.custom_recognition_param)
+        lower = [r for r in (p.get("lower") or []) if isinstance(r, list)]
+        upper = [r for r in (p.get("upper") or []) if isinstance(r, list)]
+        if (not lower or len(lower) != len(upper)
+                or any(len(r) < 3 for r in lower + upper)):
+            self._graph._log(f"[v4] 节点「{argv.node_name}」MaaRM_ColorMatch 缺 "
+                             "lower/upper 或区间不成对，判为识别失败", "ERROR")
+            return self.AnalyzeResult(box=None, detail={"error": "无识别依据"})
+        frame = getattr(argv, "image", None)
+        if frame is None:
+            frame = self._graph.frame()
+        if frame is None:
+            return self.AnalyzeResult(box=None, detail={"error": "截图失败"})
+        self._graph._last_frame = frame
+        H, W = frame.shape[:2]
+        x1, y1, x2, y2 = p.get("rect") or (0.0, 0.0, 1.0, 1.0)
+        roi_px = (int(x1 * W), int(y1 * H), int((x2 - x1) * W), int((y2 - y1) * H))
+        res = color_match_block(
+            frame, roi_px, lower, upper,
+            method=int(p.get("method", 40)),
+            connected=bool(p.get("connected", True)))
+        threshold = int(p.get("count", 1))
+        name = argv.node_name
+        if res is None or res[1] < threshold:
+            got = 0 if res is None else res[1]
+            if name not in self._miss_edges:
+                self._miss_edges.add(name)
+                self._graph._log(f"[v4] 「{name}」颜色取块未命中"
+                                 f"（ROI 内前景 {got}px < 阈 {threshold}）", "DEBUG")
+            return self.AnalyzeResult(box=None, detail={"count": got})
+        self._miss_edges.discard(name)
+        box, count = res
+        self._graph._publish_nav(name, phase="hit", template="color",
+                                 score=1.0,
+                                 box=(box[0] / W, box[1] / H,
+                                      (box[0] + box[2]) / W, (box[1] + box[3]) / H))
+        self._graph._log(f"[v4] 「{name}」颜色取块：{count}px @({box[0]},{box[1]},"
+                         f"{box[2]}x{box[3]})", "DEBUG")
+        return self.AnalyzeResult(box=box, detail={"count": count})
 
 
 class ProbeAction(CustomAction):
@@ -739,6 +965,10 @@ class NavGraph:
         self._tasker = Tasker()
         self._resource.register_custom_recognition(
             RECOGNIZER_NAME, TemplateRecognizer(self, cursor_pos_provider=self.cursor_pos))
+        self._resource.register_custom_recognition(
+            OCR_RECOGNIZER_NAME, OcrRecognizer(self))
+        self._resource.register_custom_recognition(
+            COLOR_RECOGNIZER_NAME, ColorMatchRecognizer(self))
         self._resource.register_custom_recognition(
             ADVANCE_NAME, AdvanceRecognizer(self))
         self._resource.register_custom_action(ACTION_NAME, ClickAction(self))

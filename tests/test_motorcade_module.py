@@ -1,0 +1,196 @@
+# -*- coding: utf-8 -*-
+"""车队经营模块宿主：装配契约与结局映射。
+
+模块本体无状态机——这里看护的是「装配哪些真源、run 的入口/终点/时限、三种
+结局怎么落到返回值、停止与清理怎么接线」。NavGraph 用桩替换，不碰框架。
+"""
+from __future__ import annotations
+
+from unittest.mock import MagicMock
+
+import pytest
+
+from maaracing_master.plugins.motorcade import module as m
+
+
+class _FakeLifecycle:
+    def __init__(self) -> None:
+        self.running = True
+        self.stop_requested = False
+
+    def request_stop(self) -> None:
+        self.stop_requested = True
+        self.running = False
+
+
+class _FakeCtx:
+    def __init__(self, connect_ok=True, aspect_ok=True) -> None:
+        self.connect = MagicMock(return_value=connect_ok)
+        self.check_window_aspect = MagicMock(return_value=aspect_ok)
+        self.lifecycle = _FakeLifecycle()
+
+
+class _FakeGraph:
+    """NavGraph 桩：记录装配与跑图参数，结局可配。"""
+
+    last_outcome = "reached"
+
+    def __init__(self, ctx) -> None:
+        self.ctx = ctx
+        self.plugins = []
+        self.load_called = False
+        self.run_args = None
+        self.run_result = True
+        self.outcome = "reached"
+        self.stop_called = False
+        self.shutdown_called = False
+        self.log_group = "unset"
+
+    def add_plugin(self, pipeline_dir, image_dir) -> None:
+        self.plugins.append((str(pipeline_dir), str(image_dir)))
+
+    def set_log_group(self, group_id) -> None:
+        self.log_group = group_id
+
+    def load(self) -> bool:
+        self.load_called = True
+        return True
+
+    def run(self, entry, reached=None, *, deadline_s=None, save=None) -> bool:
+        self.run_args = (entry, reached, deadline_s)
+        self.last_outcome = self.outcome
+        return self.run_result
+
+    def request_stop(self) -> None:
+        self.stop_called = True
+
+    def shutdown(self) -> bool:
+        self.shutdown_called = True
+        return True
+
+
+@pytest.fixture
+def env(monkeypatch):
+    ctx = _FakeCtx()
+    graphs: list[_FakeGraph] = []
+
+    def _make_graph(ctx):
+        g = _FakeGraph(ctx)
+        graphs.append(g)
+        return g
+
+    monkeypatch.setattr(m, "NavGraph", _make_graph)
+    monkeypatch.setattr(m, "logger", MagicMock())
+    return ctx, graphs
+
+
+def test_start_reached_returns_true(env):
+    ctx, graphs = env
+    mod = m.MotorcadeModule(ctx)
+    assert mod.start() is True
+    g = graphs[0]
+    assert g.run_args == ("motorcade.boot", "startup.anchor.hall_race", m.RUN_DEADLINE_S)
+    assert mod.current_stage is None        # finally 收尾清阶段
+    # 装配两份真源：插件图 + 启动链（大厅锚点引用源）
+    assert len(g.plugins) == 2
+    assert g.plugins[0][0].endswith("plugins\\motorcade\\resources\\pipeline") or \
+        g.plugins[0][0].endswith("plugins/motorcade/resources/pipeline")
+    assert "startup" in g.plugins[1][0]
+
+
+def test_start_deadline_is_failure(env, monkeypatch):
+    ctx, graphs = env
+    mod = m.MotorcadeModule(ctx)
+
+    def _make_fail(ctx):
+        g = _FakeGraph(ctx)
+        g.run_result = False
+        g.outcome = "deadline"
+        graphs.append(g)
+        return g
+
+    monkeypatch.setattr(m, "NavGraph", _make_fail)
+    assert mod.start() is False
+
+
+def test_start_stopped_is_failure(env, monkeypatch):
+    ctx, graphs = env
+    mod = m.MotorcadeModule(ctx)
+
+    def _make_stop(ctx):
+        g = _FakeGraph(ctx)
+        g.run_result = False
+        g.outcome = "stopped"
+        graphs.append(g)
+        return g
+
+    monkeypatch.setattr(m, "NavGraph", _make_stop)
+    assert mod.start() is False
+
+
+def test_start_load_failure_returns_false(env, monkeypatch):
+    ctx, graphs = env
+    mod = m.MotorcadeModule(ctx)
+
+    def _make_noload(ctx):
+        g = _FakeGraph(ctx)
+        g.load = lambda: False
+        graphs.append(g)
+        return g
+
+    monkeypatch.setattr(m, "NavGraph", _make_noload)
+    assert mod.start() is False
+
+
+def test_start_connect_failure_returns_false(env):
+    ctx, graphs = env
+    ctx.connect = MagicMock(return_value=False)
+    mod = m.MotorcadeModule(ctx)
+    assert mod.start() is False
+    assert graphs == []                       # 未起跑就终止：不建图
+
+
+def test_start_aspect_failure_returns_false(env):
+    ctx, graphs = env
+    ctx.check_window_aspect = MagicMock(return_value=False)
+    mod = m.MotorcadeModule(ctx)
+    assert mod.start() is False
+    assert graphs == []
+
+
+def test_unknown_breakpoint_raises(env):
+    ctx, graphs = env
+    mod = m.MotorcadeModule(ctx)
+    with pytest.raises(ValueError):
+        mod.start(start_from="不存在的阶段")
+
+
+def test_stop_requests_lifecycle_and_graph(env):
+    ctx, graphs = env
+    mod = m.MotorcadeModule(ctx)
+    mod.start()
+    g = graphs[0]
+    mod.stop()
+    assert ctx.lifecycle.stop_requested is True
+    assert g.stop_called is True
+
+
+def test_cleanup_shuts_graph_down(env):
+    ctx, graphs = env
+    mod = m.MotorcadeModule(ctx)
+    mod.start()
+    g = graphs[0]
+    assert mod.cleanup() is True
+    assert g.shutdown_called is True
+
+
+def test_cleanup_without_start_is_true(env):
+    ctx, _ = env
+    mod = m.MotorcadeModule(ctx)
+    assert mod.cleanup() is True
+
+
+def test_offline_ctx_rejected(env):
+    mod = m.MotorcadeModule(None)
+    with pytest.raises(AssertionError):
+        mod.start()

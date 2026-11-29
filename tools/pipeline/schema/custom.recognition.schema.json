@@ -14,6 +14,28 @@
                     "custom_recognition_param": { "$ref": "#/$defs/MaaRM_TemplateParam" }
                 }
             }
+        },
+        {
+            "if": {
+                "properties": { "custom_recognition": { "const": "MaaRM_Ocr" } },
+                "required": ["custom_recognition"]
+            },
+            "then": {
+                "properties": {
+                    "custom_recognition_param": { "$ref": "#/$defs/MaaRM_OcrParam" }
+                }
+            }
+        },
+        {
+            "if": {
+                "properties": { "custom_recognition": { "const": "MaaRM_ColorMatch" } },
+                "required": ["custom_recognition"]
+            },
+            "then": {
+                "properties": {
+                    "custom_recognition_param": { "$ref": "#/$defs/MaaRM_ColorMatchParam" }
+                }
+            }
         }
     ],
     "$defs": {
@@ -95,6 +117,73 @@
                 "max_occlusion": { "type": "number", "minimum": 0, "maximum": 1, "description": "L3 挪开重拍阈值" }
             },
             "required": ["mode", "rect"]
+        },
+        "MaaRM_OcrParam": {
+            "title": "MaaRM_Ocr 参数",
+            "description": "OCR 定位桥：roi 内 det 分块 + 按文案取块（透明底/换肤锚点用）。roi 必须收紧到目标文字，宽条带会把相邻文字串进同一块",
+            "type": "object",
+            "properties": {
+                "expected": {
+                    "title": "命中文案",
+                    "description": "块文本归一化后包含任一即命中，表序优先",
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1 },
+                    "minItems": 1
+                },
+                "roi": { "$ref": "#/$defs/NormalizedRect" },
+                "min_score": { "type": "number", "minimum": 0, "maximum": 1 }
+            },
+            "required": ["expected"]
+        },
+        "MaaRM_ColorMatchParam": {
+            "title": "MaaRM_ColorMatch 参数",
+            "description": "颜色取块桥：HSV 区间内按连通/总数取块（颜色/连通形态语义）。rect 收紧到目标色块，前景像素数 ≥ count 才命中；多区间成对，掩码取并集",
+            "type": "object",
+            "properties": {
+                "rect": { "$ref": "#/$defs/NormalizedRect" },
+                "lower": {
+                    "title": "HSV 下限",
+                    "description": "[h,s,v]（method 40 = OpenCV BGR2HSV，H 0-179）；多区间给出多行",
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": { "type": "integer", "minimum": 0, "maximum": 255 },
+                        "minItems": 3,
+                        "maxItems": 4
+                    },
+                    "minItems": 1
+                },
+                "upper": {
+                    "title": "HSV 上限",
+                    "description": "与 lower 逐行成对",
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": { "type": "integer", "minimum": 0, "maximum": 255 },
+                        "minItems": 3,
+                        "maxItems": 4
+                    },
+                    "minItems": 1
+                },
+                "method": {
+                    "title": "色彩空间转换码",
+                    "description": "直传 cv::cvtColor；40 = COLOR_BGR2HSV（缺省），4 = COLOR_BGR2RGB",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "connected": {
+                    "title": "按连通域取块",
+                    "description": "true = 取像素数最大的连通块（缺省）；false = 数 roi 全体前景、框为全域包围盒",
+                    "type": "boolean"
+                },
+                "count": {
+                    "title": "命中下限（像素数）",
+                    "description": "块（connected）或总数（非 connected）≥ count 才算命中；缺省 1",
+                    "type": "integer",
+                    "minimum": 1
+                }
+            },
+            "required": ["rect", "lower", "upper"]
         }
     }
 }

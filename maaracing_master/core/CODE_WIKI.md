@@ -270,7 +270,7 @@
 
 ### 1.10 [nav_graph.py](./nav_graph.py) — 导航图层与真源装配
 
-**职责**：多真源文件载入同一张 MAA 图（多目录 → 临时目录 → 一次 `post_pipeline`，同名文件冲突直接拒绝，`_post_pipeline_merged`）；节点/锚点桥（`MRA_Template` / `MRA_Click`）；policy 数据面装配（`DetectionPlan`）。
+**职责**：多真源文件载入同一张 MAA 图（多目录 → 临时目录 → 一次 `post_pipeline`，同名文件冲突直接拒绝，`_post_pipeline_merged`）；节点/锚点桥（`MaaRM_Template` 模板识别 / `MaaRM_Ocr` 文案定位识别 / `MaaRM_ColorMatch` 颜色取块识别 / `MaaRM_Click` 点击动作，另有 `MaaRM_Input` / `MaaRM_Advance` / `MaaRM_Probe`）；policy 数据面装配（`DetectionPlan`）。
 
 **两段真源（v4 文件形态）**：
 
@@ -299,9 +299,9 @@
 
 ### 1.11 [ocr.py](./ocr.py) — RapidOCR 文字识别引擎（插件间共享底座）
 
-**职责**：单 ROI 抠图 → 预处理（自适应放大 + 轻度对比度增强）→ RapidOCR 推理 → 交出文本（`OcrText`：逐块 `lines` 与合并 `text` 两种取法）。另有整帧通路 `recognize_blocks`（开文本检测，交出 `OcrBlock` 的**文本 + 归一化外框**），服务「位置未知但必须找到下一个按钮」的场合（当前唯一使用者：启动链的未知页面兜底，见 §1.12）。**抠图边界、引擎调参（关检测/关方向分类/ORT 线程数/绑核）、预处理口径的唯一真源 = 本模块的常量与 docstring**——具体数值不在本文抄录（可机检数值只写指针，见 [docs/README.md](../../docs/README.md)），要改／要核对请直接读 [ocr.py](./ocr.py)。
+**职责**：单 ROI 抠图 → 预处理（自适应放大 + 轻度对比度增强）→ RapidOCR 推理 → 交出文本（`OcrText`：逐块 `lines` 与合并 `text` 两种取法）。另有整帧通路 `recognize_blocks`（开文本检测，交出 `OcrBlock` 的**文本 + 归一化外框**）与其限域形态 `recognize_blocks_in`（先按 zone 裁图再 det、框映射回整帧——det 的主要 CPU 收益，有位置先验的调用方一律走它），服务「位置未知但必须找到下一个按钮」与「按文案定位」两类场合。**抠图边界、引擎调参（关检测/关方向分类/ORT 线程数/绑核）、预处理口径的唯一真源 = 本模块的常量与 docstring**——具体数值不在本文抄录（可机检数值只写指针，见 [docs/README.md](../../docs/README.md)），要改／要核对请直接读 [ocr.py](./ocr.py)。
 
-**为什么住 core**：插件自包含契约（见 `plugins/<id>/__init__.py`）禁止插件互相 import，跨插件复用的引擎只能在公共层落地。**今天的使用者**：infinite_drive 的 HUD 读数与插件自带离线探针（单 ROI 通路）、启动链的未知页面兜底（整帧通路）。
+**为什么住 core**：插件自包含契约（见 `plugins/<id>/__init__.py`）禁止插件互相 import，跨插件复用的引擎只能在公共层落地。**今天的使用者**：infinite_drive 的 HUD 读数与插件自带离线探针（单 ROI 通路）、启动链的未知页面兜底（整帧限域通路）、`MaaRM_Ocr` 文案定位桥（§1.10，透明底/换肤锚点用）。整帧检测的引擎实例是**进程内单例**（`get_det_engine`，det 模型常驻几十 MB，多消费者共享一份）。
 
 **分工**：「文本怎么解释」（金额解析、数蛋计数、记分口径）属领域知识，留在各业务层，不上提 core。
 
@@ -323,8 +323,9 @@
 用途是**未知页面兜底**：导航图是「一页一模板一节点」，版本更新一次换掉一批界面时枚举追不上，
 而文案（继续 / 进入 / 领取 / 点击屏幕继续）比皮肤稳定。三条误点防护（下半屏搜索区、
 白名单 + 文案长度上限、黑名单）是它存在的条件，不是可调项——规则单测在
-[`tests/test_core_advance.py`](../../tests/test_core_advance.py)，区域裁剪与坐标映射在
-[`tests/test_advance_zone.py`](../../tests/test_advance_zone.py)。检测输入先按 `zone` 裁图
+[`tests/test_core_advance.py`](../../tests/test_core_advance.py)，zone 接缝在
+[`tests/test_advance_zone.py`](../../tests/test_advance_zone.py)（裁剪与坐标映射的语义锁
+随引擎件住 [`tests/test_core_ocr.py`](../../tests/test_core_ocr.py)）。检测输入先按 `zone` 裁图
 （下半屏约 0.5s/次，档位与实测见 `ocr.py` 的 `BLOCK_DET_*`）；入场点是启动链与无限驾驶的
 偶发弹窗兜底，两条都必须限频——启动链挂节流门（见
 `core/resources/startup/README.md`），无限驾驶按秒级间隔调用。想推广到别的链，先答
@@ -610,6 +611,16 @@ core 自带一份 `resources/achievements.json`，`mod_id` 固定为 `core`（�
 **为什么只点退出类控件**：`advance` 的白名单是「继续 / 进入 / 领取」，语义是往**前**推进——流程中段点它可能点进更深的页面。退出类控件点完是往回走。三层失败设计里，`advance` 属异常层（清掉挡住按钮的弹窗，让原流程继续），本模块属崩溃层（页面已认不出，只能往回退）。
 
 **调用契约**：大厅判据由调用方传入节点名（大厅锚点是各模块自己的知识，core 不点名业务层）；模板取全局模板目录里的 `common_close_*` / `common_back` / `common_home`，所有图都能按文件名解析。当前唯一使用者是极速狂飙的失败收口，后续模块可直接复用。
+
+***
+
+### 1.25 [reward_popup.py](./reward_popup.py) — 奖励弹窗读取框架（几何脚手架，零业务语义）
+
+**职责**：`find_title`（中心带找「奖励」标题 → 弹窗在位判据）+ `read_cards`（标题以下按卡底白色标签条锚定卡片 → `RewardCard(rect, count_crop)` 载荷）。**只给几何，不认物品**：卡里是什么、数量语义、值不值得记全是领域知识，留各消费者自己的层。
+
+**为什么住 core**：游戏所有值得记录的物品都按同一个「奖励」弹窗模板发放（全游戏级 UI 模式，非某模块私有）；识别与几何解析只此一份，物品识别未来在 `RewardCard` 载荷上搭建。模板 `common_popup_reward_title.png` 与启动链 `startup.popup.continue` 同一份真源（全局模板目录）。
+
+**已知边界（脚手架范围，非缺陷）**：多行分页的截断行卡片（无白色标签条）不识别；几何比例（卡顶 = 条顶 − 4.1×条高、计数带 = 条顶以上 30% 图区高）由三张金样标定，`tests/test_core_reward_popup.py` 锁行为——换皮肤导致标签条形态变化时按同口径重标。
 - 引擎会保留插件移除后残留的 `global_id` 进度（**不清洗**）：插件临时不可用与真删除没法区分，清掉就等于误伤。
 
 ## 2. 模块依赖与持有关系

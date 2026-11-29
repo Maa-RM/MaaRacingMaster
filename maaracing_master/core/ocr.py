@@ -38,6 +38,8 @@ __all__ = [
     "OcrText",
     "OcrBlock",
     "RapidOcrEngine",
+    "get_det_engine",
+    "clamp_zone",
     "USE_DET",
     "USE_CLS",
     "OCR_INTRA_OP_THREADS",
@@ -47,6 +49,7 @@ __all__ = [
     "UPSCALE_MAX",
     "UPSCALE_HQ_THRESHOLD",
     "CONTRAST_GAMMA",
+    "CROP_MIN_PX",
 ]
 
 # 是否启用文本检测(det)。OCR ROI 均为固定 HUD 文字框，det 属冗余计算且占 95%+ 耗时
@@ -79,6 +82,10 @@ USE_CLS = False
 BLOCK_DET_LIMIT_SIDE = 480
 BLOCK_DET_INTRA_OP_THREADS = 2
 BLOCK_DET_INTER_OP_THREADS = 1
+
+# 限域检测（recognize_blocks_in）的最小边长（像素）：区域裁到比这还小就退回整帧，
+# 避免退化参数把检测搞崩。随裁剪逻辑从 advance 收进引擎（第二个消费者 MaaRM_Ocr）。
+CROP_MIN_PX = 16
 
 # onnxruntime 推理线程数。档位重标定（2026-10-08，真实 HUD ROI × 产线预处理链
 # 受控复现，2Hz 节奏 30 轮）：一轮墙钟 P50 = 229 / 132 / 86ms（intra=1/2/4），
@@ -141,6 +148,18 @@ UPSCALE_MAX = 6.0              # 防止极端 ROI 过度放大（带来伪影+�
 UPSCALE_HQ_THRESHOLD = 3.0
 # 轻度对比度增强（游戏 HUD 白字半透明底，1.15x gamma 拉一下能把边缘从背景里分离出来）
 CONTRAST_GAMMA = 1.15
+
+
+def clamp_zone(zone) -> tuple[float, float, float, float]:
+    """归一化搜索区夹到 [0,1] 并按左上/右下排序（参数写反也能用）。
+
+    整帧检测路径（advance 的 zone、MaaRM_Ocr 桥的 roi）共用的参数容错：
+    写反/越界自动归一，调用方拿到的是可用于裁剪与边界过滤的同一份矩形。
+    """
+    x1, y1, x2, y2 = (float(v) for v in zone)
+    x1, x2 = sorted((max(0.0, min(1.0, x1)), max(0.0, min(1.0, x2))))
+    y1, y2 = sorted((max(0.0, min(1.0, y1)), max(0.0, min(1.0, y2))))
+    return x1, y1, x2, y2
 
 
 def _preprocess_patch(patch_bgr: np.ndarray) -> np.ndarray:
@@ -337,3 +356,51 @@ class RapidOcrEngine:
                     float(xs.max()) / W, float(ys.max()) / H)
             blocks.append(OcrBlock(text=text, rect=rect))
         return blocks
+
+    # ---------------- 限域检测（有位置先验时的裁剪加速形态） ----------------
+    def recognize_blocks_in(self, frame_rgb: np.ndarray, zone,
+                            *, min_score: float = 0.5) -> list[OcrBlock] | None:
+        """整帧检测的限域形态：先按 zone 裁图再 det，块框映射回整帧归一化。
+
+        裁剪是 det 的主要 CPU 收益（2026-11-23 实测，见 BLOCK_DET_* 注释：
+        下半屏比整帧省约 40% 墙钟），有位置先验的调用方应总是给出 zone——
+        首个消费者是 advance 的推进器，`MaaRM_Ocr` 桥加入后共用同一份裁剪与
+        映射实现（坐标语义只有一种写法，分叉两份迟早漂移）。
+
+        zone 收归一化矩形 [x1,y1,x2,y2]，写反/越界自动归一（clamp_zone）；
+        裁到小于 CROP_MIN_PX 时回整帧——退化参数不得把检测搞崩。
+        返回 None = **引擎不可用**（与「区域里没字」区分，见 recognize_blocks）。
+        """
+        H, W = frame_rgb.shape[:2]
+        if H <= 0 or W <= 0:
+            return None
+        zx1, zy1, zx2, zy2 = clamp_zone(zone)
+        ox, oy = int(zx1 * W), int(zy1 * H)
+        ex, ey = int(zx2 * W), int(zy2 * H)
+        crop, cx, cy = frame_rgb, 0, 0
+        if ex - ox >= CROP_MIN_PX and ey - oy >= CROP_MIN_PX:
+            crop, cx, cy = frame_rgb[oy:ey, ox:ex], ox, oy
+        blocks = self.recognize_blocks(crop, min_score=min_score)
+        if blocks is None:
+            return None
+        ch, cw = crop.shape[:2]
+        out: list[OcrBlock] = []
+        for b in blocks:
+            x1, y1, x2, y2 = b.rect
+            out.append(OcrBlock(text=b.text,
+                                rect=((cx + x1 * cw) / W, (cy + y1 * ch) / H,
+                                      (cx + x2 * cw) / W, (cy + y2 * ch) / H)))
+        return out
+
+# ---------------- 整帧检测路径的进程内单例 ----------------
+# det 模型常驻几十 MB，每张图各建一份没有收益。首个消费者是 advance 的文字推进器；
+# `MaaRM_Ocr` 识别桥加入后共享同一实例——单例随引擎类住在本模块，分叉副本即漂移。
+_DET_ENGINE: RapidOcrEngine | None = None
+
+
+def get_det_engine() -> RapidOcrEngine:
+    """整帧检测路径（advance / MaaRM_Ocr）共用的引擎单例，懒加载。"""
+    global _DET_ENGINE
+    if _DET_ENGINE is None:
+        _DET_ENGINE = RapidOcrEngine()
+    return _DET_ENGINE

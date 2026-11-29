@@ -424,6 +424,14 @@ SITES: list[LogSite] = [
     _s('plugins/infinite_drive/recorder.py', 'DriveRecorder._frame_worker', '[极速狂飙] 录制写帧返回失败（累计 {}） seq={}', '<dynamic>', 'cross', 'cross', '逐帧重复已降级：首次 WARNING/ERROR，其后 DEBUG（文件仍全量，面板不刷屏）。'),
     _s('plugins/infinite_drive/recorder.py', 'DriveRecorder._frame_worker', '[极速狂飙] 录制写帧失败（累计 {}） seq={}: {}', '<dynamic>', 'cross', 'cross', '逐帧重复已降级：首次 WARNING/ERROR，其后 DEBUG（文件仍全量，面板不刷屏）。'),
 
+    # ---- plugins/motorcade/module.py ----
+    # 流程日志经 _tlog 归当前业务组（单 dwell 图，一组到底）；只留组外前提判定
+    # 两类无归属站点与包装器回退。
+    _s('plugins/motorcade/module.py', 'MotorcadeModule._tlog', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：测试桩/组外前提判定才走到这里，归属与内容由调用方决定。'),
+    _s('plugins/motorcade/module.py', 'MotorcadeModule._open_grp', '<dynamic>', 'INFO', 'state', 'wrapper', 'logger 无 group()（测试桩）时的 legacy 单行回退：开组动作降级为普通日志，内容与归属由调用方决定。'),
+    _s('plugins/motorcade/module.py', 'MotorcadeModule.start', '[车队经营] 窗口连接失败，模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
+    _s('plugins/motorcade/module.py', 'MotorcadeModule.start', '[车队经营] 游戏窗口不是 16:9（模板与 ROI 按 720p 设计），模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
+
     # ---- 成就机制（core/achievement.py · core/registry.py · core/sidecar.py） ----
     # 成就整体是旁路功能：不挂业务组、失败只降级（契约 I1），工作线程是 sidecar 启动期
     # 与 RPC 线程，稳定业务组不存在。
