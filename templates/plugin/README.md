@@ -64,7 +64,7 @@ templates/plugin/
 | 成员 | 说明 |
 |------|------|
 | `ID` / `NAME` | 标识与显示名 |
-| `STAGE_ORDER` | 阶段清单；GUI 阶段列表与断点下拉的唯一来源 |
+| `STAGE_ORDER` | 阶段清单；GUI 阶段列表与断点下拉的唯一来源。流程不可线性分段时留空——GUI 不显示断点列表，也不接受断点起点 |
 | `current_stage` | property；GUI 运行状态与断点定位读取 |
 | `start(start_from)` | 模块入口（独立线程）：`ctx.connect()` → 断点解析 → 主循环；返回 True=自然结束 / False=启动校验失败，不得返回 None |
 | `stop()` | `ctx.lifecycle.request_stop()`，主循环 100ms 级响应 |

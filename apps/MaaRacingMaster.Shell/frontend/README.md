@@ -216,7 +216,8 @@ Chromium 不提供待编译清单，漏登记只影响该弹窗首次打开的�
 - **不显示调试流归属**：`debug_stage` 是导航图此刻在试的节点名（如
   `startup.popup.close_x`），读作「在匹配哪个控件」，界面上没有含义；它仍在 PEEP
   画面底带与调试索引 `index.jsonl` 里。
-- 内置步骤本来就没有阶段，卡片里已写明「这一步没有细分阶段」，状态行给步骤名即可。
+- 没有细分阶段的运行项（内置步骤，以及 `STAGE_ORDER` 留空的模块）由卡片自己写明不分阶段，
+  状态行给运行项名即可。
 - 回归锁：`tests/js/status_label.test.mjs`（node --test）。
 
 ## 文字扫描光效（`.maarm-text-scan`）

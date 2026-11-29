@@ -87,3 +87,25 @@ def test_achievement_sheet_takes_and_returns_focus():
     assert "first.focus()" in trap, "Tab 未回环到开头"
     assert "sheet.contains(document.activeElement)" in trap, (
         "焦点已跑到层外时未收回层内")
+
+
+def test_stage_panel_without_stages_shows_a_note_not_an_empty_list():
+    """零阶段运行项（内置步骤、`STAGE_ORDER` 留空的模块）不给假阶段列表。
+
+    判据是渲染顺序：`stageListHtml` 必须先判空清单再进 `forEach`——否则空清单会渲染出
+    带「从此处开始」徽章的空壳列表；「细分阶段」标题也随内容一起产出，卡片骨架里不留
+    空标题。
+    """
+    run = _read(FRONTEND / "js" / "run.js")
+    start = run.index("const STAGE_LABEL")
+    body = run[start:run.index("function cardHtml(mid)")]
+    empty_at = body.index("!m.stages.length")
+    each_at = body.index("m.stages.forEach")
+    assert empty_at < each_at, "空阶段清单没有提前返回，会渲染出没有条目的阶段区"
+    note_at = body.index("task-note", empty_at)
+    assert note_at < each_at, "空阶段清单没有落到说明条"
+    assert "task-panel-label" in body, "标题模板不在阶段区渲染器里"
+    assert "STAGE_LABEL" in body[empty_at:each_at], "空阶段分支丢了标题"
+
+    card = run[run.index("function cardHtml(mid)"):run.index("function renderTaskList()")]
+    assert "细分阶段" not in card, "卡片骨架里仍写死「细分阶段」标题（无阶段时留空标题）"
