@@ -101,6 +101,8 @@ def test_debug_layout_writes_behavior_manifest_and_index(session_root):
     assert manifest["module"] == "infinite_drive"
     assert manifest["behavior"] == "nav"
     assert manifest["frames_index"] == "frames.jsonl"
+    # core 通用流显式声明标注语义：读侧不该靠「行里有 overlay」反推
+    assert manifest["annotations"] == "overlay"
 
     rows = sl.read_frame_index(bdir, manifest)
     assert len(rows) == 1
@@ -165,6 +167,24 @@ def test_bad_manifest_is_ignored(session_root):
     (bdir / "manifest.json").write_text('{"schema": 4}', encoding="utf-8")
     assert sl.read_manifest(bdir) is None
     assert sl.list_behavior_manifests(session_root) == []
+
+
+def test_manifest_declares_annotation_semantics(tmp_path):
+    """私有面与结构化标注都要在清单里声明，读侧不靠索引行猜。"""
+    sess = tmp_path / "debug" / "20260101_000000"
+    doc = sl.write_manifest(sess, "infinite_drive", "drive",
+                            annotations="external", views=["hud", "hud"])
+    assert doc["annotations"] == "external"
+    assert doc["views"] == ["hud"]          # 去重，不重复声明
+    bdir = sl.behavior_dir(sess, "infinite_drive", "drive")
+    assert sl.read_manifest(bdir)["annotations"] == "external"
+
+
+def test_manifest_omits_annotation_keys_when_undeclared(tmp_path):
+    """不声明就不写键：旧版兜底推断靠键缺席，不能静默补默认值。"""
+    sess = tmp_path / "debug" / "20260101_000000"
+    doc = sl.write_manifest(sess, "motorcade", "nav")
+    assert "annotations" not in doc and "views" not in doc
 
 
 # ---------- 流水身份字段 ----------

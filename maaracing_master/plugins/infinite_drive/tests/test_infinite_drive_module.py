@@ -812,6 +812,10 @@ def test_debug_drive_saves_raw_frames(monkeypatch, tmp_path) -> None:
     behavior = tmp_path / "sess_dbg" / "infinite_drive" / "drive"
     seg = behavior / "20260101_000000_p1"
     assert (behavior / "manifest.json").is_file()           # 行为清单登记了段
+    doc = json.loads((behavior / "manifest.json").read_text(encoding="utf-8"))
+    # 私有面要显式声明：标注不在索引里，读侧不得据「无 overlay」判旧版
+    assert doc.get("annotations") == "external"
+    assert doc.get("views") == ["hud"]
     assert list((seg / "raw").glob("*.jpg"))                # raw 原帧落盘（10fps 节流）
     rows = [json.loads(line) for line
             in (seg / "frames.jsonl").read_text(encoding="utf-8").splitlines() if line]

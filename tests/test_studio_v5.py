@@ -72,13 +72,30 @@ def test_replay_reads_v5_manifest_and_frames(tmp_path):
     assert idx.behaviors(sess.name) == [{
         "session": sess.name, "module": "speedrush", "behavior": "drive",
         "frames": 2, "started_at": "2026-01-01T00:00:00",
-        "ended_at": "2026-01-01T00:01:00",
+        "ended_at": "2026-01-01T00:01:00", "annotations": None,
     }]
     assert [r["seq"] for r in idx.frames(sess.name, "speedrush", "drive")] == [1, 2]
     frame = idx.resolve_frame(sess.name, "speedrush", "drive", 2)
     assert frame is not None and frame.read_bytes() == b"two"
     assert idx.resolve_frame(sess.name, "speedrush", "drive", 99) is None
     assert idx.timeline(sess.name)[0]["type"] == "segment_start"
+
+
+def test_replay_exposes_private_annotation_face(tmp_path):
+    """私有面在清单里声明 annotations=external：读侧透出声明，
+    索引行没有 overlay 也不应被当成旧版带字帧。"""
+    sess = _session(tmp_path / "debug")
+    bdir = sess / "speedrush" / "drive"
+    doc = json.loads((bdir / "manifest.json").read_text(encoding="utf-8"))
+    doc.update({"annotations": "external", "views": ["hud"]})
+    (bdir / "manifest.json").write_text(json.dumps(doc), encoding="utf-8")
+
+    idx = ReplayIndex(tmp_path / "debug")
+    behavior = idx.behaviors(sess.name)[0]
+    assert behavior["annotations"] == "external"
+    rows = idx.frames(sess.name, "speedrush", "drive")
+    assert rows and all("overlay" not in row for row in rows)
+    assert idx.manifest(sess.name, "speedrush", "drive")["views"] == ["hud"]
 
 
 def test_replay_rejects_traversal_and_bad_session(tmp_path):

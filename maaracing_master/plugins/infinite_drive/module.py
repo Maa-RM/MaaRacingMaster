@@ -706,11 +706,15 @@ class InfiniteDriveModule(ActivityModule):
         return bool(getattr(getattr(self.ctx, "debug", None), "enabled", False))
 
     def _begin_debug_view(self, phase: str) -> DebugPairWriter | None:
-        """起控制局 raw 调试图落盘器并登记行为清单段；失败只告警返回 None。
+        """起控制局调试图落盘器并登记行为清单段；失败只告警返回 None。
 
-        控制局取证只存 raw（索引 hud=null 表达叠加图缺席）；布局与索引字段
-        与录制局同一套（session_layout 唯一口径）。局前缀按**局**生成
-        （_run_flow 每轮刷新），同一局的两个驾驶阶段共用——不能用会话编号
+        产物两面：`raw/` 是证据帧（干净像素，标定与训练只认它），
+        `<seq>_hud.jpg` 是叠加视图；索引 `file` 恒指 raw，`hud` 指视图
+        （渲染失败写 null）。行为清单因此声明
+        ``annotations="external" views=["hud"]``——标注不在索引里，通用读侧
+        不得按「行里没有 overlay」判它是旧版落盘。
+        布局与索引字段与录制局同一套（session_layout 唯一口径）。局前缀按**局**
+        生成（_run_flow 每轮刷新），同一局的两个驾驶阶段共用——不能用会话编号
         代替：同一次启动连跑多局会互相覆盖。"""
         if not self._debug_enabled():
             return None

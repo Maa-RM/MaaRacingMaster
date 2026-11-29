@@ -30,6 +30,7 @@ class Behavior:
     frames: int
     started_at: str | None
     ended_at: str | None
+    annotations: str | None = None
 
 
 class ReplayIndex:
@@ -57,6 +58,7 @@ class ReplayIndex:
                 frames=len(rows),
                 started_at=manifest.get("started_at"),
                 ended_at=manifest.get("ended_at"),
+                annotations=manifest.get("annotations"),
             ).__dict__)
         return out
 

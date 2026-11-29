@@ -79,6 +79,7 @@ def upsert_drive_segment(behavior_dir: Path, *, round_no: int, phase: int,
         write_manifest(root.parent.parent, "infinite_drive", DRIVE_BEHAVIOR,
                        started_at=started_at,
                        frames_index="frames.jsonl", frames_dir=".",
+                       annotations="external", views=["hud"],
                        segments=[])
         doc = read_manifest(root) or {}
     segments = [dict(s) for s in (doc.get("segments") or [])]

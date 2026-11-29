@@ -1015,6 +1015,7 @@ class NavigationDebugger:
             if read_manifest(seg_dir) is None:
                 write_manifest(
                     run_dir, scope, executor, started_at=now,
+                    annotations="overlay",
                     runs=[self._run_id] if self._run_id else None)
             append_frame_row(seg_dir, {
                 "seq": int(item.seq),
