@@ -4,8 +4,9 @@
 
 设计只有三条：
   1. 地图（节点/边/阈值/ROI）写在 pipeline JSON 里，不写在 Python 里；
-  2. 框架负责跑图循环（截图-识别-动作-走边-超时重试），我们只提供两个桥：
+  2. 框架负责跑图循环（截图-识别-动作-走边-超时重试），我们只提供识别与动作桥：
        MaaRM_Template  识别：在宿主帧上找模板，把命中框交给框架
+       MaaRM_Ocr       识别：roi 内 OCR 分块按文案取块（透明底/换肤锚点用）
        MaaRM_Click     动作：把命中框中心交给 core.clicker.Clicker（自动按
                      click_mode 分派 前台鼠标 / 后台手柄导航+A / 意图不确认）
   3. 目标坐标永远来自识别框，不来自代码里写死的百分比。
@@ -53,9 +54,14 @@ from maa.controller import CustomController
 from maa.resource import Resource
 from maa.tasker import Tasker
 
-from maaracing_master.core.advance import AdvanceRecognizer, RECOGNIZER_NAME as ADVANCE_NAME
+from maaracing_master.core.advance import (
+    AdvanceRecognizer,
+    RECOGNIZER_NAME as ADVANCE_NAME,
+    normalize_text,
+)
 from maaracing_master.core.clicker import Clicker
 from maaracing_master.core.logger import logger
+from maaracing_master.core.ocr import clamp_zone, get_det_engine
 from maaracing_master.core.pipeline_logger import PipelineLogger
 from maaracing_master.core.window_utils import is_foreground
 from maaracing_master.core.template_match import (
@@ -142,6 +148,7 @@ def _wait_job_settled(job, timeout_s: float | None = None) -> bool:
 
 
 RECOGNIZER_NAME = "MaaRM_Template"
+OCR_RECOGNIZER_NAME = "MaaRM_Ocr"
 ACTION_NAME = "MaaRM_Click"
 
 
@@ -293,6 +300,109 @@ class TemplateRecognizer(CustomRecognition):
             # 内部匹配全程 (x1,y1,x2,y2)，只在框架边界转换。
             box=(box[0], box[1], box[2] - box[0], box[3] - box[1]),
             detail={"template": hit_name, "score": round(score, 3), "name": argv.node_name})
+
+
+def pick_expected_block(blocks, expected: list[str]):
+    """按 expected 文案挑块：归一化后「包含」即命中，表序优先、同序取大块。
+
+    与 advance.pick_block 的分工：那边是「未知页面找推进按钮」（白/黑名单 + 区域 +
+    面积全套误点防护）；这边是「已知文案定位」（调用方用紧 roi 保证不串字，判定
+    只剩文案匹配）。抽成纯函数同理——选择规则必须可单测锁住。
+
+    返回 OcrBlock 或 None；expected 空表返回 None（无依据不命中）。
+    """
+    wanted = [normalize_text(w) for w in expected if normalize_text(w)]
+    if not wanted:
+        return None
+    best = None
+    for block in blocks:
+        text = normalize_text(block.text)
+        if not text:
+            continue
+        rank = next((i for i, w in enumerate(wanted) if w in text), None)
+        if rank is None:
+            continue
+        x1, y1, x2, y2 = block.rect
+        area = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+        key = (rank, -area)
+        if best is None or key < best[0]:
+            best = (key, block)
+    return None if best is None else best[1]
+
+
+class OcrRecognizer(CustomRecognition):
+    """OCR 定位桥：`MaaRM_Ocr` 的实现——roi 内 det 分块 + 按文案取块。
+
+    用途：透明底/换肤背景上模板匹配脆的锚点（如大厅底栏「经营」按钮）改走文案
+    定位。OCR 本来就分块且每块带位置，所以只有一条路径：条带内 det 出所有文字块、
+    按 expected 选中目标块、点击其框；rec-only（整条读串）形态不进桥。
+
+    节点参数（契约见 tools/pipeline/schema/custom.recognition.schema.json）：
+        expected   ["经营"]     命中文案（块文本归一化后包含任一即命中，表序优先）
+        roi        [x0,y0,x1,y1] 归一化搜索条带。**必须收紧到目标文字**：宽条带
+                   会把相邻按钮串进同一块（实测「经营」条带稍宽即读成「色经」）
+        min_score  0.5          文字置信度下限
+
+    帧源与识别框语义同 MaaRM_Template（argv.image 注入帧 / MaaFW rect=(x,y,w,h)）。
+    """
+
+    def __init__(self, graph: "NavGraph"):
+        super().__init__()
+        self._graph = graph
+        # 「引擎不可用」与「文案未命中」都要按边沿记录：常驻图里没命中的节点
+        # 每轮都会重试，逐轮打就是稳态重复（与 TemplateRecognizer._miss_nodes 同款）。
+        self._miss_edges: set[str] = set()
+
+    def analyze(self, context, argv):
+        p = _parse(argv.custom_recognition_param)
+        expected = [w for w in (p.get("expected") or []) if isinstance(w, str) and w]
+        if not expected:
+            self._graph._log(f"[v4] 节点「{argv.node_name}」MaaRM_Ocr 无 expected，"
+                             "判为识别失败", "ERROR")
+            return self.AnalyzeResult(box=None, detail={"error": "无识别依据"})
+        frame = getattr(argv, "image", None)
+        if frame is None:
+            frame = self._graph.frame()
+        if frame is None:
+            return self.AnalyzeResult(box=None, detail={"error": "截图失败"})
+        # 注入帧为 BGR（框架契约），OCR 引擎入口收 RGB（见 core/image_io 通道序）；
+        # _last_frame 同步更新，动作桥（MaaRM_Click）据此换算框中心。
+        import cv2
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        self._graph._last_frame = frame
+        H, W = rgb.shape[:2]
+        if H <= 0 or W <= 0:
+            return self.AnalyzeResult(box=None, detail={"error": "帧尺寸非法"})
+
+        zone = clamp_zone(p.get("roi") or (0.0, 0.0, 1.0, 1.0))
+        blocks = get_det_engine().recognize_blocks_in(
+            rgb, zone, min_score=float(p.get("min_score", 0.5)))
+        name = argv.node_name
+        if blocks is None:
+            if name not in self._miss_edges:
+                self._miss_edges.add(name)
+                self._graph._log(f"[v4] 「{name}」OCR 定位不可用（引擎未就绪），"
+                                 "本次不命中", "WARNING")
+            return self.AnalyzeResult(box=None, detail={"error": "ocr_unavailable"})
+
+        hit = pick_expected_block(blocks, expected)
+        if hit is None:
+            if name not in self._miss_edges:
+                self._miss_edges.add(name)
+                self._graph._log(f"[v4] 「{name}」OCR 定位未命中（检出 {len(blocks)} 块，"
+                                 f"无「{expected[0]}」）", "DEBUG")
+            return self.AnalyzeResult(box=None, detail={"blocks": len(blocks)})
+        self._miss_edges.discard(name)
+
+        x1, y1, x2, y2 = hit.rect
+        self._graph._publish_nav(name, phase="hit", template=f"ocr:{hit.text}",
+                                 score=1.0, box=(x1, y1, x2, y2))
+        self._graph._log(f"[v4] 「{name}」OCR 定位：命中「{hit.text}」"
+                         f"@({(x1 + x2) / 2:.2f},{(y1 + y2) / 2:.2f})", "DEBUG")
+        return self.AnalyzeResult(
+            # MaaFW rect 契约 = (x, y, w, h)
+            box=(x1 * W, y1 * H, (x2 - x1) * W, (y2 - y1) * H),
+            detail={"text": hit.text, "expected": expected[0], "name": name})
 
 
 class ProbeAction(CustomAction):
@@ -739,6 +849,8 @@ class NavGraph:
         self._tasker = Tasker()
         self._resource.register_custom_recognition(
             RECOGNIZER_NAME, TemplateRecognizer(self, cursor_pos_provider=self.cursor_pos))
+        self._resource.register_custom_recognition(
+            OCR_RECOGNIZER_NAME, OcrRecognizer(self))
         self._resource.register_custom_recognition(
             ADVANCE_NAME, AdvanceRecognizer(self))
         self._resource.register_custom_action(ACTION_NAME, ClickAction(self))

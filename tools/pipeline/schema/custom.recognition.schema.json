@@ -14,6 +14,17 @@
                     "custom_recognition_param": { "$ref": "#/$defs/MaaRM_TemplateParam" }
                 }
             }
+        },
+        {
+            "if": {
+                "properties": { "custom_recognition": { "const": "MaaRM_Ocr" } },
+                "required": ["custom_recognition"]
+            },
+            "then": {
+                "properties": {
+                    "custom_recognition_param": { "$ref": "#/$defs/MaaRM_OcrParam" }
+                }
+            }
         }
     ],
     "$defs": {
@@ -95,6 +106,23 @@
                 "max_occlusion": { "type": "number", "minimum": 0, "maximum": 1, "description": "L3 挪开重拍阈值" }
             },
             "required": ["mode", "rect"]
+        },
+        "MaaRM_OcrParam": {
+            "title": "MaaRM_Ocr 参数",
+            "description": "OCR 定位桥：roi 内 det 分块 + 按文案取块（透明底/换肤锚点用）。roi 必须收紧到目标文字，宽条带会把相邻文字串进同一块",
+            "type": "object",
+            "properties": {
+                "expected": {
+                    "title": "命中文案",
+                    "description": "块文本归一化后包含任一即命中，表序优先",
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1 },
+                    "minItems": 1
+                },
+                "roi": { "$ref": "#/$defs/NormalizedRect" },
+                "min_score": { "type": "number", "minimum": 0, "maximum": 1 }
+            },
+            "required": ["expected"]
         }
     }
 }

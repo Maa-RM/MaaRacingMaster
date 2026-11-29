@@ -13,6 +13,7 @@
 | `common_close_light.png` | 白色弹窗右上角的深色关闭叉 | 好友邀请弹窗（2026-11-12） |
 | `common_back.png` | 左上角返回箭头（风格化 D 形） | 活动页 / 维护公告页（2026-11-28） |
 | `common_home.png` | 左上角主页按钮（房子，点击直接回大厅） | 活动页（2026-11-28） |
+| `common_popup_reward_title.png` | 「奖励」聚合弹窗的标题字（紧字形裁剪，含 2px 呼吸边） | 奖励弹窗无损截图（2026-11-29，自 `tests/fixtures/claim_popup_0609.png` 重裁；前身 `startup_popup_continue.png`，「continue」名不副实） |
 
 `common_back.png` / `common_home.png` 当前只由启动链接入（`startup.popup.exit`）；模块要用时
 按文件名直接引用即可，不复制副本。

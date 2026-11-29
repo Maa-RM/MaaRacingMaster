@@ -129,7 +129,7 @@
     },
     "startup.popup.continue": {
         "attach": {
-            "_label": "奖励结算页：认「奖励」标题并点它（该页任意位置点击都继续）"
+            "_label": "奖励结算页：认「奖励」标题并点它（该页任意位置点击都继续）。全局模板 common_popup_reward_title（模块共用），搜索区取竖向 0~0.58H 中心带——标题纵向位置随弹窗版式漂移（实测 y≈0.05 与 y≈0.28 两档），收窄到某次的框会漏检"
         },
         "recognition": {
             "type": "Custom",
@@ -137,8 +137,8 @@
                 "custom_recognition": "MaaRM_Template",
                 "custom_recognition_param": {
                     "mode": "template",
-                    "rect": [0.4578, 0.2472, 0.5422, 0.3528],
-                    "templates": ["startup_popup_continue.png"],
+                    "rect": [0.0, 0.0, 1.0, 0.58],
+                    "templates": ["common_popup_reward_title.png"],
                     "threshold": 0.85
                 }
             }

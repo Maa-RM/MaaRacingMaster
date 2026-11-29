@@ -119,3 +119,86 @@ def test_core_ocr_degenerate_rect_and_failed_engine_return_none(monkeypatch):
     dead = core_ocr.RapidOcrEngine()
     dead._engine_failed = True  # 加载失败后的固化状态
     assert dead.recognize(frame, [0.0, 0.0, 1.0, 1.0]) is None
+
+# ---------------- 限域检测 recognize_blocks_in（裁剪 + 框映射回归锁） ----------------
+# 裁剪加速与坐标映射从 advance 收进引擎后，语义锁跟着搬：检测输入只含区域、
+# 映射后的框与整帧口径一致、退化区域回落整帧、写反区域自动归一。
+# 桩替换的是 raw det 引擎（可调用对象，返回 boxes/txts/scores）——与上面
+# _fake_engine 同层，recognize_blocks 的解析逻辑不被桩掉。
+
+
+class _FakeDet:
+    """raw det 引擎桩：记录喂进来的图，回放预置框（crop 像素坐标四边形）。"""
+
+    def __init__(self, quads=None, txts=None, scores=None, raise_on_call=None):
+        self.quads = quads or []
+        self.txts = txts or []
+        self.scores = scores if scores is not None else [1.0] * len(self.txts)
+        self.raise_on_call = raise_on_call
+        self.seen = []
+
+    def __call__(self, img):
+        self.seen.append(img.shape)
+        if self.raise_on_call is not None:
+            raise self.raise_on_call
+        return types.SimpleNamespace(boxes=self.quads, txts=self.txts,
+                                     scores=self.scores)
+
+
+def _det_engine(engine, fake):
+    engine._block_engine = fake
+    return fake
+
+
+def test_blocks_in_crops_zone_and_maps_rect_back():
+    """检测输入只含 zone；返回框是整帧归一化（zone 偏移计入）。"""
+    engine = core_ocr.RapidOcrEngine()
+    # 帧 100x200（H=100, W=200）；zone (0.1,0.2)-(0.6,0.8) → 裁图 [20:80, 20:120]
+    # 框取裁图右下象限（像素四边形）→ 裁图归一化 (0.5,0.5)-(1,1)
+    fake = _det_engine(engine, _FakeDet(
+        quads=[[[50, 30], [100, 30], [100, 60], [50, 60]]], txts=["块"]))
+    frame = np.zeros((100, 200, 3), dtype=np.uint8)
+
+    out = engine.recognize_blocks_in(frame, (0.1, 0.2, 0.6, 0.8), min_score=0.6)
+
+    assert fake.seen == [(60, 100, 3)]
+    assert out is not None and len(out) == 1
+    x1, y1, x2, y2 = out[0].rect
+    # 映射回整帧：(20+50)/200,(20+30)/100,(20+100)/200,(20+60)/100
+    assert abs(x1 - 0.35) < 1e-6 and abs(y1 - 0.5) < 1e-6
+    assert abs(x2 - 0.6) < 1e-6 and abs(y2 - 0.8) < 1e-6
+
+
+def test_blocks_in_degenerate_zone_falls_back_to_full_frame():
+    """区域小于 CROP_MIN_PX 退回整帧（检测不因退化参数搞崩）。"""
+    engine = core_ocr.RapidOcrEngine()
+    fake = _det_engine(engine, _FakeDet(txts=[]))
+    frame = np.zeros((100, 200, 3), dtype=np.uint8)
+
+    out = engine.recognize_blocks_in(frame, (0.5, 0.5, 0.5001, 0.5001))
+
+    assert fake.seen == [(100, 200, 3)]
+    assert out == []
+
+
+def test_blocks_in_inverted_zone_is_normalized():
+    """zone 写反也能用：归一后再裁剪，坐标语义不变。"""
+    engine = core_ocr.RapidOcrEngine()
+    fake = _det_engine(engine, _FakeDet(
+        quads=[[[0, 0], [100, 0], [100, 60], [0, 60]]], txts=["t"]))
+    frame = np.zeros((100, 200, 3), dtype=np.uint8)
+
+    out = engine.recognize_blocks_in(frame, (0.6, 0.8, 0.1, 0.2))
+
+    assert fake.seen == [(60, 100, 3)]
+    x1, y1, x2, y2 = out[0].rect
+    assert abs(x1 - 0.1) < 1e-6 and abs(y1 - 0.2) < 1e-6
+    assert abs(x2 - 0.6) < 1e-6 and abs(y2 - 0.8) < 1e-6
+
+
+def test_blocks_in_engine_unavailable_returns_none():
+    """引擎不可用必须原样传播 None（调用方区分「没字」与「查不了」）。"""
+    engine = core_ocr.RapidOcrEngine()
+    _det_engine(engine, _FakeDet(raise_on_call=RuntimeError("引擎炸了")))
+    frame = np.zeros((100, 200, 3), dtype=np.uint8)
+    assert engine.recognize_blocks_in(frame, (0.0, 0.0, 1.0, 1.0)) is None
