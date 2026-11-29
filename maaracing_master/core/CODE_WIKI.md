@@ -270,7 +270,7 @@
 
 ### 1.10 [nav_graph.py](./nav_graph.py) — 导航图层与真源装配
 
-**职责**：多真源文件载入同一张 MAA 图（多目录 → 临时目录 → 一次 `post_pipeline`，同名文件冲突直接拒绝，`_post_pipeline_merged`）；节点/锚点桥（`MaaRM_Template` 模板识别 / `MaaRM_Ocr` 文案定位识别 / `MaaRM_Click` 点击动作，另有 `MaaRM_Input` / `MaaRM_Advance` / `MaaRM_Probe`）；policy 数据面装配（`DetectionPlan`）。
+**职责**：多真源文件载入同一张 MAA 图（多目录 → 临时目录 → 一次 `post_pipeline`，同名文件冲突直接拒绝，`_post_pipeline_merged`）；节点/锚点桥（`MaaRM_Template` 模板识别 / `MaaRM_Ocr` 文案定位识别 / `MaaRM_ColorMatch` 颜色取块识别 / `MaaRM_Click` 点击动作，另有 `MaaRM_Input` / `MaaRM_Advance` / `MaaRM_Probe`）；policy 数据面装配（`DetectionPlan`）。
 
 **两段真源（v4 文件形态）**：
 
