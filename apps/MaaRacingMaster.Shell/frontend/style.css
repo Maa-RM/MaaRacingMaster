@@ -461,7 +461,8 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; position: 
 @keyframes task-panel-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 /* 分组标题：与上方内容拉开（14px），与自己的字段贴近（12px）——标题是内容的一部分，不是分隔线 */
 .task-panel-label { font-size: 11px; font-weight: 600; color: var(--maarm-foreground-muted); margin: 14px 0 12px; }
-.task-panel-label:first-child { margin-top: 0; }
+/* 标题随阶段区一起产出：上方没有选项内容时不再额外留白（面板自带内边距） */
+.task-options:empty + [data-stages] .task-panel-label { margin-top: 0; }
 .task-options { display: flex; flex-direction: column; }
 .task-panel .option-row { padding: 0; }
 .bp-hint-breakpoint { font-size: 11px; color: var(--maarm-foreground-muted); margin-bottom: 6px; }

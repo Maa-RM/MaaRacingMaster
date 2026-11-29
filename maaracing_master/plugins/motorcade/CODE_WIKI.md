@@ -9,6 +9,7 @@
 单 dwell 收敛图 + 薄壳宿主（无状态机、无流程分支）：
 
 - `module.py`：装配插件图与启动链 bundle（`startup.anchor.hall_race` 是 `motorcade.点返回` 的终点，按引用取自启动链）→ 单次 `run("motorcade.boot", reached="startup.anchor.hall_race", deadline_s=900)`；`stop` 双通道（lifecycle + graph.request_stop），`cleanup` 销毁框架。
+- 任务卡形态：零配置、无阶段——单 dwell 图没有可线性插入的起点，`STAGE_ORDER` 留空（GUI 不显示断点列表、也不接受断点起点）；摘要是「可选项的快速提示」，无选项即不返回摘要。封面 `resources/cover.jpg` 由模块声明、`core/covers.py` 解析下发。
 - `resources/pipeline/motorcade.json`：节点清单以该文件为真源（数量不抄进文档）。boot 每 ~600ms 按序轮询；**页面门**（地图门 / 造访门 / 替换门，均 DoNothing 路由器）把动作按屏分组，防面板态串屏误命中（面板上槽位白块可达 1592~2842px，裸窗口全过 400 阈值）。
 
 ## 六层动作（boot.next 优先级即步序）

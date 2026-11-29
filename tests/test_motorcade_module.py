@@ -159,10 +159,34 @@ def test_start_aspect_failure_returns_false(env):
 
 
 def test_unknown_breakpoint_raises(env):
+    """无阶段模块不接受任何断点起点（旧的单阶段名同样不再合法）。"""
     ctx, graphs = env
     mod = m.MotorcadeModule(ctx)
+    assert m.MotorcadeModule.STAGE_ORDER == []
     with pytest.raises(ValueError):
-        mod.start(start_from="不存在的阶段")
+        mod.start(start_from="经营收菜")
+
+
+def test_zero_config_offers_no_summary_and_no_stage(env):
+    """任务卡不挂摘要、不列阶段：零配置且流程非线性可分。
+
+    摘要是「可选项的快速提示」，没有可调项就没有可提示的内容；
+    单 dwell 图没有可插入的线性起点，硬拆阶段只会得到一个假断点。
+    """
+    ctx, _ = env
+    mod = m.MotorcadeModule(ctx)
+    assert m.MotorcadeModule.DEFAULT_MODULE_CONFIG == {}
+    assert m.MotorcadeModule.config_summary({}) == []
+    assert mod.start() is True
+    assert mod.current_stage is None
+
+
+def test_cover_points_to_a_file_in_its_own_resources():
+    """封面归插件：声明相对 resources/ 的文件名，图随插件目录进发布包。"""
+    from maaracing_master.plugins.motorcade import RES_DIR
+
+    assert m.MotorcadeModule.COVER == "cover.jpg"
+    assert (RES_DIR / m.MotorcadeModule.COVER).is_file()
 
 
 def test_stop_requests_lifecycle_and_graph(env):

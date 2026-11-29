@@ -19,6 +19,7 @@
   // 名称首字——新增模块不必改前端。
   const MODULE_META = {
     infinite_drive: { icon: '🏎️' },
+    motorcade: { icon: '🏪' },
   };
   // 内置步骤（启动游戏 / 关闭游戏）与活动模块共用同一套卡片：只登记图标
   MODULE_META.launch_game = { icon: '🚀' };
@@ -273,15 +274,22 @@
   }
 
   // 细分阶段列表：运行中高亮当前阶段；未运行时点选 = 断点起点（不记忆，重开回第一步）
+  // 标题随内容一起产出——没有阶段可列时不该留一个空标题（整块由 refreshCard 整体替换）
+  const STAGE_LABEL = '<div class="task-panel-label">细分阶段</div>';
+
   function stageListHtml(mid) {
     const m = modOf(mid);
     if (isBuiltin(mid)) {
       const tail = mid === 'close_game'
         ? '排在队尾时，只有整轮正常跑完才会走到它；手动停止或报错会跳过。'
         : '任务按列表顺序执行，失败或手动停止会中止整轮，后面的步骤全部跳过。';
-      return '<div class="task-note">这一步没有细分阶段。' + tail + '</div>';
+      return STAGE_LABEL + '<div class="task-note">这一步没有细分阶段。' + tail + '</div>';
     }
     if (!m || !Array.isArray(m.stages)) return '';
+    // 零阶段模块（单 dwell 图，整轮一次跑完、没有可插入的线性起点）：不给假列表
+    if (!m.stages.length) {
+      return STAGE_LABEL + '<div class="task-note">本模块流程不分阶段：从「开始运行」到回大厅一次跑完。</div>';
+    }
     const runningThis = state.is_running && state.queueRun && state.queueRun.current_module === mid;
     const from = state.breakpoints[mid] || m.stages[0];
     let html = '';
@@ -300,7 +308,7 @@
         + (isFrom ? '<span class="bp-badge bp-badge--from">从此处开始</span>' : '')
         + '</li>';
     });
-    return html + '</ul>';
+    return STAGE_LABEL + html + '</ul>';
   }
 
   function cardHtml(mid) {
@@ -327,7 +335,6 @@
       + '</div>'
       + '<div class="task-panel">'
       + '<div class="task-options" data-options></div>'
-      + '<div class="task-panel-label">细分阶段</div>'
       + '<div data-stages>' + stageListHtml(mid) + '</div>'
       + '</div>'
       + '</li>';

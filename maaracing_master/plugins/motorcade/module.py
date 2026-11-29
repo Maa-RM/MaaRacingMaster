@@ -25,8 +25,10 @@ class MotorcadeModule(ActivityModule):
     ID = "motorcade"
     NAME = "车队经营"
 
-    # 阶段清单：GUI 阶段列表与断点下拉的唯一来源。流程是单 dwell 图，阶段即整轮
-    STAGE_ORDER = ["经营收菜"]
+    # 不声明 STAGE_ORDER：整轮是一条单 dwell 收敛图（页面门按屏分流），没有可线性
+    # 插入的起点，硬拆阶段只会得到一个假断点。空清单即 GUI 不显示断点列表。
+    # 封面由核心解析成 URL 下发（core/covers.py），声明相对本插件 resources/ 的文件名。
+    COVER = "cover.jpg"
 
     # 启动前校验的能力集；capture 恒可用，声明是文档性的（不接管输入、不需要手柄）
     REQUIRES: frozenset[str] = frozenset({"capture"})
@@ -43,17 +45,13 @@ class MotorcadeModule(ActivityModule):
 
     def __init__(self, ctx: ActivityContext | None):
         super().__init__(ctx)
-        self._stage: str | None = None
         self._graph: NavGraph | None = None
         self._log_grp = None
 
     @property
     def current_stage(self) -> str | None:
-        return self._stage
-
-    @classmethod
-    def config_summary(cls, config: dict) -> list[str]:
-        return ["全流程自动：收取 → 派遣 → 造访判换"]
+        """无阶段性流程：运行中也不报阶段名，GUI 与底栏回落到模块名。"""
+        return None
 
     # ---------- 结构化日志组归属（speedrush 同款线性组链，类内薄方法） ----------
 
@@ -106,11 +104,10 @@ class MotorcadeModule(ActivityModule):
         if not self.ctx.check_window_aspect():
             logger.log("[车队经营] 游戏窗口不是 16:9（模板与 ROI 按 720p 设计），模块终止", "ERROR")
             return False
-        stages = type(self).STAGE_ORDER
-        if start_from is not None and start_from not in stages:
-            raise ValueError(f"[{type(self).ID}] 未知断点「{start_from}」，合法值见 STAGE_ORDER")
-        self._stage = start_from or stages[0]
-        self._open_grp(f"[车队经营] 收菜启动（断点: {self._stage}）", "session")
+        if start_from is not None:
+            # 本模块没有阶段，任何起点都不是合法断点（GUI 也不提供选择，直调才可能传进来）
+            raise ValueError(f"[{type(self).ID}] 无细分阶段，不接受断点起点「{start_from}」")
+        self._open_grp("[车队经营] 收菜启动", "session")
         ok = False
         try:
             # 开组后的所有出口都在 try 内：图加载/跑图失败也不能漏收组
@@ -133,7 +130,6 @@ class MotorcadeModule(ActivityModule):
                 self._tlog(f"[车队经营] 收菜未完成（{graph.last_outcome}）", "ERROR")
         finally:
             self._end_grp()
-            self._stage = None
         return ok
 
     def stop(self) -> None:
