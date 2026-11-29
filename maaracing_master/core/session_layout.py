@@ -17,6 +17,18 @@
 清单最小字段：`schema` / `session` / `module` / `behavior` / `started_at` /
 `ended_at` / `frames_index` / `frames_dir`；可选 `runs` / `segments` / `meta`。
 帧索引最小字段：`seq` / `ts_mono_ns` / `file`（相对行为目录）。
+
+会话根 `index.jsonl` 的帧行也用同一口径：`file` 相对行为目录，`behavior`
+指明行为目录——两个索引对同一帧指向同一个名字，不因基准不同而错位。
+
+**标注语义声明**（可选顶层字段，读侧据此决定怎么解释索引行，不靠猜）：
+
+- `annotations = "overlay"`：索引行带结构化 `overlay`（core 通用流写它）。
+- `annotations = "external"`：模块私有面——标注不在本索引里（另有独立视图
+  文件或模块流水）。**读侧不得据「行里没有 overlay」推断它是旧版落盘**：
+  私有面本来就不写这个字段，缺省的 `annotations` 才是旧版。
+- `views = ["hud"]`：索引行里指向独立视图文件的键名。视图是给人看的产物，
+  不是证据帧；`file` 恒指证据帧，证据与视图不得互换。
 """
 
 from __future__ import annotations
@@ -117,8 +129,14 @@ def write_manifest(session_root: Path, module: str, behavior: str, *,
                    frames_dir: str | None = ".",
                    runs: list[str] | None = None,
                    segments: list[dict] | None = None,
-                   meta: dict | None = None) -> dict:
-    """建/覆盖一份行为清单。调用方负责给出模块自己认得的可选字段。"""
+                   meta: dict | None = None,
+                   annotations: str | None = None,
+                   views: list[str] | None = None) -> dict:
+    """建/覆盖一份行为清单。调用方负责给出模块自己认得的可选字段。
+
+    `annotations` / `views` 见模块文档的「标注语义声明」；不给就不写键，
+    读侧按旧版兜底推断——新写手应当显式声明，别把解释权留给读侧。
+    """
     session = Path(session_root).name
     target = behavior_dir(session_root, module, behavior)
     payload = {
@@ -137,6 +155,10 @@ def write_manifest(session_root: Path, module: str, behavior: str, *,
         payload["segments"] = list(segments)
     if meta:
         payload["meta"] = dict(meta)
+    if annotations:
+        payload["annotations"] = str(annotations)
+    if views:
+        payload["views"] = list(dict.fromkeys(str(v) for v in views))
     _write_json_atomic(target / MANIFEST_NAME, payload)
     return payload
 

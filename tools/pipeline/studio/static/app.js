@@ -5,6 +5,7 @@ const S = {
   session: "", module: "", behavior: "",
   behaviors: [], frames: [], manifest: null, idx: 0,
   nodes: [], node: null, rect: null, drag: null, showOverlay: true, legacyFrames: false,
+  privateFrames: false,
 };
 
 function setStatus(text) {
@@ -57,11 +58,16 @@ async function loadBehaviors() {
   const el = $("behavior");
   el.innerHTML = "";
   for (const b of S.behaviors) {
+    // 私有面：标注不在索引里（模块另有视图/流水），这里只展示存在，不解释内容。
+    const tag = b.annotations === "external" ? "（私有面）" : "";
     option(el, `${b.module}/${b.behavior}`,
-      `${b.module}/${b.behavior}（${b.frames} 帧）`);
+      `${b.module}/${b.behavior}（${b.frames} 帧）${tag}`);
   }
   if (!S.behaviors.length) {
-    S.module = S.behavior = ""; S.frames = [];
+    S.module = S.behavior = ""; S.frames = []; S.manifest = null;
+    S.privateFrames = false; S.legacyFrames = false;
+    $("scrub").max = "0";
+    $("scrub").value = "0";
     setStatus("该会话没有带清单的行为目录");
     renderAll();
     return;
@@ -83,12 +89,25 @@ async function loadFrames() {
   $("scrub").value = String(S.idx);
   $("manifest").textContent = S.manifest
     ? JSON.stringify(S.manifest, null, 2) : "（无清单）";
-  // 有没有 overlay 字段 = 是「干净落盘」还是「旧版把标注烧进图里」的分水岭。
-  // 旧会话的帧拿来裁模板会长出带字幕的图，先在这里明说一句。
-  S.legacyFrames = S.frames.length > 0 && S.frames.every((r) => !("overlay" in r));
-  setStatus(S.legacyFrames
-    ? `${S.frames.length} 帧 · 旧版落盘（帧上带绘制，裁模板请换新会话）`
-    : `${S.frames.length} 帧`);
+  // 标注语义以清单声明为准（core/session_layout.py 的「标注语义声明」）：
+  //   overlay  = 索引行带结构化标注；
+  //   external = 模块私有面，标注不在本索引里；
+  //   未声明  = 旧版兜底，才按「行里没有 overlay」判带字帧。
+  // 私有面本来就不写 overlay 字段，不能据此当旧版。
+  const ann = (S.manifest && S.manifest.annotations) || "";
+  // segments 是 core 定义的分段字段（跨局/阶段合并一份索引），旧版不会写它；
+  // 带 segments 而标注语义未声明的行为，不能凭空断言「帧上带绘制」。
+  const segmented = !!(S.manifest && Array.isArray(S.manifest.segments));
+  S.privateFrames = ann === "external";
+  S.legacyFrames = !ann && !segmented && S.frames.length > 0
+    && S.frames.every((r) => !("overlay" in r));
+  setStatus(S.privateFrames
+    ? `${S.frames.length} 帧 · 模块私有取证面（帧为原始像素，标注不在本索引）`
+    : S.legacyFrames
+      ? `${S.frames.length} 帧 · 旧版落盘（帧上带绘制，裁模板请换新会话）`
+      : (segmented && !ann)
+        ? `${S.frames.length} 帧 · 分段行为（标注语义未声明）`
+        : `${S.frames.length} 帧`);
   renderAll();
 }
 
@@ -206,17 +225,23 @@ function drawOverlay() {
     if (p && it.text) label(ctx, it.text, p[0] + 18, p[1] + 6, "#ebce87");
   }
 
-  // 底部状态带：与 PEEP 视图同一份文案，同一处位置
-  const lines = (ov.lines || []).slice(0, 2);
-  if (!lines.length) return;
-  const barH = Math.max(28, Math.round(H * 0.055));
+  // 文案按 slot 取，不按数组顺序：与 core 的 _draw_status_band 同一口径，
+  // 将来 payload 增加行也不会把 nav/head 的位置吹跑。
+  const lines = ov.lines || [];
+  const shown = [lines.find((l) => l.slot === "nav"),
+                 lines.find((l) => l.slot === "head")].filter(Boolean);
+  if (!shown.length) return;
+  // 底带高度按原始帧尺寸换算（core 固定 30 逻辑像素），canvas 分辨率与
+  // 显示尺寸可能不等，直接用 H 算比例会随窗口大小漂。
+  const srcH = (Array.isArray(ov.size) && ov.size[1]) || H;
+  const barH = Math.max(28, Math.round(30 * (H / srcH)));
   ctx.fillStyle = "rgba(0,0,0,.72)";
   ctx.fillRect(0, H - barH, W, barH);
   const font = Math.max(11, Math.round(barH * 0.3));
   ctx.font = `${font}px ui-monospace, Consolas, monospace`;
   ctx.textBaseline = "top";
   let y = H - barH + 4;
-  for (const ln of lines) {
+  for (const ln of shown) {
     ctx.fillStyle = ln.slot === "nav" ? "#f5f5f5" : "#b9b9b9";
     ctx.fillText(clip(ctx, String(ln.text || ""), W - 12), 6, y);
     y += Math.round(font * 1.25);
@@ -417,7 +442,7 @@ function bind() {
       document.querySelectorAll(".pane").forEach((p) => p.classList.remove("active"));
       tab.classList.add("active");
       $(`pane-${tab.dataset.tab}`).classList.add("active");
-      if (tab.dataset.tab === "roi") drawRoi();
+      if (tab.dataset.tab === "roi") drawRoi(); else drawOverlay();
     });
   });
   $("session").addEventListener("change", () => loadBehaviors().catch(report));
