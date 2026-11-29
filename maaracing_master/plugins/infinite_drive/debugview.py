@@ -41,7 +41,7 @@ import cv2
 import numpy as np
 
 from maaracing_master.core.debug import _put_text
-from maaracing_master.plugins.infinite_drive.session_layout import (
+from .session_layout import (
     SOURCE_CONTROL,
     build_meta,
     current_session_token,

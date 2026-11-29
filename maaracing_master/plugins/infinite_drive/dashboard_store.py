@@ -22,7 +22,7 @@ from pathlib import Path
 
 from maaracing_master.core.dashboard_contract import DASHBOARD_CONTRACT_VERSION
 from maaracing_master.core.paths import data_dir
-from maaracing_master.plugins.infinite_drive import flow_data
+from . import flow_data
 
 SCHEMA_VERSION = 1
 

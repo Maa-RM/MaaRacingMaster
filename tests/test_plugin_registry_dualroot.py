@@ -13,8 +13,12 @@ teardown 恢复真实环境后重扫还原。
 
 from __future__ import annotations
 
+import importlib
+import re
+import shutil
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -119,6 +123,57 @@ def test_user_plugin_relative_import(rescan):
 
     reg._discover_plugins()
     assert "userplug_c" in reg.MODULE_REGISTRY
+
+
+_ABS_PLUGIN_IMPORT = re.compile(r"^\s*(?:from|import)\s+maaracing_master\.plugins\.")
+
+
+def _runtime_py_files(plugin_dir: Path):
+    """插件运行时文件：跳过 tests/ 与 tools/（测试与开发工具不随插件运行）。"""
+    for path in plugin_dir.rglob("*.py"):
+        parents = set(path.relative_to(plugin_dir).parts[:-1])
+        if parents & {"tests", "tools"}:
+            continue
+        yield path
+
+
+def test_plugin_runtime_code_never_imports_plugins_by_absolute_path():
+    """插件对自己的引用必须走相对导入。
+
+    用户根的插件装进另一个合成包名，绝对包名 `maaracing_master.plugins.<id>`
+    会把资源常量指回内置目录（内置副本不在时直接导入失败）；这条同时守住
+    「插件之间不得互相 import」。
+    """
+    offenders: list[str] = []
+    for plugin_dir in reg._plugin_entries(reg._PLUGINS_ROOT):
+        for path in _runtime_py_files(plugin_dir):
+            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if _ABS_PLUGIN_IMPORT.match(line):
+                    rel = path.relative_to(reg._PLUGINS_ROOT)
+                    offenders.append(f"{rel}:{lineno}: {line.strip()}")
+    assert not offenders, (
+        "插件运行时文件出现绝对插件包导入（外置到用户根会指错目录或导入失败）：\n"
+        + "\n".join(offenders))
+
+
+def test_external_copy_reads_resources_inside_the_copy(tmp_path):
+    """整目录复制到用户根后，模块代码与它读的资源都必须落在副本里。
+
+    这是「拷走即卸载、放入即安装」的底线：外置插件的包名会变，资源常量若写死
+    内置包名，运行时读的仍是内置那份（内置删掉则模块直接导入失败、被跳过）。
+    """
+    src = reg._PLUGINS_ROOT / "motorcade"
+    dst = tmp_path / "motorcade"
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__"))
+    pkg = reg._ensure_user_plugin_pkg(dst)
+    try:
+        module = importlib.import_module(f"{pkg}.module")
+        assert Path(module.__file__).resolve().is_relative_to(dst.resolve()), "模块代码不来自副本"
+        assert module.RES_DIR.resolve().is_relative_to(dst.resolve()), "资源仍指向内置目录"
+        assert (module.RES_DIR / "pipeline" / "motorcade.json").is_file()
+    finally:
+        for name in [n for n in sys.modules if n == pkg or n.startswith(pkg + ".")]:
+            sys.modules.pop(name, None)
 
 
 def test_builtin_wins_same_id(rescan):

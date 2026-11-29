@@ -41,8 +41,8 @@ import cv2
 
 from maaracing_master.core.image_io import write_rgb
 from maaracing_master.core.logger import logger
-from maaracing_master.plugins.infinite_drive.pad_source import PadSampler
-from maaracing_master.plugins.infinite_drive.session_layout import (
+from .pad_source import PadSampler
+from .session_layout import (
     SOURCE_MANUAL,
     build_meta,
     current_session_token,

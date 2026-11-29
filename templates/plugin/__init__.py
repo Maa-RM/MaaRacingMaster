@@ -3,6 +3,11 @@
 
 插件自包含契约：代码、模板、pipeline、配置全部位于本目录内，
 core/registry 按 manifest.py 自动发现；整个目录拷走即卸载、放入即安装。
+
+**插件内对自己的引用一律写相对导入**（``from . import RES_DIR`` /
+``from .sub import X``）：外置到用户数据目录的插件会被装进另一个合成包名，
+绝对包名 ``maaracing_master.plugins.<id>`` 会把资源指回内置目录，内置副本不在时
+直接导入失败。
 """
 
 from pathlib import Path

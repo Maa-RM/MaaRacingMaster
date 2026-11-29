@@ -36,14 +36,14 @@ from maaracing_master.core.perf_sampler import beat
 import time
 from dataclasses import dataclass
 
-from maaracing_master.plugins.infinite_drive.ranges import (
+from .ranges import (
     FAR_MAX_M, MID_MAX_M, NEAR_MAX_M)
 from pathlib import Path
 
 import numpy as np
 
 from maaracing_master.core import dml_lock
-from maaracing_master.plugins.infinite_drive import model_assets
+from . import model_assets
 
 LANE_W = 3.5
 VPX = 640.7
@@ -1462,7 +1462,7 @@ class LaneObsWorker:
         self._perception = perception
         self._yellow = None
         if drive_observations:
-            from maaracing_master.plugins.infinite_drive.yellow_line import YellowAnchor
+            from .yellow_line import YellowAnchor
 
             self._yellow = YellowAnchor()
         self._last_fid = -1
@@ -1726,7 +1726,7 @@ class LaneObsWorker:
                         if not self._yv_refill:
                             self._yv_evidence_t = self._yv_t
                     if self._yellow is not None:
-                        from maaracing_master.plugins.infinite_drive.yellow_line import detect_yellow_edges
+                        from .yellow_line import detect_yellow_edges
 
                         yellow_anchor = self._yellow.update(detect_yellow_edges(rgb), rec["lines"], cam_h,
                                                             (frame_ts_ns or round(t_push * 1e9)) / 1e9,

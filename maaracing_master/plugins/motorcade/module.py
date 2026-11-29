@@ -12,7 +12,7 @@ from __future__ import annotations
 from maaracing_master.core.base import ActivityContext, ActivityModule
 from maaracing_master.core.logger import logger
 from maaracing_master.core.nav_graph import CORE_RES_DIR, NavGraph
-from maaracing_master.plugins.motorcade import RES_DIR
+from . import RES_DIR
 
 # 单轮收菜总时限（秒，兜底墙钟）：全流程 = 清场 + 三槽收取 + 一键派遣 + ≤12 位
 # 造访候选的逐个判换，典型 2~3 分钟；取十分钟量级给弹窗插队留余量。

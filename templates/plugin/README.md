@@ -37,6 +37,11 @@ templates/plugin/
 > GUI 里就能看到效果，按需删减；性能行与看板是注释示例，想用再启用。
 > 删除 `plugins/<id>/` 目录即卸载。所有资源引用一律经 `__init__.py` 的常量自引用，
 > 不依赖 `assets/` 或其它插件的路径，目录搬走即完整带走。
+>
+> **插件内对自己的引用一律写相对导入**（`from . import RES_DIR`、`from .sub import X`）。
+> 外置到用户根的插件会被装进另一个合成包名，绝对包名 `maaracing_master.plugins.<id>`
+> 会把资源指回内置目录；内置副本不在时导入直接失败、插件被跳过。
+> `tests/test_plugin_registry_dualroot.py` 对运行时文件做机检。
 
 ## 安装别人分享的插件（Windows 发行版）
 
