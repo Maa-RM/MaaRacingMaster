@@ -19,7 +19,7 @@ import json
 from dataclasses import dataclass
 from functools import lru_cache
 
-from maaracing_master.plugins.infinite_drive import GATE0_FILE
+from . import GATE0_FILE
 
 # 保险杠视角的地面纵深投影尺（距离 = GROUND_FOCAL_PX × 相机高 ÷ 框底行落差）。
 # 线角的全幅焦距独立从标定文件读取。焦距取横向视场口径的实测值，

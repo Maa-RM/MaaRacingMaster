@@ -9,11 +9,11 @@ import time
 from maaracing_master.core.logger import logger
 from maaracing_master.core.template_match import load_template, match_template_cs
 from maaracing_master.core.trace_sink import get_trace_sink
-from maaracing_master.plugins.infinite_drive import IMAGE_DIR
-from maaracing_master.plugins.infinite_drive.lane_obs import lane_membership, lane_pos_nearest
-from maaracing_master.plugins.infinite_drive.ranges import FAR_MAX_M, MID_MAX_M, NEAR_MAX_M
-from maaracing_master.plugins.infinite_drive.world_model import BUMPER_CAM_H_M, GROUND_FOCAL_PX, load_calib
-from maaracing_master.plugins.infinite_drive.yellow_line import ROAD_HALF_LANES
+from . import IMAGE_DIR
+from .lane_obs import lane_membership, lane_pos_nearest
+from .ranges import FAR_MAX_M, MID_MAX_M, NEAR_MAX_M
+from .world_model import BUMPER_CAM_H_M, GROUND_FOCAL_PX, load_calib
+from .yellow_line import ROAD_HALF_LANES
 
 _DRIVE_HUD = (
     ("inf_drive_score_rate.png", (0.7539, 0.0333, 0.0672, 0.0458), 0.80),
@@ -205,11 +205,11 @@ class LaneDrive:
     """优先保持可通行的路线，在净空允许时贴线超车。"""
 
     def __init__(self) -> None:
-        from maaracing_master.plugins.infinite_drive import (
+        from . import (
             LANE_FP16_MODEL_REL, LANE_MODEL_REL, PERCEPTION_MODEL_REL, model_assets,
         )
-        from maaracing_master.plugins.infinite_drive.lane_obs import LaneObsConfig, LaneObsWorker
-        from maaracing_master.plugins.infinite_drive.perception import StreetPerception
+        from .lane_obs import LaneObsConfig, LaneObsWorker
+        from .perception import StreetPerception
         self._cal = load_calib()
         self._camera_height = BUMPER_CAM_H_M
         self._control = HeadingControl(self._cal.lane_w_m)

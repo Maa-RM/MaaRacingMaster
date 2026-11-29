@@ -15,7 +15,7 @@ import hashlib
 from pathlib import Path
 
 from maaracing_master.core.paths import data_dir, module_data_dir
-from maaracing_master.plugins.infinite_drive import (
+from . import (
     LANE_FP16_MODEL_REL,
     LANE_MODEL_REL,
     MODELS_DIR,

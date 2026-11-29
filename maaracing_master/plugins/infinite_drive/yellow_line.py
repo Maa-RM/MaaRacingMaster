@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from maaracing_master.plugins.infinite_drive.lane_obs import LANE_W, VPX, _line_fit_at, _local_line_good
+from .lane_obs import LANE_W, VPX, _line_fit_at, _local_line_good
 
 ROAD_HALF_LANES = 2
 # 颜色探针的搜索起点和收敛门共用这个标定行。它不承担投影地平线的职责。

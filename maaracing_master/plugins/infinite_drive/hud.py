@@ -68,7 +68,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, cast
 
 from maaracing_master.core.logger import logger
-from maaracing_master.plugins.infinite_drive import HUD_REGIONS_FILE
+from . import HUD_REGIONS_FILE
 
 __all__ = [
     "HudObserver",

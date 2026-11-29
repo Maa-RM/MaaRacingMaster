@@ -24,7 +24,7 @@ from pathlib import Path
 from maaracing_master.core.download import download_file, is_allowed_url
 from maaracing_master.core.paths import module_data_dir
 from maaracing_master.core.update_prefs import preferred_source
-from maaracing_master.plugins.infinite_drive import model_assets
+from . import model_assets
 
 DESCRIPTOR_PATH = model_assets.MODELS_DIR / "download.json"
 DOWNLOAD_TIMEOUT_S = 20
