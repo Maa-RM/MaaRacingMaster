@@ -138,7 +138,8 @@ class MotorcadeModule(ActivityModule):
 
     def stop(self) -> None:
         """请求停止：置生命周期停止信号（run 轮询逐帧响应），并让在途任务尽快收摊。"""
-        self.ctx.lifecycle.request_stop()
+        if self.ctx is not None:
+            self.ctx.lifecycle.request_stop()
         if self._graph is not None:
             self._graph.request_stop()
 

@@ -433,8 +433,10 @@ def color_match_block(frame_bgr, roi, lower, upper, *, method=40, connected=True
     for lo, hi in zip(lower, upper):
         m = cv2.inRange(color, np.array(lo, dtype=np.uint8), np.array(hi, dtype=np.uint8))
         mask = m if mask is None else cv2.bitwise_or(mask, m)
+    if mask is None:      # 区间为空（lower/upper 无配对）时无前景可取
+        return None
     if connected:
-        n, _labels, stats, _cents = cv2.connectedComponentsWithStats(mask, 8)
+        n, _labels, stats, _cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
         best = None  # (count, x, y, w, h)：取像素数最大块，平手取最左
         for i in range(1, n):
             bx, by, bw, bh, _area = stats[i]
