@@ -31,6 +31,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -397,9 +398,56 @@ def _find_browser() -> Path | None:
     return None
 
 
+def _kill_by_profile(profile: Path) -> None:
+    """Windows：干掉命令行里带本次唯一 profile 路径的浏览器进程。
+
+    无头浏览器在 Windows 上可能把启动交给常驻子进程（启动器进程立即退出），
+    探测结束后按唯一 profile 路径精确清理，不碰用户自己的浏览器窗口。"""
+    if sys.platform != "win32":
+        return
+    script = (
+        "Get-CimInstance Win32_Process "
+        "-Filter \"Name='msedge.exe' or Name='chrome.exe'\" | "
+        f"Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains('{profile}') }} | "
+        "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+    )
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", script],
+                       capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def _headless_can_dump(browser: Path) -> bool:
+    """探测前提：无头浏览器是否真的把 DOM 写到 stdout。
+
+    2026-11-29 本机实测 Edge 157（Windows）的 --dump-dom 无任何输出，
+    --screenshot / --print-to-pdf 也都不落文件，而浏览器子进程会常驻；
+    此时页面装载验收拿不到取证，按「环境不具备该能力」跳过，不当成代码缺陷。
+    CI（Linux）的 --dump-dom 正常，IS_CI 仍兜住不得静默跳过。"""
+    with tempfile.TemporaryDirectory(prefix="mm-headless-probe-") as tmp:
+        profile = Path(tmp) / "profile"
+        try:
+            proc = subprocess.run(
+                [str(browser), "--headless=new", "--disable-gpu", "--no-sandbox",
+                 "--no-first-run", "--user-data-dir=" + str(profile),
+                 "--dump-dom", "about:blank"],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=30)
+            ok = "<html" in (proc.stdout or "").lower()
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+        finally:
+            _kill_by_profile(profile)
+    return ok
+
+
 BROWSER = _find_browser()
-if BROWSER is None and IS_CI:
-    pytest.fail("CI 环境没有可用的 Chromium 内核浏览器，页面装载验收不能被静默跳过", pytrace=False)
+# 浏览器存在 ≠ 能无头取证：dump-dom 在本机 Edge 157 上无输出，先验能力再用。
+HEADLESS_OK = BROWSER is not None and _headless_can_dump(BROWSER)
+if not HEADLESS_OK and IS_CI:
+    pytest.fail("CI 环境没有可用的无头浏览器（或 --dump-dom 无输出），"
+                "页面装载验收不能被静默跳过", pytrace=False)
 
 
 def _prepare(tmp_path: Path, scenario: str) -> Path:
@@ -433,7 +481,7 @@ def _run(tmp_path: Path, scenario: str, warmup: bool = True) -> dict:
     return json.loads(html_lib.unescape(match.group(1)))
 
 
-@pytest.mark.skipif(BROWSER is None, reason="未找到 Chromium 内核浏览器（Windows 的 Edge/Chrome 或 Linux 的 chrome/chromium）")
+@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_normal_startup_completes_and_marks_done(tmp_path):
     out = _run(tmp_path, "normal")
     assert out["hidden"] is True, "正常回包时遮罩必须收起"
@@ -456,7 +504,7 @@ def test_normal_startup_completes_and_marks_done(tmp_path):
     assert out["finalInert"] is False, "遮罩放行后没有恢复顶栏/正文/底栏的焦点序列"
 
 
-@pytest.mark.skipif(BROWSER is None, reason="未找到 Chromium 内核浏览器")
+@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_first_run_gate_takes_over_after_boot(tmp_path):
     """首次启动：预热遮罩撤下后由声明门接管，界面隔离，不得直接进聚光灯。"""
     out = _run(tmp_path, "firstrun")
@@ -471,7 +519,7 @@ def test_first_run_gate_takes_over_after_boot(tmp_path):
         "重新打开后同意按钮一直禁用：倒计时状态没有重置")
 
 
-@pytest.mark.skipif(BROWSER is None, reason="未找到 Chromium 内核浏览器")
+@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_late_init_finalizes_once_and_blocks_keyboard(tmp_path):
     """初始化晚于总时限才回包：兜底已经收过尾，晚到的初始化不得再收一遍
     （二次体检、关掉用户弹窗），也不得借遮罩期间的键盘焦点启动任务。"""
@@ -490,7 +538,7 @@ def test_late_init_finalizes_once_and_blocks_keyboard(tmp_path):
     assert out["finalInert"] is False, "收尾后未恢复焦点序列"
 
 
-@pytest.mark.skipif(BROWSER is None, reason="未找到 Chromium 内核浏览器")
+@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_init_failure_releases_without_marking_done(tmp_path):
     """初始化直接报错：预热没有意义，放出界面但不得写完成标记（否则下次不再预热）。"""
     out = _run(tmp_path, "initfail")
@@ -499,7 +547,7 @@ def test_init_failure_releases_without_marking_done(tmp_path):
     assert out["hiddenAt"] < 5000, f"初始化失败应立即放行：{out['hiddenAt']}ms"
 
 
-@pytest.mark.skipif(BROWSER is None, reason="未找到 Chromium 内核浏览器")
+@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_announcement_retries_on_about_tab_after_network_recovery(tmp_path):
     """普通 ZIP 没有后台检查：启动公告拉取失败后，切进关于页要能补拉出公告。"""
     out = _run(tmp_path, "announcefail")
@@ -509,7 +557,7 @@ def test_announcement_retries_on_about_tab_after_network_recovery(tmp_path):
         f"公告应只在启动失败后补拉一次，实际 {out['announceCalls']} 次")
 
 
-@pytest.mark.skipif(BROWSER is None, reason="未找到 Chromium 内核浏览器")
+@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_dismiss_checkbox_keeps_focus_after_rerender(tmp_path):
     """勾选「本次更新不再提示」会回一张新快照：原地更新，焦点不得从复选框掉到 body。"""
     out = _run(tmp_path, "remindfocus")
@@ -520,7 +568,7 @@ def test_dismiss_checkbox_keeps_focus_after_rerender(tmp_path):
         f"勾选后的说明没有就地更新：{rf.get('hint')!r}")
 
 
-@pytest.mark.skipif(BROWSER is None, reason="未找到 Chromium 内核浏览器")
+@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_hot_start_keeps_tabs_clickable(tmp_path):
     """热启动没有遮罩（首帧 boot-skip），切页不能被「已放行」标志挡住——
     否则第二次启动起四个 tab 全部点不动。"""
@@ -529,7 +577,7 @@ def test_hot_start_keeps_tabs_clickable(tmp_path):
     assert out["tabOk"] is True, "热启动后点击关于 tab 未切页"
 
 
-@pytest.mark.skipif(BROWSER is None, reason="未找到 Chromium 内核浏览器")
+@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_no_reply_releases_ui_without_marking_done(tmp_path):
     out = _run(tmp_path, "noreply")
     assert out["hidden"] is True, "后端不回包时也必须按总时限放出界面"
@@ -538,7 +586,7 @@ def test_no_reply_releases_ui_without_marking_done(tmp_path):
     assert out["hiddenAt"] >= 10000, f"兜底应接近 12 秒时限才放行，实际 {out['hiddenAt']}ms"
 
 
-@pytest.mark.skipif(BROWSER is None, reason="未找到 Chromium 内核浏览器")
+@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_late_dialog_closes_itself_after_deadline(tmp_path):
     out = _run(tmp_path, "latepopup")
     assert out["hidden"] is True
@@ -548,7 +596,7 @@ def test_late_dialog_closes_itself_after_deadline(tmp_path):
         "遮罩撤下后回包才到：不得再开预热弹窗抢焦点")
 
 
-@pytest.mark.skipif(BROWSER is None, reason="未找到 Chromium 内核浏览器")
+@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_dashboard_error_does_not_mark_warmup_done(tmp_path):
     """看板回错 = 该预热面没画出来，不能写完成标记。"""
     out = _run(tmp_path, "dashfail")
@@ -557,7 +605,7 @@ def test_dashboard_error_does_not_mark_warmup_done(tmp_path):
     assert out["step"].startswith("未完成"), f"步骤文案应标记未完成：{out['step']!r}"
 
 
-@pytest.mark.skipif(BROWSER is None, reason="未找到 Chromium 内核浏览器")
+@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_env_center_error_does_not_mark_warmup_done(tmp_path):
     """环境中心回错写的是错误文案，不能被当成「内容已就绪」。"""
     out = _run(tmp_path, "envfail")
@@ -566,7 +614,7 @@ def test_env_center_error_does_not_mark_warmup_done(tmp_path):
     assert out["step"].startswith("未完成"), f"步骤文案应标记未完成：{out['step']!r}"
 
 
-@pytest.mark.skipif(BROWSER is None, reason="未找到 Chromium 内核浏览器")
+@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_dashboard_rebuild_fetches_into_live_node(tmp_path):
     """慢看板在途时重建数据页：旧回包不得写进已移除的节点，新页要立刻重取。"""
     out = _run(tmp_path, "rebuilddash")
@@ -579,7 +627,7 @@ def test_dashboard_rebuild_fetches_into_live_node(tmp_path):
     assert "看板已就绪" in out["dashText"], f"新节点没有收到看板内容：{out['dashText']!r}"
 
 
-@pytest.mark.skipif(BROWSER is None, reason="未找到 Chromium 内核浏览器")
+@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_slow_dashboard_reuses_inflight_request(tmp_path):
     out = _run(tmp_path, "slowdash")
     assert out["dashLoaded"] == "demo", "慢回包也必须把看板内容画出来"
