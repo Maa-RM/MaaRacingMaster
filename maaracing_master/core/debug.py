@@ -997,6 +997,9 @@ class NavigationDebugger:
 
         标注不进像素、只进 `frames.jsonl` 的 `overlay` 字段：文案与坐标因此可被
         程序读取（回放画层、按帧检索、训练集筛选），而图本身永远是干净样本。
+
+        返回**相对行为目录**的文件名，与行为目录帧索引的 `file` 同一口径；
+        会话时间线的帧行也用它，两个索引对同一帧不会各指一路。
         """
         with self._lock:
             run_dir = self._run_dir
@@ -1027,7 +1030,7 @@ class NavigationDebugger:
                 "run_id": self._run_id,
                 "overlay": payload or None,
             })
-            return str(path.relative_to(run_dir)).replace("\\", "/")
+            return path.name
         except Exception:  # noqa: BLE001
             return None
 

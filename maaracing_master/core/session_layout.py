@@ -18,6 +18,9 @@
 `ended_at` / `frames_index` / `frames_dir`；可选 `runs` / `segments` / `meta`。
 帧索引最小字段：`seq` / `ts_mono_ns` / `file`（相对行为目录）。
 
+会话根 `index.jsonl` 的帧行也用同一口径：`file` 相对行为目录，`behavior`
+指明行为目录——两个索引对同一帧指向同一个名字，不因基准不同而错位。
+
 **标注语义声明**（可选顶层字段，读侧据此决定怎么解释索引行，不靠猜）：
 
 - `annotations = "overlay"`：索引行带结构化 `overlay`（core 通用流写它）。

@@ -123,10 +123,15 @@ class TestStorageLayout:
             d.close_segment(scope, "completed")
             _wait(d)
 
-            files = [x["file"] for x in _index_lines(tmp_path) if x["type"] == "frame"]
-            assert files[0].startswith("speedrush/nav/")
-            assert files[1].startswith("speedrush/control/")
-            assert all("/00_" not in f and "/01_" not in f for f in files)
+            rows = [x for x in _index_lines(tmp_path) if x["type"] == "frame"]
+            assert [r["behavior"] for r in rows] == ["speedrush/nav", "speedrush/control"]
+            # 帧行的 file 与行为目录索引同口径：裸文件名，目录由 behavior 指明
+            assert all("/" not in r["file"] for r in rows)
+            photos = [p.relative_to(tmp_path).as_posix()
+                      for p in tmp_path.rglob("*.jpg")]
+            assert {"/".join(p.split("/")[:2]) for p in photos} == {
+                "speedrush/nav", "speedrush/control"}
+            assert all("/00_" not in p and "/01_" not in p for p in photos)
         finally:
             d.end_run()
 
