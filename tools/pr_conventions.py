@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""PR 准入机检：分支命名（硬拦）、体积（只警告）、门禁自伤（硬拦）。
+"""PR 准入机检：分支命名（硬拦）、体积（只警告）、门禁自伤（硬拦）、归档区改动（只警告）。
 
-口径来自 [ADR-0028](../docs/adr/0028-arch-global-分支模型定为单主干与短命主题分支.md) 决策 5：
+口径来自 [ADR-0028](../docs/adr/0028-arch-global-分支模型定为单主干与短命主题分支.md) 决策 5（前三项）
+与插件归档的冻结口径（[tools/experiments/README.md](../tools/experiments/README.md)「随插件归档」）：
 
 - **命名**：头分支必须匹配 `type/slug`（`feat` / `fix` / `chore` / `hotfix` / `release`，
   slug 只用 `a-z0-9.-`）；`dependabot/**` 是机器生成分支，豁免。这一条零歧义，硬拦。
@@ -10,6 +11,10 @@
 - **门禁自伤**：同一个 PR 既改门禁定义（`.github/workflows/**` 含锁文件、或本检查器）、
   又在测试上做减法时硬拦并要求人工复核——它挡的是「为变绿改门禁」。只改门禁定义不做
   减法时给警告，提示合入前需人工复核。
+- **归档区改动**：改动路径落在 `maaracing_master/plugins/_archive/` 下时**只警告**。归档插件
+  是冻结史料（退役插件整体搬入，随它归档的实验同址冻结），现役主题的正常改动不该落在
+  这里；但复算考古、修缮取证样本、以及随插件搬家的路径修正都是合法需求，机器判不了哪种
+  是哪种，所以只把改动摆到评审眼前、要求 PR 描述给出缘由，不阻断。
 
 测试减法的判据：
 
@@ -35,7 +40,7 @@ job 换成空跑。因此本闸对恶意 PR 是提示而非硬约束；门禁文
 
 `--head-ref` 缺省读 `GITHUB_HEAD_REF`；`--base` 与 `--head` 缺省为 `origin/master` 与 `HEAD`；
 `--repo` 缺省为本文件所在仓库（CI 跑 base 副本时显式指向 PR 检出目录）。
-命名不合规或门禁自伤时退出码 1，体积越线与门禁定义改动只打印警告、退出码 0。
+命名不合规或门禁自伤时退出码 1；体积越线、门禁定义改动与归档区改动只打印警告、退出码 0。
 """
 from __future__ import annotations
 
@@ -61,6 +66,8 @@ SIZE_FILE_SOFT = 20
 
 WORKFLOW_DIR = ".github/workflows/"
 CHECKER_PATH = "tools/pr_conventions.py"
+# 归档插件目录：冻结史料，改动只提示不阻断（判据见模块 docstring）。
+ARCHIVE_DIR = "maaracing_master/plugins/_archive/"
 
 DEFAULT_TEST_ROOTS = ("tests",)
 DEFAULT_TEST_PATTERNS = ("test_*.py", "*_test.py")
@@ -110,6 +117,24 @@ def size_warnings(diff: Diff) -> list[str]:
             f"超过软线 {SIZE_LINE_SOFT}；请说明为何不能拆"
         )
     return out
+
+
+def archive_warnings(changes: tuple[tuple[str, str], ...]) -> list[str]:
+    """归档插件目录下的改动：只提示，不阻断。
+
+    重命名两侧都算——从归档里搬出去与往归档里搬进来都是「动了冻结史料」，需要评审看见。
+    清单截断到前几个，条数另说。
+    """
+    touched: list[str] = []
+    for old, new in changes:
+        for path in (old, new):
+            if path.startswith(ARCHIVE_DIR) and path not in touched:
+                touched.append(path)
+    if not touched:
+        return []
+    shown = "、".join(touched[:5])
+    more = f" 等 {len(touched)} 个文件" if len(touched) > 5 else ""
+    return [f"改动触及归档插件目录（{shown}{more}）；归档区是冻结史料，请在 PR 描述里说明为何必须改它"]
 
 
 def _skip_decorated(decorators: list[ast.expr]) -> bool:
@@ -308,7 +333,7 @@ def _git_optional(repo: Path, *args: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="PR 准入机检（命名 / 体积 / 门禁自伤）")
+    parser = argparse.ArgumentParser(description="PR 准入机检（命名 / 体积 / 门禁自伤 / 归档区）")
     parser.add_argument("--head-ref", default=os.environ.get("GITHUB_HEAD_REF", ""), help="PR 头分支名")
     parser.add_argument("--base", default="origin/master", help="基线 ref（默认 origin/master）")
     parser.add_argument("--head", default="HEAD", help="头 ref（默认 HEAD）")
@@ -329,6 +354,9 @@ def main(argv: list[str] | None = None) -> int:
         warn = f"本 PR 修改门禁定义（{', '.join(gate_paths)}），合入前需人工复核（ADR-0028 / CONTRIBUTING）"
         print(f"::warning title=门禁定义改动::{warn}")
         print(f"[门禁] {warn}")
+    for warn in archive_warnings(diff.changes):
+        print(f"::warning title=归档区改动::{warn}")
+        print(f"[归档] {warn}")
 
     print(f"[净增量] {diff.files} 文件 +{diff.added}/-{diff.removed}")
     if hard:

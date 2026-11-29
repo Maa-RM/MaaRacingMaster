@@ -20,8 +20,10 @@ if str(REPO) not in sys.path:
 from tools.pr_conventions import (  # noqa: E402
     CHECKER_PATH,
     Diff,
+    archive_warnings,
     is_gate_path,
     judge_self_harm,
+    main as run_conventions,
     name_problems,
     parse_numstat_path,
     size_warnings,
@@ -137,6 +139,49 @@ def test_size_warnings_on_lines_and_files() -> None:
     warns = size_warnings(_diff(paths=tuple(f"f{i}.py" for i in range(25)), added=400, removed=100))
     assert len(warns) == 2
     assert any("行" in w for w in warns) and any("文件" in w for w in warns)
+
+
+def test_archive_warnings_silent_for_active_paths() -> None:
+    changes = (
+        ("maaracing_master/plugins/infinite_drive/module.py",
+         "maaracing_master/plugins/infinite_drive/module.py"),
+        ("docs/plan.md", "docs/plan.md"),
+    )
+    assert archive_warnings(changes) == []
+
+
+def test_archive_warnings_flags_archived_plugin_file() -> None:
+    path = "maaracing_master/plugins/_archive/speedrush/module.py"
+    warns = archive_warnings(((path, path),))
+    assert len(warns) == 1
+    assert path in warns[0]
+
+
+def test_archive_warnings_covers_rename_into_archive() -> None:
+    # 搬进归档同样是「动了冻结史料」，新路径那一侧必须命中
+    warns = archive_warnings((("plugins/old/module.py", "maaracing_master/plugins/_archive/old/module.py"),))
+    assert len(warns) == 1
+
+
+def test_archive_warnings_truncates_long_lists() -> None:
+    changes = tuple(
+        (f"maaracing_master/plugins/_archive/x/f{i}.py",) * 2 for i in range(7)
+    )
+    warns = archive_warnings(changes)
+    assert len(warns) == 1 and "等 7 个文件" in warns[0]
+
+
+def test_archive_change_warns_without_blocking(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # 回归锁：归档区改动的唯一效果是提示——退出码必须仍是 0
+    _branch(repo, "fix/archive-tweak")
+    _write(repo, "maaracing_master/plugins/_archive/speedrush/module.py", "X = 1\n")
+    _commit(repo, "touch archive")
+    code = run_conventions(
+        ["--repo", str(repo), "--head-ref", "fix/archive-tweak", "--base", "master", "--head", "HEAD"]
+    )
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "[归档]" in out and "_archive/speedrush/module.py" in out
 
 
 def test_metrics_counts_plain_tests() -> None:
