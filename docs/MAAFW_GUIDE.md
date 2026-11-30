@@ -391,6 +391,19 @@ tasker.post_task("日常清理").wait()
 | 同屏多目标取哪个         | `order_by`(Horizontal/Vertical/Score/Area/Length/Random/Expected) + `index`   | `index` 支持负数（Python 规则），越界=无结果                                                                  |
 | 内置组合仍表达不了        | 才 `Custom`（见 §5.4/§6）                                                         | 官方判据：逻辑复杂到 JSON 堆不动、或涉及算法；能用 JSON 不用 Custom                                                     |
 
+**桥与原生同名键的默认值不同——这是决策，不是疏漏。** 本项目真源里的识别件走桥（[ADR-0030](adr/0030-arch-global-识别件统一走桥，原生识别器不接入.md)），桥实现了几个与原生同名的键，缺省值不同：
+
+| 键 | 原生缺省 | 桥缺省 | 差异的实际影响 |
+|---|---|---|---|
+| `threshold`（模板） | 0.7 | 0.75 | 桥更严：不写阈值时，同一模板在桥下更难命中 |
+| `threshold`（守卫内） | 0.7 | 0.75 | 同上 |
+| `threshold`（点击后等待 settle 内） | 0.7 | 0.8 | 判「按钮已消失」更严 |
+| `ColorMatch.method` | 4（RGB） | 40（HSV） | 桥默认按色相取块 |
+| `ColorMatch.connected` | false | true | 桥默认只数最大连通块 |
+| OCR 置信度 | `threshold` 0.3 | `min_score` 0.5（键名也不同） | 桥更严 |
+
+**为什么不改齐**：真源里仍有大量节点靠缺省值工作（文字识别的 15 处全部没写置信度下限），把桥默认改成原生默认，等于一次性改掉这些节点的判定条件，而且不会有任何报错——比「默认值和原生不一样」危险得多。代价是**迁移或对照时必须显式写全参数**；两侧差异值与代码侧常量由 `tests/test_nav_bridge_defaults.py` 锁住，取值以 `core/nav_graph.py` 的 `DEFAULT_*` 常量为准。
+
 ### 5.4 何时用 Custom、何时纯 JSON
 
 - 纯"点已知按钮/等已知文字"→ 纯 JSON。

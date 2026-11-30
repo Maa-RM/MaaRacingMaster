@@ -99,6 +99,20 @@ STOP_SETTLE_TIMEOUT_S = 10.0
 # 才是基础设施故障；静止帧继续复用，由步骤总时限兜底。
 FRAME_STATIC_WARN_MS = 2000.0
 
+# ---- 桥识别器的缺省参数（**与原生同名键的默认值不同，这是有意为之**）----
+# 原生：TemplateMatch.threshold 0.7 / ColorMatch.method 4(RGB) / ColorMatch.connected false
+# / OCR.threshold 0.3；桥：0.75 / 40(HSV) / true / min_score 0.5。
+# 为什么不改齐：真源里仍有大量节点靠缺省值工作（文字识别 15 个节点全部没写置信度下限），
+# 改默认等于一次性改掉这些节点的判定条件，属静默变更——比"默认值和原生不一样"更危险。
+# 代价是迁移/对照时必须显式写全参数：数值差异由 `tests/test_nav_bridge_defaults.py`
+# 锁住，差异表见 MAAFW_GUIDE §5.3。
+DEFAULT_TEMPLATE_THRESHOLD = 0.75
+DEFAULT_GUARD_THRESHOLD = 0.75
+DEFAULT_SETTLE_THRESHOLD = 0.8
+DEFAULT_COLORMATCH_METHOD = 40
+DEFAULT_COLORMATCH_CONNECTED = True
+DEFAULT_OCR_MIN_SCORE = 0.5
+
 # 导航段（`run` 压的 nav 段）的**存盘**采样频率（Hz）。
 #
 # 为什么与 `RUN_SAMPLE_HZ` 分开：默认 10Hz 是「调试流整体采样率」，对启动链这种
@@ -251,7 +265,7 @@ class TemplateRecognizer(CustomRecognition):
         box, score, hit_name = find_any_cs(
             rgb, names, self._graph.image_dirs,
             colorspace=p.get("colorspace", "rgb"),
-            threshold=float(p.get("threshold", 0.75)),
+            threshold=float(p.get("threshold", DEFAULT_TEMPLATE_THRESHOLD)),
             thresholds=arb, roi=roi)
         if box is None:
             name = argv.node_name
@@ -273,7 +287,7 @@ class TemplateRecognizer(CustomRecognition):
             g_box, _gs, _gn = find_any_cs(
                 rgb, [strip_ext(t) for t in guard["templates"]], self._graph.image_dirs,
                 colorspace=p.get("colorspace", "rgb"),
-                threshold=float(guard.get("threshold", 0.75)), roi=g_roi)
+                threshold=float(guard.get("threshold", DEFAULT_GUARD_THRESHOLD)), roi=g_roi)
             if g_box is None:
                 self._graph._log(f"[v4] 「{argv.node_name}」主命中但守卫未同帧出现（保险丝）", "DEBUG")
                 return self.AnalyzeResult(box=None, detail={"blocked_by": "guard"})
@@ -377,7 +391,7 @@ class OcrRecognizer(CustomRecognition):
 
         zone = clamp_zone(p.get("roi") or (0.0, 0.0, 1.0, 1.0))
         blocks = get_det_engine().recognize_blocks_in(
-            rgb, zone, min_score=float(p.get("min_score", 0.5)))
+            rgb, zone, min_score=float(p.get("min_score", DEFAULT_OCR_MIN_SCORE)))
         name = argv.node_name
         if blocks is None:
             if name not in self._miss_edges:
@@ -499,8 +513,8 @@ class ColorMatchRecognizer(CustomRecognition):
         roi_px = (int(x1 * W), int(y1 * H), int((x2 - x1) * W), int((y2 - y1) * H))
         res = color_match_block(
             frame, roi_px, lower, upper,
-            method=int(p.get("method", 40)),
-            connected=bool(p.get("connected", True)))
+            method=int(p.get("method", DEFAULT_COLORMATCH_METHOD)),
+            connected=bool(p.get("connected", DEFAULT_COLORMATCH_CONNECTED)))
         threshold = int(p.get("count", 1))
         name = argv.node_name
         if res is None or res[1] < threshold:
@@ -667,7 +681,7 @@ class ClickAction(CustomAction):
             return None
 
         rect = settle.get("rect") or (0, 0, 1, 1)
-        threshold = float(settle.get("threshold", 0.8))
+        threshold = float(settle.get("threshold", DEFAULT_SETTLE_THRESHOLD))
         colorspace = settle.get("colorspace", "rgb")
         deadline = time.monotonic() + budget_s
         started = time.monotonic()
