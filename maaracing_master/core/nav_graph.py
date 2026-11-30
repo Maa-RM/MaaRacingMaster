@@ -57,8 +57,8 @@ from maa.tasker import Tasker
 from maaracing_master.core.advance import (
     AdvanceRecognizer,
     RECOGNIZER_NAME as ADVANCE_NAME,
-    normalize_text,
 )
+from maaracing_master.core.text_blocks import TIE_BIGGEST, select
 from maaracing_master.core.clicker import Clicker
 from maaracing_master.core.logger import logger
 from maaracing_master.core.ocr import clamp_zone, get_det_engine
@@ -69,7 +69,6 @@ from maaracing_master.core.template_match import (
     cursor_box_norm,
     find_any_cs,
     load_template,
-    match_template_cs,
     occlusion_ratio,
     strip_ext,
 )
@@ -320,29 +319,15 @@ class TemplateRecognizer(CustomRecognition):
 def pick_expected_block(blocks, expected: list[str]):
     """按 expected 文案挑块：归一化后「包含」即命中，表序优先、同序取大块。
 
-    与 advance.pick_block 的分工：那边是「未知页面找推进按钮」（白/黑名单 + 区域 +
-    面积全套误点防护）；这边是「已知文案定位」（调用方用紧 roi 保证不串字，判定
-    只剩文案匹配）。抽成纯函数同理——选择规则必须可单测锁住。
+    与 `advance` 的分工：那边是「未知页面找推进按钮」，并列即弃权；这边是「已知文案
+    定位」，调用方用紧 roi 保证不串字，并列只意味着同一元素的重复检测，故取大框。
+    判定内核只有一份（`text_blocks.select`），差别只是并列策略——两边各写一遍时，
+    同一屏两块同文案会在两条通路上点不同的块。
 
     返回 OcrBlock 或 None；expected 空表返回 None（无依据不命中）。
     """
-    wanted = [normalize_text(w) for w in expected if normalize_text(w)]
-    if not wanted:
-        return None
-    best = None
-    for block in blocks:
-        text = normalize_text(block.text)
-        if not text:
-            continue
-        rank = next((i for i, w in enumerate(wanted) if w in text), None)
-        if rank is None:
-            continue
-        x1, y1, x2, y2 = block.rect
-        area = max(0.0, x2 - x1) * max(0.0, y2 - y1)
-        key = (rank, -area)
-        if best is None or key < best[0]:
-            best = (key, block)
-    return None if best is None else best[1]
+    block, _word, _tied = select(blocks, words=expected, on_tie=TIE_BIGGEST)
+    return block
 
 
 class OcrRecognizer(CustomRecognition):
@@ -670,7 +655,7 @@ class ClickAction(CustomAction):
         # 模板缺失会让「认不出来」恒真 → 等于静默删掉 800ms 兜底。先证实模板都在，
         # 缺一个就退回旧的固定睡，并把故障留在日志里。
         try:
-            tpls = [load_template(n, graph.image_dirs) for n in names] if names else []
+            tpls = [load_template(n, graph.image_dirs) for n in names]
         except Exception as exc:  # noqa: BLE001 —— 模板目录异常同样不得改写点击结果
             graph._log(f"[v4] 「{node_name}」settle 模板加载异常（{exc!r}），退回固定停顿",
                        "WARNING")
@@ -701,16 +686,12 @@ class ClickAction(CustomAction):
                     x1, y1, x2, y2 = rect
                     roi = (int(x1 * W), int(y1 * H),
                            int((x2 - x1) * W), int((y2 - y1) * H))
-                    best, visible = 0.0, False
-                    match_tpls = [t for t in tpls if t is not None]  # 上面已拦缺失模板，此行只为收窄
-                    for tpl in match_tpls:
-                        box, val = match_template_cs(
-                            frame, tpl, colorspace=colorspace,
-                            threshold=threshold, roi=roi)
-                        best = max(best, val)
-                        if box is not None:
-                            visible = True
-                            break
+                    # 与识别同一内核与同一判定：多模板取最高分、逐模板阈值可用。
+                    # 此前这里是第三套选择规则（单阈值、先命中即 break）。
+                    box, best, _hit = find_any_cs(
+                        frame, names, graph.image_dirs, colorspace=colorspace,
+                        threshold=threshold, roi=roi)
+                    visible = box is not None
                 except Exception as exc:  # noqa: BLE001 —— 匹配异常不得改写点击结果
                     graph._log(f"[v4] 「{node_name}」settle 匹配异常（{exc!r}），"
                                "退回固定停顿", "WARNING")

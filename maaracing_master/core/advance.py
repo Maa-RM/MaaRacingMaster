@@ -46,12 +46,12 @@
 from __future__ import annotations
 
 import json
-import re
 
 import cv2
 from maa.custom_recognition import CustomRecognition
 
 from maaracing_master.core.ocr import clamp_zone, get_det_engine
+from maaracing_master.core.text_blocks import TIE_ABSTAIN, normalize_text, select
 
 RECOGNIZER_NAME = "MaaRM_Advance"
 
@@ -80,61 +80,17 @@ def _parse(raw) -> dict:
     return val if isinstance(val, dict) else {}
 
 
-_PUNCT = re.compile(r"[\s，。、,\.:：!！?？\-—_·…（）()\[\]【】\"'“”‘’/\\|]+")
-
-
-def normalize_text(text: str) -> str:
-    """去掉空白与标点，只留实义字。
-
-    OCR 会在汉字之间插空格、把「继续」读成全角带标点的串，比对前必须归一，
-    否则「继 续」与「继续」会被当成两个词。
-    """
-    return _PUNCT.sub("", text or "")
-
-
-def _ranked(blocks, *, words, blocklist, zone, max_chars, min_area):
-    """按白/黑名单与区域筛出候选，返回 [(白名单序, 块, 命中的词)]。抽成纯函数便于锁语义。"""
-    words = [normalize_text(w) for w in words]
-    blocklist = [normalize_text(w) for w in blocklist]
-    out = []
-    for block in blocks:
-        text = normalize_text(block.text)
-        if not text or len(text) > max_chars:
-            continue
-        if any(bad and bad in text for bad in blocklist):
-            continue
-        rank = next((i for i, w in enumerate(words) if w and w in text), None)
-        if rank is None:
-            continue
-        x1, y1, x2, y2 = block.rect
-        if x1 < zone[0] or y1 < zone[1] or x2 > zone[2] or y2 > zone[3]:
-            continue
-        area = max(0.0, x2 - x1) * max(0.0, y2 - y1)
-        if area < min_area:
-            continue
-        out.append((rank, block, words[rank], area))
-    return out
-
-
 def decide(blocks, *, words, blocklist, zone, max_chars, min_area):
     """在文字块里挑出「该点的那一个」。返回 ((block, 命中的词) | None, 并列文案列表)。
 
     并列列表非空 = **判了但不敢点**：白名单序相同、文案却不同，属语义歧义。
-    这一条是 2026-11-30 真机事故的判据修正——月卡弹窗两块都含「领取」，
-    旧规则按面积取大的，正好点中付费的「领取并续费」。面积只用来在**同文案**
-    多块之间取一个更稳的框（重复检测），不参与不同文案之间的取舍。
+    面积只用来在**同文案**多块之间取一个更稳的框（重复检测），不参与不同文案之间的
+    取舍——旧规则按面积择优，正好点中月卡弹窗里付费的「领取并续费」。
     """
-    cands = _ranked(blocks, words=words, blocklist=blocklist, zone=zone,
-                    max_chars=max_chars, min_area=min_area)
-    if not cands:
-        return None, []
-    best_rank = min(c[0] for c in cands)
-    top = [c for c in cands if c[0] == best_rank]
-    texts = {normalize_text(c[1].text) for c in top}
-    if len(top) > 1 and len(texts) > 1:
-        return None, [normalize_text(c[1].text) for c in top]
-    keep = max(top, key=lambda c: c[3])
-    return (keep[1], keep[2]), []
+    hit, word, tied = select(blocks, words=words, blocklist=blocklist, zone=zone,
+                             max_chars=max_chars, min_area=min_area,
+                             on_tie=TIE_ABSTAIN)
+    return ((hit, word) if hit is not None else None), tied
 
 
 def pick_block(blocks, *, words, blocklist, zone, max_chars, min_area):
