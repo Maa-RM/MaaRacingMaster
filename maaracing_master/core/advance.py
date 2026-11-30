@@ -18,12 +18,19 @@
 `core/ocr.py` 的 BLOCK_DET_* 注释），只在「所有已知页面都不匹配」时才付。
 裁剪与框映射由 `RapidOcrEngine.recognize_blocks_in` 承担，本模块只做文案筛选。
 
-**误点防护**（这是本识别器唯一的实质风险，三条都必须留着）：
+**误点防护**（这是本识别器唯一的实质风险，四条都必须留着）：
   1. 位置先验 `zone`：默认只在下半屏找。推进按钮在游戏 UI 里恒在下半屏；顶部 HUD
      的「领取 / 任务 / 活动」不在候选范围，避免在大厅上误点。
   2. 文案白名单 + 长度上限：按钮文案短（≤8 字）。长段落即使含「继续」也不点。
-  3. 黑名单：购买、消耗、钻石、点券、取消、分享……命中即整块淘汰。宁可这一页过不去，
-     也不能点掉一次购买或分享。
+  3. 黑名单：购买、消耗、续费、兑换、抽取、出售、重置……命中即整块淘汰。宁可这一页
+     过不去，也不能点掉一次购买或分享。词条不是拍脑袋写的：可枚举的高风险按钮文案
+     取自游戏本地化表，`tests/test_core_advance.py` 有一条覆盖回归锁着（新出现的
+     高风险文案没被任一词条覆盖时，那条测试会红）。
+  4. **同序并列即弃权**（2026-11-30 真机事故后加）：白名单序相同、文案却不同的多块
+     同时命中时，不按面积挑大的，直接判不命中并告警。事故样本是月卡弹窗——
+     「领取奖励」与「领取并续费」都含「领取」，付费钮面积更大，于是被面积择优点中。
+     面积只用于「同文案多块」的取框，不参与「不同文案之间」的选择：前者是重复检测，
+     后者是语义歧义，后者只能弃权。
 
 **边界**：本识别器只负责"找到了就点那一个框"，不做连锁点击、不猜下一步；点完由节点
 真源回入口重判。无字控件（关闭叉、返回箭头）不归它管——OCR 认不出图形，那类仍走模板。
@@ -52,7 +59,13 @@ DEFAULT_WORDS: tuple[str, ...] = (
     "继续", "进入", "领取", "确定", "确认", "下一步", "点击屏幕", "点击空白", "跳过",
 )
 DEFAULT_BLOCKLIST: tuple[str, ...] = (
+    # 既有：劣后于「推进」的取消类与付费类的常见词
     "购买", "消耗", "钻石", "点券", "取消", "退出", "删除", "分享", "转发", "发送", "订阅", "充值",
+    # 2026-11-30 按游戏本地化表的高风险按钮文案全表补齐：花货币族的动词本身即风险标记
+    # （购买 / 续费 / 解锁 / 兑换 / 抽取 / 合成 / 出售 / 重置 …），命中即淘汰。
+    "续费", "续购", "开通", "解锁", "升级", "兑换", "抽取", "抽奖", "许愿", "合成",
+    "升星", "出售", "卖出", "分解", "清空", "重置", "投入", "转移", "竞拍", "出价",
+    "上架", "获得", "提取", "开启", "锁定", "提车", "提升", "同款",
 )
 DEFAULT_ZONE: tuple[float, float, float, float] = (0.0, 0.45, 1.0, 1.0)
 MAX_TEXT_CHARS = 8
@@ -79,15 +92,11 @@ def normalize_text(text: str) -> str:
     return _PUNCT.sub("", text or "")
 
 
-def pick_block(blocks, *, words, blocklist, zone, max_chars, min_area):
-    """在文字块里挑出「该点的那一个」。返回 (block, 命中的白名单词) 或 None。
-
-    抽成纯函数是为了让判定规则可以被单测锁住——误点防护全在这几条筛子上，
-    它们退化成「有字就点」之前，必须先有测试红。
-    """
+def _ranked(blocks, *, words, blocklist, zone, max_chars, min_area):
+    """按白/黑名单与区域筛出候选，返回 [(白名单序, 块, 命中的词)]。抽成纯函数便于锁语义。"""
     words = [normalize_text(w) for w in words]
     blocklist = [normalize_text(w) for w in blocklist]
-    best = None
+    out = []
     for block in blocks:
         text = normalize_text(block.text)
         if not text or len(text) > max_chars:
@@ -103,10 +112,35 @@ def pick_block(blocks, *, words, blocklist, zone, max_chars, min_area):
         area = max(0.0, x2 - x1) * max(0.0, y2 - y1)
         if area < min_area:
             continue
-        key = (rank, -area)
-        if best is None or key < best[0]:
-            best = (key, block, words[rank])
-    return None if best is None else (best[1], best[2])
+        out.append((rank, block, words[rank], area))
+    return out
+
+
+def decide(blocks, *, words, blocklist, zone, max_chars, min_area):
+    """在文字块里挑出「该点的那一个」。返回 ((block, 命中的词) | None, 并列文案列表)。
+
+    并列列表非空 = **判了但不敢点**：白名单序相同、文案却不同，属语义歧义。
+    这一条是 2026-11-30 真机事故的判据修正——月卡弹窗两块都含「领取」，
+    旧规则按面积取大的，正好点中付费的「领取并续费」。面积只用来在**同文案**
+    多块之间取一个更稳的框（重复检测），不参与不同文案之间的取舍。
+    """
+    cands = _ranked(blocks, words=words, blocklist=blocklist, zone=zone,
+                    max_chars=max_chars, min_area=min_area)
+    if not cands:
+        return None, []
+    best_rank = min(c[0] for c in cands)
+    top = [c for c in cands if c[0] == best_rank]
+    texts = {normalize_text(c[1].text) for c in top}
+    if len(top) > 1 and len(texts) > 1:
+        return None, [normalize_text(c[1].text) for c in top]
+    keep = max(top, key=lambda c: c[3])
+    return (keep[1], keep[2]), []
+
+
+def pick_block(blocks, *, words, blocklist, zone, max_chars, min_area):
+    """`decide` 的薄封装：只要命中结果，不关心并列原因（测试与旧调用方用）。"""
+    return decide(blocks, words=words, blocklist=blocklist, zone=zone,
+                  max_chars=max_chars, min_area=min_area)[0]
 
 
 class AdvanceRecognizer(CustomRecognition):
@@ -147,11 +181,20 @@ class AdvanceRecognizer(CustomRecognition):
         max_chars = int(p.get("max_chars") or MAX_TEXT_CHARS)
         min_area = float(p.get("min_area") or MIN_TEXT_AREA)
 
-        hit = pick_block(blocks, words=words, blocklist=blocklist, zone=zone,
-                         max_chars=max_chars, min_area=min_area)
+        hit, ambiguous = decide(blocks, words=words, blocklist=blocklist, zone=zone,
+                                max_chars=max_chars, min_area=min_area)
 
         name = argv.node_name
         if hit is None:
+            if ambiguous:
+                mark = name + "|tie|" + "/".join(sorted(ambiguous))
+                if mark not in self._miss_edges:
+                    self._miss_edges.add(mark)
+                    self._graph._log(
+                        f"[v4] 「{name}」文字推进弃权：{len(ambiguous)} 块并列命中白名单"
+                        f"（{'/'.join(sorted(ambiguous))}），不猜、不点——补专属节点或补黑名单词",
+                        "WARNING")
+                return self.AnalyzeResult(box=None, detail={"ambiguous": ambiguous})
             if name not in self._miss_edges:
                 self._miss_edges.add(name)
                 self._graph._log(f"[v4] 「{name}」文字推进未命中（检出 {len(blocks)} 块文字，"
