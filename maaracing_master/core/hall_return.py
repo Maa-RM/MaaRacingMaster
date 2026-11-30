@@ -20,8 +20,6 @@ from __future__ import annotations
 import json
 import time
 
-import cv2
-
 from maaracing_master.core.logger import logger
 from maaracing_master.core.template_match import find_any_cs
 
@@ -120,10 +118,12 @@ def _at_hall(graph, hall_anchor: str) -> bool | None:
 
 def _click_one_primitive(graph) -> bool:
     """在当前帧里找第一个命中的退出控件并点它；一个都没找到返回 False。"""
-    frame = graph.frame()
-    if frame is None:
+    # `NavGraph.frame()` 直通采集器缓存，**已是 RGB**（与模板同语义）。这里曾经再转
+    # 一次 BGR→RGB，等于把 R 与 B 通道对调后去匹配——彩色模板分数被压低、灰度模板
+    # 亮度也偏。通道契约的真源在采集层，别在消费者身上再猜一次。
+    rgb = graph.frame()
+    if rgb is None:
         return False
-    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)   # 图侧统一 RGB 语义
     h, w = rgb.shape[:2]
     for label, names, (x1, y1, x2, y2), threshold, colorspace in _targets(graph):
         roi = (int(x1 * w), int(y1 * h), int((x2 - x1) * w), int((y2 - y1) * h))

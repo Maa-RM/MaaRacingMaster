@@ -38,10 +38,13 @@ def tpl_dir(tmp_path, monkeypatch):
 
 
 def _frame_with_back(tpl_dir) -> np.ndarray:
-    """黑帧，左上角贴一块与模板相同的图案（落在返回箭头 ROI 内）。"""
+    """黑帧，左上角贴一块与模板相同的图案（落在返回箭头 ROI 内）。
+
+    `NavGraph.frame()` 直通采集缓存，通道序是 **RGB**（与模板同语义），这里按同一契约造帧。
+    """
     frame = np.zeros((H, W, 3), np.uint8)
     frame[10:20, 30:50] = _checker()
-    return cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)  # graph.frame() 契约是 BGR
+    return frame
 
 
 class _Graph:
@@ -85,7 +88,7 @@ def test_clicks_back_arrow_then_reports_hall(tpl_dir) -> None:
 
 def test_no_exit_control_is_bounded(tpl_dir) -> None:
     """一个退出控件都没有时必须空转有界，不能无限点。"""
-    blank = cv2.cvtColor(np.zeros((H, W, 3), np.uint8), cv2.COLOR_RGB2BGR)
+    blank = np.zeros((H, W, 3), np.uint8)   # 通道序无关：全黑帧
     graph = _Graph(tpl_dir, [blank], ["miss"] * 10)
     assert hr.return_to_hall(graph, ANCHOR, max_rounds=3, deadline_s=30.0) is False
     assert graph.clicks == []
