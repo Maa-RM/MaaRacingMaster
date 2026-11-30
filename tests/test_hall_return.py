@@ -45,13 +45,17 @@ def _frame_with_back(tpl_dir) -> np.ndarray:
 
 
 class _Graph:
-    def __init__(self, tpl_dir, frames, outcomes, running=True):
+    def __init__(self, tpl_dir, frames, outcomes, running=True, spec=None):
         self.image_dirs = [tpl_dir]
         self._frames = list(frames)
         self._outcomes = list(outcomes)
+        self._spec = spec
         self.clicks: list[tuple[float, float]] = []
         self.probes = 0
         self.ctx = SimpleNamespace(lifecycle=SimpleNamespace(running=running))
+
+    def node_spec(self, name):
+        return self._spec.get(name) if isinstance(self._spec, dict) else None
 
     def probe(self, node):
         self.probes += 1
@@ -92,3 +96,51 @@ def test_stop_signal_aborts_without_clicking(tpl_dir) -> None:
     graph = _Graph(tpl_dir, [_frame_with_back(tpl_dir)], ["miss", "hit"], running=False)
     assert hr.return_to_hall(graph, ANCHOR) is False
     assert graph.clicks == []
+
+# ---------------------------------------------------------------------------
+# 关闭叉规格的单一真源（2026-11-30：三份手抄常量合一）
+# ---------------------------------------------------------------------------
+
+def _spec(threshold=0.9, param_as_json=False):
+    """构造 startup.spec.close_x 的节点回读形态。"""
+    import json
+    param = {"mode": "template", "rect": [0.70, 0.02, 0.99, 0.42],
+             "templates": ["common_back.png"], "threshold": threshold}
+    inner = json.dumps(param) if param_as_json else param
+    return {"recognition": {"type": "Custom", "param": {
+        "custom_recognition": "MaaRM_Template", "custom_recognition_param": inner}}}
+
+
+def test_close_x_spec_is_read_from_the_node(tpl_dir) -> None:
+    """关闭叉规格来自节点（startup.spec.close_x），本模块不再自己抄一份。
+
+    画面右上角贴一块与模板相同的图案 → 应该点它；同一画面不给节点规格时这一道跳过。
+    """
+    frame = np.zeros((H, W, 3), np.uint8)
+    frame[20:30, 1100:1120] = _checker()
+    frame_bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+
+    graph = _Graph(tpl_dir, [frame_bgr], ["miss"], spec={hr.CLOSE_X_NODE: _spec()})
+    assert hr.return_to_hall(graph, ANCHOR, max_rounds=1) is False
+    assert graph.clicks, "给了规格就该点中右上角的关闭叉"
+
+    blind = _Graph(tpl_dir, [frame_bgr], ["miss"], spec=None)
+    assert hr.return_to_hall(blind, ANCHOR, max_rounds=1) is False
+    assert blind.clicks == [], "没有规格时不得凭空造一个默认值去点"
+
+
+def test_close_x_spec_accepts_json_string_param(tpl_dir) -> None:
+    """框架回读的 custom_recognition_param 可能是 JSON 串，两种形态都要能解析。"""
+    spec = hr._close_x_spec(_Graph(tpl_dir, [None], [], spec={
+        hr.CLOSE_X_NODE: _spec(param_as_json=True)}))
+    assert spec is not None
+    assert spec["templates"] == ["common_back.png"]
+    assert spec["threshold"] == 0.9
+    assert spec["rect"] == (0.70, 0.02, 0.99, 0.42)
+
+
+def test_close_x_spec_missing_node_degrades(tpl_dir) -> None:
+    """节点缺失 / 形态不对时返回 None，调用方跳过这一道。"""
+    assert hr._close_x_spec(_Graph(tpl_dir, [None], [], spec={})) is None
+    assert hr._close_x_spec(_Graph(tpl_dir, [None], [], spec={
+        hr.CLOSE_X_NODE: {"recognition": {"type": "Or", "param": {}}}})) is None

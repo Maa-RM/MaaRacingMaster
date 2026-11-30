@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import json
 import time
 
 import cv2
@@ -24,12 +25,15 @@ import cv2
 from maaracing_master.core.logger import logger
 from maaracing_master.core.template_match import find_any_cs
 
-# 退出类原语：模板都住全局模板目录（`core/resources/image`），所有图都能按名解析。
-# ROI 与启动链同名控件一致：关闭叉在右上象限（弹窗尺寸浮动），返回/主页在左上角。
-_PRIMITIVES: tuple[tuple[str, tuple[str, ...], tuple[float, float, float, float]],
-                   ...] = (
-    ("关闭叉", ("common_close_dark.png", "common_close_light.png"),
-     (0.70, 0.02, 0.99, 0.42)),
+# 关闭叉的识别规格**不在本文件**：它是启动链里的 `startup.spec.close_x` 一个纯锚点节点，
+# 启动链与车队图在 `Or` 子项里按名引用它。本模块不参与路由，改成按节点名向框架取回
+# 同一份参数（`NavGraph.node_spec`），避免第三份手抄常量随图漂移（2026-11-30 之前就是
+# 三份各写一遍：图里 0.9、这里 0.85，同一个叉两处判成不同结果）。
+CLOSE_X_NODE = "startup.spec.close_x"
+
+# 其余退出类原语：模板都住全局模板目录（`core/resources/image`），所有图都能按名解析。
+# ROI 与启动链同名控件一致：返回/主页在左上角。
+_PRIMITIVES: tuple[tuple[str, tuple[str, ...], tuple[float, float, float, float]], ...] = (
     ("返回箭头", ("common_back.png",), (0.0, 0.0, 0.14, 0.10)),
     ("主页按钮", ("common_home.png",), (0.0, 0.0, 0.14, 0.10)),
 )
@@ -37,6 +41,48 @@ PRIMITIVE_THRESHOLD = 0.85
 CLICK_TIMEOUT_S = 5.0   # 崩溃层要快：导航超时就换下一个原语，不在此地长等
 SETTLE_S = 0.8          # 点完等页面切换
 IDLE_POLL_S = 0.6       # 本轮没有可点的原语时，等一拍再重判
+
+
+def _close_x_spec(graph) -> dict | None:
+    """按节点名取关闭叉规格；取不到返回 None（调用方跳过这一道，不编默认值）。"""
+    getter = getattr(graph, "node_spec", None)
+    if getter is None:
+        return None
+    data = getter(CLOSE_X_NODE)
+    if not isinstance(data, dict):
+        return None
+    param = (data.get("recognition") or {}).get("param") or {}
+    raw = param.get("custom_recognition_param")
+    if isinstance(raw, str):      # 框架回读可能是 JSON 串，两种形态都吃
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return None
+    if not isinstance(raw, dict):
+        return None
+    templates = [t for t in (raw.get("templates") or []) if isinstance(t, str)]
+    rect = raw.get("rect")
+    if not templates or not (isinstance(rect, list) and len(rect) == 4):
+        return None
+    return {
+        "templates": templates,
+        "rect": tuple(float(v) for v in rect),
+        "threshold": float(raw.get("threshold", PRIMITIVE_THRESHOLD)),
+        "colorspace": raw.get("colorspace", "rgb"),
+    }
+
+
+def _targets(graph) -> list[tuple[str, list[str], tuple[float, float, float, float],
+                                 float, str]]:
+    """本轮要依次尝试的退出原语（名称、模板、ROI、阈值、色彩域）。关闭叉排第一。"""
+    out = []
+    spec = _close_x_spec(graph)
+    if spec is not None:
+        out.append(("关闭叉", spec["templates"], spec["rect"], spec["threshold"],
+                    spec["colorspace"]))
+    for label, names, rect in _PRIMITIVES:
+        out.append((label, list(names), rect, PRIMITIVE_THRESHOLD, "rgb"))
+    return out
 
 
 def return_to_hall(graph, hall_anchor: str, *, max_rounds: int = 8,
@@ -81,10 +127,11 @@ def _click_one_primitive(graph) -> bool:
         return False
     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)   # 图侧统一 RGB 语义
     h, w = rgb.shape[:2]
-    for label, names, (x1, y1, x2, y2) in _PRIMITIVES:
+    for label, names, (x1, y1, x2, y2), threshold, colorspace in _targets(graph):
         roi = (int(x1 * w), int(y1 * h), int((x2 - x1) * w), int((y2 - y1) * h))
         box, score, hit = find_any_cs(rgb, list(names), graph.image_dirs,
-                                      threshold=PRIMITIVE_THRESHOLD, roi=roi)
+                                      colorspace=colorspace,
+                                      threshold=threshold, roi=roi)
         if box is None:
             continue
         cx = (box[0] + box[2]) / 2.0 / w

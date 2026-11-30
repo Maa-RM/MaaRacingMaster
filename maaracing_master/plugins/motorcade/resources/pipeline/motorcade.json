@@ -126,26 +126,14 @@
     },
     "motorcade.点关闭弹窗": {
         "attach": {
-            "_label": "清场层第三道：右上关闭叉（全局模板，弹窗尺寸浮动机位）。阈值 0.9：同族模板在「×N」计数文本上实测 0.877"
+            "_label": "清场层第三道：右上关闭叉——识别规格引用 startup.spec.close_x（core 里的唯一真源，不复制参数），命中即点框中心"
         },
         "recognition": {
-            "type": "Custom",
+            "type": "Or",
             "param": {
-                "custom_recognition": "MaaRM_Template",
-                "custom_recognition_param": {
-                    "mode": "template",
-                    "rect": [
-                        0.7,
-                        0.02,
-                        0.99,
-                        0.42
-                    ],
-                    "templates": [
-                        "common_close_dark.png",
-                        "common_close_light.png"
-                    ],
-                    "threshold": 0.9
-                }
+                "any_of": [
+                    "startup.spec.close_x"
+                ]
             }
         },
         "action": {
