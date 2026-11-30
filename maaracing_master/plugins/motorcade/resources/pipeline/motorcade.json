@@ -127,7 +127,7 @@
     },
     "motorcade.点关闭弹窗": {
         "attach": {
-            "_label": "清场层第三道：右上关闭叉（全局模板，弹窗尺寸浮动机位）"
+            "_label": "清场层第三道：右上关闭叉（全局模板，弹窗尺寸浮动机位）。阈值 0.9：同族模板在「×N」计数文本上实测 0.877"
         },
         "recognition": {
             "type": "Custom",
@@ -145,7 +145,7 @@
                         "common_close_dark.png",
                         "common_close_light.png"
                     ],
-                    "threshold": 0.85
+                    "threshold": 0.9
                 }
             }
         },
@@ -683,7 +683,7 @@
     },
     "motorcade.造访门": {
         "attach": {
-            "_label": "页面门·造访面板（标签两态：剩余可签约车手/今日造访车手，真机 17:58 会话实证前者）：路由签约；签约钮缺席/置灰时点返回退出"
+            "_label": "页面门·造访面板（标签两态：剩余可签约车手/今日造访车手，真机 17:58 会话实证前者）：路由升级箭头判据；不升级就点下一个（末位候选该钮变暂不签约）"
         },
         "recognition": {
             "type": "Custom",
@@ -708,7 +708,9 @@
             "param": {}
         },
         "next": [
-            "motorcade.点签约",
+            "motorcade.升级箭头门",
+            "motorcade.点下一个",
+            "motorcade.点暂不签约",
             "motorcade.点返回"
         ],
         "on_error": [
@@ -762,7 +764,7 @@
     },
     "motorcade.替换门": {
         "attach": {
-            "_label": "页面门·替换面板（「管理可签约车手」标题）：路由绿绶带判据 / 返回推进"
+            "_label": "页面门·替换面板（「管理可签约车手」标题）：路由点第一张卡的替换钮"
         },
         "recognition": {
             "type": "Custom",
@@ -786,7 +788,7 @@
             "param": {}
         },
         "next": [
-            "motorcade.绿绶带probe",
+            "motorcade.点第一替换",
             "motorcade.点返回替换"
         ],
         "on_error": [
@@ -797,38 +799,26 @@
         "timeout": 1500,
         "rate_limit": 0
     },
-    "motorcade.绿绶带probe": {
+    "motorcade.升级箭头门": {
         "attach": {
-            "_label": "升级判据：候选卡绿绶带（源码 updateArrow：新车手分 > 现有最低才显示）→ 值得换；miss 走返回推进下一个"
+            "_label": "升级判据（造访面板）：候选卡评分行右端的绿色双箭头（源码 updateArrow：新车手最佳车分 > 现有最低才显示）——有箭头才点签约进替换面板，无箭头直接下一个；模板从真机 1280x720 帧 1:1 裁（31x30，含箭头本体与外描边，四角带 2px 卡底色），rgb 实测：有箭头 1.000（来源帧自身）/ 同卡位灰色锁图标 0.527 / 其它屏 ≤0.36"
         },
         "recognition": {
             "type": "Custom",
             "param": {
-                "custom_recognition": "MaaRM_ColorMatch",
+                "custom_recognition": "MaaRM_Template",
                 "custom_recognition_param": {
+                    "mode": "template",
                     "rect": [
-                        0.2109,
-                        0.625,
-                        0.2539,
-                        0.7014
+                        0.3641,
+                        0.65,
+                        0.4195,
+                        0.7056
                     ],
-                    "lower": [
-                        [
-                            58,
-                            100,
-                            140
-                        ]
+                    "templates": [
+                        "motorcade_visit_upgrade_arrow.png"
                     ],
-                    "upper": [
-                        [
-                            72,
-                            255,
-                            255
-                        ]
-                    ],
-                    "method": 40,
-                    "connected": true,
-                    "count": 40
+                    "threshold": 0.85
                 }
             }
         },
@@ -837,10 +827,10 @@
             "param": {}
         },
         "next": [
-            "motorcade.点第一替换"
+            "motorcade.点签约"
         ],
         "on_error": [
-            "motorcade.点返回替换"
+            "motorcade.boot"
         ],
         "pre_delay": 0,
         "post_delay": 0,
@@ -849,7 +839,7 @@
     },
     "motorcade.点第一替换": {
         "attach": {
-            "_label": "替换链：第一张卡「替换」钮 OCR 点击（列表升序、最低分恒第一张，紧 ROI 防点错行）"
+            "_label": "替换链：第一张卡「替换」钮 OCR 点击（列表由游戏按车手有效评分升序排、最弱者恒第一张——RULES §4.2；紧 ROI 防点错行）"
         },
         "recognition": {
             "type": "Custom",
@@ -879,6 +869,50 @@
         },
         "next": [
             "motorcade.确认签约"
+        ],
+        "on_error": [
+            "motorcade.boot"
+        ],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 4000,
+        "rate_limit": 0
+    },
+    "motorcade.点返回替换": {
+        "attach": {
+            "_label": "替换面板退路：第一张卡的「替换」钮认不出时按左上返回键退回造访面板，再推进候选（不退路就会卡在该面板直到总时限）。模板只留返回键：真机实测该面板左上返回 0.999、主页 0.999 并在同一搜索框内，两键同列时主页键排在前面胜出——这就是旧节点一跳回大厅的原因"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Template",
+                "custom_recognition_param": {
+                    "mode": "template",
+                    "rect": [
+                        0.0,
+                        0.0,
+                        0.14,
+                        0.1
+                    ],
+                    "templates": [
+                        "common_back.png"
+                    ],
+                    "threshold": 0.85
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {
+                    "wait_after_ms": 1200
+                }
+            }
+        },
+        "next": [
+            "motorcade.点下一个",
+            "motorcade.点暂不签约"
         ],
         "on_error": [
             "motorcade.boot"
@@ -920,51 +954,6 @@
         },
         "next": [
             "motorcade.boot"
-        ],
-        "on_error": [
-            "motorcade.boot"
-        ],
-        "pre_delay": 0,
-        "post_delay": 0,
-        "timeout": 4000,
-        "rate_limit": 0
-    },
-    "motorcade.点返回替换": {
-        "attach": {
-            "_label": "替换面板左上返回：候选不值（绿标 miss）时退回造访面板并推进下一个——两条消费路径之一"
-        },
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "MaaRM_Template",
-                "custom_recognition_param": {
-                    "mode": "template",
-                    "rect": [
-                        0.0,
-                        0.0,
-                        0.14,
-                        0.1
-                    ],
-                    "templates": [
-                        "common_home.png",
-                        "common_back.png"
-                    ],
-                    "threshold": 0.85
-                }
-            }
-        },
-        "action": {
-            "type": "Custom",
-            "param": {
-                "custom_action": "MaaRM_Click",
-                "custom_action_param": {
-                    "wait_after_ms": 1200
-                }
-            }
-        },
-        "next": [
-            "motorcade.点下一个",
-            "motorcade.点暂不签约"
         ],
         "on_error": [
             "motorcade.boot"
