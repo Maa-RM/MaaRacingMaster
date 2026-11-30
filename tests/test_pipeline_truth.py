@@ -122,3 +122,58 @@ def test_box_index_rejected_on_or_but_allowed_on_and():
     and_node = {"门": {"recognition": {"type": "And", "param": {
         "all_of": ["甲", "乙"], "box_index": 1}}}}
     assert ct.and_or_shape_checks(and_node) == []
+
+# ---------------------------------------------------------------------------
+# 参数键白名单（拼错即静默失效，框架原样吞掉）
+# ---------------------------------------------------------------------------
+
+def _node(reco_param: dict, action_param: dict | None = None) -> dict:
+    node = {"recognition": {"type": "Custom", "param": {
+        "custom_recognition": "MaaRM_Template", "custom_recognition_param": reco_param}}}
+    if action_param is not None:
+        node["action"] = {"type": "Custom", "param": {
+            "custom_action": "MaaRM_Click", "custom_action_param": action_param}}
+    return node
+
+
+def test_unknown_recognizer_key_is_error():
+    """拼错 / 用旧键 / 把 rect 写成 roi，都必须在静态闸这里红。"""
+    bad = _node({"rect": [0.1, 0.1, 0.2, 0.2], "templates": ["a.png"], "thresold": 0.9})
+    errs = ct.param_key_checks({"节点": bad})
+    assert any("thresold" in e and "改了没反应" in e for e in errs), errs
+
+
+def test_unknown_nested_key_is_error():
+    """子对象（guard / arbitration / color_assert / settle）里的键同样要查。"""
+    bad = _node({"rect": [0.1, 0.1, 0.2, 0.2], "templates": ["a.png"],
+                 "guard": {"templates": ["b.png"], "thresh": 0.8}})
+    errs = ct.param_key_checks({"节点": bad})
+    assert any("guard" in e and "thresh" in e for e in errs), errs
+
+
+def test_unknown_action_key_is_error():
+    bad = _node({"rect": [0.1, 0.1, 0.2, 0.2], "templates": ["a.png"]},
+                {"wait_after_ms": 800, "target": [0.5, 0.5]})
+    errs = ct.param_key_checks({"节点": bad})
+    assert any("target" in e for e in errs), errs
+
+
+def test_unregistered_recognizer_is_error():
+    """未注册的识别器名等于整段配置没人读——这条比键名拼错更彻底。"""
+    node = {"recognition": {"type": "Custom", "param": {
+        "custom_recognition": "MaaRM_TemplateV2",
+        "custom_recognition_param": {"rect": [0.1, 0.1, 0.2, 0.2], "templates": ["a.png"]}}}}
+    errs = ct.param_key_checks({"节点": node})
+    assert any("未注册的识别器" in e for e in errs), errs
+
+
+def test_valid_node_passes_param_key_checks():
+    """原本正常的节点不得被误报（回归锁：只测失败例不算修完）。"""
+    ok = _node({"mode": "template", "rect": [0.1, 0.1, 0.2, 0.2],
+                "templates": ["a.png"], "threshold": 0.9, "colorspace": "gray",
+                "guard": {"templates": ["b.png"], "threshold": 0.8},
+                "arbitration": {"template_thresholds": {"a.png": 0.9}},
+                "mask_cursor": True, "max_occlusion": 0.3},
+               {"wait_after_ms": 800,
+                "settle": {"templates": ["a.png"], "threshold": 0.8}})
+    assert ct.param_key_checks({"节点": ok}) == []

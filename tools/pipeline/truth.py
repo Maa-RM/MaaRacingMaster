@@ -286,6 +286,104 @@ def action_checks(full: dict) -> list[str]:
     return problems
 
 
+# ---------------------------------------------------------------------------
+# 第 11 条：桥参数键白名单（2026-11-30）
+#
+# 为什么需要：`custom_recognition_param` / `custom_action_param` 对框架是不透明 blob，
+# schema 只服务编辑器提示，CI 从不校验。键名拼错、用了旧键、把 `rect` 写成 `roi`，
+# 都会得到「校验全绿、真机静默失效」——本仓库最贵的一类故障。这里按**代码实际读取的
+# 键**列白名单，多写一个键就红；漏写必需的键不在本条范围（那是各识别器的运行期判据）。
+# ---------------------------------------------------------------------------
+
+RECOGNIZER_PARAM_KEYS: dict[str, set[str]] = {
+    "MaaRM_Template": {"mode", "rect", "templates", "threshold", "colorspace",
+                       "guard", "arbitration", "color_assert", "mask_cursor", "max_occlusion"},
+    "MaaRM_Ocr": {"expected", "roi", "min_score"},
+    "MaaRM_ColorMatch": {"rect", "lower", "upper", "method", "connected", "count"},
+    "MaaRM_Advance": {"words", "blocklist", "zone", "max_chars", "min_area", "min_score"},
+}
+
+ACTION_PARAM_KEYS: dict[str, set[str]] = {
+    "MaaRM_Click": {"wait_after_ms", "settle", "timeout_s", "gamepad_button", "duration"},
+    "MaaRM_Input": {"point", "button", "timeout_s", "duration", "wait_after_ms"},
+    "MaaRM_Probe": {"probe_id", "node"},
+}
+
+# 子对象（键 → 允许的子键）。子对象内部的未知键同样静默失效。
+NESTED_PARAM_KEYS: dict[tuple[str, str], set[str]] = {
+    ("MaaRM_Template", "guard"): {"rect", "templates", "threshold"},
+    ("MaaRM_Template", "arbitration"): {"template_thresholds"},
+    ("MaaRM_Template", "color_assert"): {"rect", "hue"},
+    ("MaaRM_Click", "settle"): {"templates", "rect", "threshold", "colorspace"},
+}
+
+
+def _unknown_keys(param: dict, allowed: set[str]) -> list[str]:
+    return sorted(k for k in param if k not in allowed)
+
+
+def param_key_checks(graph: dict) -> list[str]:
+    """校验器第 11 条：桥的参数键必须是代码实际读取的那些（拼错即静默失效）。"""
+    problems: list[str] = []
+    for name, node in graph.items():
+        if not isinstance(node, dict):
+            continue
+        for reco_name, param in custom_recognitions(node):
+            if not isinstance(reco_name, str) or not reco_name:
+                continue
+            allowed = RECOGNIZER_PARAM_KEYS.get(reco_name)
+            if allowed is None:
+                problems.append(
+                    f"{name}: 未注册的识别器 {reco_name!r}（已知："
+                    f"{'/'.join(sorted(RECOGNIZER_PARAM_KEYS))}）——键白名单无从校验")
+                continue
+            bad = _unknown_keys(param, allowed)
+            if bad:
+                problems.append(
+                    f"{name}: {reco_name} 不认识这些键 {bad}（允许 "
+                    f"{sorted(allowed)}）——框架原样吞掉，真机上表现为「改了没反应」")
+            for (owner, sub), sub_allowed in NESTED_PARAM_KEYS.items():
+                if owner != reco_name:
+                    continue
+                block = param.get(sub)
+                if isinstance(block, dict):
+                    bad_sub = _unknown_keys(block, sub_allowed)
+                    if bad_sub:
+                        problems.append(
+                            f"{name}: {reco_name}.{sub} 不认识这些键 {bad_sub}"
+                            f"（允许 {sorted(sub_allowed)}）")
+
+        if action_type(node) != "Custom":
+            continue
+        ap = (node.get("action") or {}).get("param") or {}
+        act_name = ap.get("custom_action")
+        param = ap.get("custom_action_param")
+        if not isinstance(act_name, str) or not isinstance(param, dict):
+            continue
+        allowed = ACTION_PARAM_KEYS.get(act_name)
+        if allowed is None:
+            problems.append(
+                f"{name}: 未注册的动作 {act_name!r}（已知："
+                f"{'/'.join(sorted(ACTION_PARAM_KEYS))}）——键白名单无从校验")
+            continue
+        bad = _unknown_keys(param, allowed)
+        if bad:
+            problems.append(
+                f"{name}: {act_name} 不认识这些键 {bad}（允许 {sorted(allowed)}）"
+                f"——框架原样吞掉，真机上表现为「改了没反应」")
+        for (owner, sub), sub_allowed in NESTED_PARAM_KEYS.items():
+            if owner != act_name:
+                continue
+            block = param.get(sub)
+            if isinstance(block, dict):
+                bad_sub = _unknown_keys(block, sub_allowed)
+                if bad_sub:
+                    problems.append(
+                        f"{name}: {act_name}.{sub} 不认识这些键 {bad_sub}"
+                        f"（允许 {sorted(sub_allowed)}）")
+    return problems
+
+
 def validate_graph(full: dict) -> tuple[list[str], list[str]]:
     """校验器 1/5 条（引用闭合、死胡同/不可达）+ 第 6 条（疑似重复识别）。
 
@@ -771,6 +869,7 @@ def main() -> int:
     errors += rect_checks(graph)    # 图侧几何全量（含无 policy 的模块）
     errors += template_fit_checks(graph, origin)  # 搜索区必须容纳模板（含 settle）
     errors += and_or_shape_checks(graph)          # And/Or 子项形态与无效参数
+    errors += param_key_checks(graph)             # 桥参数键白名单（拼错即静默失效）
     for w in warns:
         print(f"[warn] {w}")
     for e in errors:
