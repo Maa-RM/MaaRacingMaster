@@ -715,6 +715,54 @@ def page_checks(policy: dict) -> list[str]:
     return problems
 
 
+def and_or_shape_checks(graph: dict) -> list[str]:
+    """校验器第 10 条：And/Or 子项的写法与参数有效性（2026-11-30 离线实测，maafw 5.12.3）。
+
+    两条都是「写了不报错、行为却不是你要的」那一类，只能在这里拦：
+
+    1. **内联子项必须写成节点形态**（含 `recognition` 键）。写成更自然的
+       `{"type": "Custom", "param": {...}}` 时框架不报错、不告警，把它当默认节点解析，
+       退化成 `DirectHit`——实测返回 `hit=True box=(0, 0, 1280, 720)`，即**全屏永远命中**。
+       名字拼错反而安全（框架报找不到节点、判不命中），所以这条比引用闭合更该硬拦。
+    2. **`Or` 上不要写 `box_index`**。Or 命中第一个子项即停，`sub_results` 里只有那一项，
+       实测 `box_index=0` 与 `1` 得到同一个框——参数不产生任何效果，只有 `And`
+       （全部子项都跑）才用它选输出框。
+    """
+    problems: list[str] = []
+    for name, node in graph.items():
+        if not isinstance(node, dict):
+            continue
+        reco = node.get("recognition")
+        if isinstance(reco, str):              # v1 平铺：子项与参数在节点顶层
+            rtype, param = reco, node
+        elif isinstance(reco, dict):           # v2 归一
+            rtype, param = reco.get("type"), (reco.get("param") or {})
+        else:
+            continue
+        if rtype not in ("Or", "And"):
+            continue
+        key = "any_of" if rtype == "Or" else "all_of"
+        children = param.get(key) or []
+        if not isinstance(children, list):
+            problems.append(f"{name}: {rtype}.{key} 必须是数组")
+            continue
+        for i, child in enumerate(children):
+            if isinstance(child, str):
+                continue
+            if not isinstance(child, dict):
+                problems.append(f"{name}: {rtype}.{key}[{i}] 既不是节点名也不是内联识别对象：{child!r}")
+                continue
+            if "recognition" not in child:
+                problems.append(
+                    f"{name}: {rtype}.{key}[{i}] 内联子项缺 `recognition` 键——框架会把它当默认节点"
+                    f"解析并退化成 DirectHit，实测返回全屏命中 (0,0,1280,720) 且不报错")
+        if rtype == "Or" and "box_index" in param:
+            problems.append(
+                f"{name}: Or 上写了 box_index——Or 命中首个子项即停，该参数不改变结果框"
+                f"（实测 box_index=0/1 同框），要选输出框请用 And")
+    return problems
+
+
 def main() -> int:
     graph, origin = load_graph()
     errors, warns = validate_graph(graph)
@@ -722,6 +770,7 @@ def main() -> int:
     errors += namespace_checks(graph, origin)
     errors += rect_checks(graph)    # 图侧几何全量（含无 policy 的模块）
     errors += template_fit_checks(graph, origin)  # 搜索区必须容纳模板（含 settle）
+    errors += and_or_shape_checks(graph)          # And/Or 子项形态与无效参数
     for w in warns:
         print(f"[warn] {w}")
     for e in errors:

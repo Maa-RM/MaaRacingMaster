@@ -88,3 +88,37 @@ def test_anchor_only_must_stay_route_free():
             "尾": {"attach": {"_dwell": True}}}
     errors, _ = ct.validate_graph(fake)
     assert any("纯锚点必须零路由" in e for e in errors), errors
+
+def test_and_or_inline_child_must_be_node_shaped():
+    """内联子项缺 recognition 键会退化成 DirectHit 全屏命中（实测），必须当场拦。"""
+    bad = {"门": {"recognition": {"type": "Or", "param": {"any_of": [
+        {"type": "Custom", "param": {"custom_recognition": "MaaRM_Template"}}]}}},
+        "尾": {"attach": {"_dwell": True}}}
+    errs = ct.and_or_shape_checks(bad)
+    assert any("缺 `recognition` 键" in e and "DirectHit" in e for e in errs), errs
+
+    good = {"门": {"recognition": {"type": "Or", "param": {"any_of": [
+        "规格节点",
+        {"recognition": {"type": "Custom", "param": {"custom_recognition": "MaaRM_Template"}}}]}}},
+        "尾": {"attach": {"_dwell": True}}}
+    assert ct.and_or_shape_checks(good) == []
+
+
+def test_and_or_inline_child_checked_in_v1_flat_form():
+    """v1 平铺（recognition 写字符串、子项在节点顶层）同样要查——MPE 存盘会换形态。"""
+    bad = {"门": {"recognition": "Or", "any_of": [{"foo": 1}]},
+            "尾": {"attach": {"_dwell": True}}}
+    errs = ct.and_or_shape_checks(bad)
+    assert len(errs) == 1 and "缺 `recognition` 键" in errs[0], errs
+
+
+def test_box_index_rejected_on_or_but_allowed_on_and():
+    """Or 命中首个子项即停，box_index 不产生效果；And 全部子项都跑，选框才有意义。"""
+    or_node = {"门": {"recognition": {"type": "Or", "param": {
+        "any_of": ["甲", "乙"], "box_index": 1}}}}
+    errs = ct.and_or_shape_checks(or_node)
+    assert any("Or 上写了 box_index" in e for e in errs), errs
+
+    and_node = {"门": {"recognition": {"type": "And", "param": {
+        "all_of": ["甲", "乙"], "box_index": 1}}}}
+    assert ct.and_or_shape_checks(and_node) == []
