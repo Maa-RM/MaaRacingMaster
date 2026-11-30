@@ -370,6 +370,7 @@ SITES: list[LogSite] = [
 
     # ---- core/template_match.py ----
     _s('core/template_match.py', 'load_template', '模板不存在: {}.png/.jpg（搜索 {} 个目录）', 'WARNING', 'state', 'cross', '状态跃迁/可恢复降级：WARNING 不静默；发生在组外线程，无归属可挂。'),
+    _s('core/template_match.py', '_note_scale', '模板「{}」在 {} 档命中（多尺度把非 1:1 的模板兜住了）——按采集纪律应重裁成 720p 1:1，尺度档只当兜底', 'WARNING', 'state', 'cross', '采集纪律的可恢复降级：多尺度兜住了非 1:1 的模板，属需要人回去重裁的信号；匹配发生在组外线程。'),
 
     # ---- core/wgcap.py ----
     _s('core/wgcap.py', 'WgcCapture.start.on_closed', 'WGC 捕获窗口已关闭', 'WARNING', 'state', 'cross', '状态跃迁/可恢复降级：WARNING 不静默；发生在组外线程，无归属可挂。'),
