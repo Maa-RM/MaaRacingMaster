@@ -25,30 +25,28 @@ import cv2
 from maaracing_master.core.logger import logger
 from maaracing_master.core.template_match import find_any_cs
 
-# 关闭叉的识别规格**不在本文件**：它是启动链里的 `startup.spec.close_x` 一个纯锚点节点，
-# 启动链与车队图在 `Or` 子项里按名引用它。本模块不参与路由，改成按节点名向框架取回
-# 同一份参数（`NavGraph.node_spec`），避免第三份手抄常量随图漂移（2026-11-30 之前就是
-# 三份各写一遍：图里 0.9、这里 0.85，同一个叉两处判成不同结果）。
-CLOSE_X_NODE = "startup.spec.close_x"
-
-# 其余退出类原语：模板都住全局模板目录（`core/resources/image`），所有图都能按名解析。
-# ROI 与启动链同名控件一致：返回/主页在左上角。
-_PRIMITIVES: tuple[tuple[str, tuple[str, ...], tuple[float, float, float, float]], ...] = (
-    ("返回箭头", ("common_back.png",), (0.0, 0.0, 0.14, 0.10)),
-    ("主页按钮", ("common_home.png",), (0.0, 0.0, 0.14, 0.10)),
+# 退出类控件的识别规格**不在本文件**：它们是启动链里的纯锚点节点（一份规格、只判不点），
+# 业务图在 `Or` 子项里按名引用。本模块不参与路由，改成按节点名向框架取回同一份参数
+# （`NavGraph.node_spec`），避免手抄常量随图漂移——此前关闭叉就是三份各写一遍，
+# 图里 0.9、这里 0.85，同一个叉两处判成不同结果。
+#
+# 顺序即优先级：关闭叉 → 返回/主页。
+SPEC_NODES: tuple[tuple[str, str], ...] = (
+    ("关闭叉", "startup.spec.close_x"),
+    ("返回/主页", "startup.spec.exit"),
 )
-PRIMITIVE_THRESHOLD = 0.85
+PRIMITIVE_THRESHOLD = 0.85   # 规格节点自己没写阈值时的兜底值
 CLICK_TIMEOUT_S = 5.0   # 崩溃层要快：导航超时就换下一个原语，不在此地长等
 SETTLE_S = 0.8          # 点完等页面切换
 IDLE_POLL_S = 0.6       # 本轮没有可点的原语时，等一拍再重判
 
 
-def _close_x_spec(graph) -> dict | None:
-    """按节点名取关闭叉规格；取不到返回 None（调用方跳过这一道，不编默认值）。"""
+def _node_spec(graph, node_name: str) -> dict | None:
+    """按节点名取识别规格；取不到返回 None（调用方跳过这一道，不编默认值）。"""
     getter = getattr(graph, "node_spec", None)
     if getter is None:
         return None
-    data = getter(CLOSE_X_NODE)
+    data = getter(node_name)
     if not isinstance(data, dict):
         return None
     param = (data.get("recognition") or {}).get("param") or {}
@@ -74,14 +72,14 @@ def _close_x_spec(graph) -> dict | None:
 
 def _targets(graph) -> list[tuple[str, list[str], tuple[float, float, float, float],
                                  float, str]]:
-    """本轮要依次尝试的退出原语（名称、模板、ROI、阈值、色彩域）。关闭叉排第一。"""
+    """本轮要依次尝试的退出原语（名称、模板、ROI、阈值、色彩域），顺序即优先级。"""
     out = []
-    spec = _close_x_spec(graph)
-    if spec is not None:
-        out.append(("关闭叉", spec["templates"], spec["rect"], spec["threshold"],
+    for label, node_name in SPEC_NODES:
+        spec = _node_spec(graph, node_name)
+        if spec is None:
+            continue
+        out.append((label, spec["templates"], spec["rect"], spec["threshold"],
                     spec["colorspace"]))
-    for label, names, rect in _PRIMITIVES:
-        out.append((label, list(names), rect, PRIMITIVE_THRESHOLD, "rgb"))
     return out
 
 

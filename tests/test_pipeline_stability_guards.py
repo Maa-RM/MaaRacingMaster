@@ -59,7 +59,13 @@ def test_startup_exit_controls_stay_out_of_main_candidates() -> None:
     assert exit_node["next"] == ["startup.boot"]
     assert exit_node["on_error"] == ["startup.boot"]
 
-    param = exit_node["recognition"]["param"]["custom_recognition_param"]
+    # 识别规格住在纯锚点节点里（识别件统一走桥 + 规格单一真源），退出节点按名引用它；
+    # 断言的仍是同一组不变量：两张模板、搜索区不出左上控件区、门槛不放宽。
+    assert exit_node["recognition"]["type"] == "Or"
+    assert exit_node["recognition"]["param"]["any_of"] == ["startup.spec.exit"]
+    spec = graph["startup.spec.exit"]
+    assert spec["attach"]["_anchor_only"] is True
+    param = spec["recognition"]["param"]["custom_recognition_param"]
     assert param["templates"] == ["common_back.png", "common_home.png"]
     rect = param["rect"]
     assert rect[2] <= 0.15 and rect[3] <= 0.11, f"搜索区越出左上控件区: {rect}"

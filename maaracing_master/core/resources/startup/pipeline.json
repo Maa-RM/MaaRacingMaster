@@ -208,9 +208,10 @@
         "timeout": 500,
         "rate_limit": 0
     },
-    "startup.popup.exit": {
+    "startup.spec.exit": {
         "attach": {
-            "_label": "全屏公告/活动页左上角的返回箭头与主页按钮（全局模板）：只经兜底门出手，点任一都退出该页。搜索区限左上 179x72——放宽会把大厅其余控件纳进候选"
+            "_anchor_only": true,
+            "_label": "全屏公告/活动页左上角的退出控件规格（唯一真源）：返回箭头与主页按钮共用全局模板目录，只判不点。搜索区限左上 179x72——放宽会把大厅其余控件纳进候选。消费者不复制这份参数：启动链按名在 Or 里引用，崩溃层退路按节点名向框架取"
         },
         "recognition": {
             "type": "Custom",
@@ -222,6 +223,25 @@
                     "templates": ["common_back.png", "common_home.png"],
                     "threshold": 0.85
                 }
+            }
+        },
+        "action": {
+            "type": "DoNothing",
+            "param": {}
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 500,
+        "rate_limit": 0
+    },
+    "startup.popup.exit": {
+        "attach": {
+            "_label": "全屏公告/活动页左上角的返回箭头与主页按钮：识别规格引用 startup.spec.exit（不复制参数），只经兜底门出手，点任一都退出该页"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["startup.spec.exit"]
             }
         },
         "action": {
