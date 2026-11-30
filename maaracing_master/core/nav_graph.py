@@ -215,7 +215,7 @@ class TemplateRecognizer(CustomRecognition):
         threshold      匹配下限（缺省 0.75）
         arbitration    {"template_thresholds": {名: 阈}} 逐模板阈值（互斥模板族）
         guard          {"templates","rect","threshold"?} 保险丝（主命中后守卫必须同帧命中）
-        colorspace     rgb | gray | rgb_strict（默认 rgb；strict = 分通道 NCC 取最低分）
+        colorspace     rgb | gray（默认 rgb；gray = 双方转亮度单通道）
         color_assert   {"rect": 命中框内归一化子矩形, "hue": [lo,hi]} 色相校验
         mask_cursor    true 时启用光标遮挡过滤（P4c 起 cursor_pos_provider 已由
                        桥宿主接线：手柄导航器最近识别位；手柄未绑定/real 模式

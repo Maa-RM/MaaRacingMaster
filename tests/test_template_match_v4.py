@@ -64,30 +64,6 @@ def test_colorspace_gray_and_rgb_hit(tpl_dir):
         assert box is not None, cs
 
 
-def test_rgb_strict_rejects_same_structure_wrong_color(tpl_dir):
-    """rgb_strict 方向性契约：对颜色错图案，分通道最低分必须比联合匹配更严。
-
-    （联合 NCC 为能量加权合成，青帧 R 通道反相但幅值小 → 联合分被拉低；
-    strict 直接取含负值的分通道 min，必然 ≤ 联合分——颜色容差更小。）
-    """
-    frame = _frame_with(_checker(CYAN_B, CYAN_A))  # 反相青：亮暗互换 → R 通道 NCC 反相
-    _rgb_box, rgb_score = tm.match_template_cs(frame, TPL, colorspace="rgb", threshold=0.0)
-    strict_box, strict_score = tm.match_template_cs(frame, TPL, colorspace="rgb_strict",
-                                                    threshold=0.0)
-    # 真命中帧（同构红棋盘）的 strict 分恒为 +1.0——反相帧必须明显更低
-    true_frame = _frame_with(TPL)
-    _, true_score = tm.match_template_cs(true_frame, TPL, colorspace="rgb_strict", threshold=0.0)
-    assert true_score == pytest.approx(1.0, abs=1e-4)  # OpenCV 版本的 float32 NCC 末位差异
-    assert strict_score < true_score  # 颜色错在 strict 下达不到真命中分
-    assert strict_score < 0.8 or strict_box is None
-
-
-def test_rgb_strict_accepts_true_positive(tpl_dir):
-    frame = _frame_with(TPL)
-    box, _ = tm.match_template_cs(frame, TPL, colorspace="rgb_strict", threshold=0.8)
-    assert box is not None
-
-
 def test_per_template_thresholds(tpl_dir):
     """仲裁：逐模板独立阈值（低阈值模板带噪声也能过，高阈值模板被拒）。"""
     frame = _frame_with(TPL)

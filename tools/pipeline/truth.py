@@ -402,8 +402,8 @@ def cross_checks(graph: dict, policy: dict) -> list[str]:
     # P4c：spec 锚点 colorspace 只认引擎实现的三值（缺省=rgb 合法）
     for a_name, a in spec.items():
         cs = a.get("colorspace")
-        if cs is not None and cs not in ("gray", "rgb", "rgb_strict"):
-            problems.append(f"spec.{a_name}.colorspace 非法值 {cs!r}（可选 gray/rgb/rgb_strict）")
+        if cs is not None and cs not in ("gray", "rgb"):
+            problems.append(f"spec.{a_name}.colorspace 非法值 {cs!r}（可选 gray/rgb）")
     # 图 dwell 的 attach._signals（合格式锚点名）必须能在对应数据面或图中解释
     for name, n in graph.items():
         for sig in att(n).get("_signals") or []:
