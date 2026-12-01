@@ -87,7 +87,10 @@ def load_drive_signals(
         if not (isinstance(rect, list) and len(rect) == 4
                 and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in rect)):
             raise ValueError(f"驾驶页判据[{i}].rect 必须是 4 元数值数组: {rect!r}")
-        vals = tuple(float(x) for x in rect)
+        # 长度已在上一步验过，这里显式装配四元组：len 检查对静态类型不构成收窄，
+        # 用生成式会留成「任意长度元组」，与 DriveSignal 的固定四元组对不上。
+        vals: tuple[float, float, float, float] = (
+            float(rect[0]), float(rect[1]), float(rect[2]), float(rect[3]))
         if any(not 0.0 <= x <= 1.0 for x in vals):
             raise ValueError(f"驾驶页判据[{i}].rect 值越出 [0,1]: {rect!r}")
         if not (vals[0] < vals[2] and vals[1] < vals[3]):
