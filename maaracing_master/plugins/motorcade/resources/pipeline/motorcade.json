@@ -23,7 +23,8 @@
             "motorcade.刷新弹窗",
             "motorcade.点返回",
             "motorcade.点经营",
-            "startup.hall.idle"
+            "startup.hall.idle",
+            "motorcade.回大厅"
         ],
         "pre_delay": 0,
         "post_delay": 0,
@@ -868,25 +869,12 @@
     },
     "motorcade.点返回替换": {
         "attach": {
-            "_label": "替换面板退路：第一张卡的「替换」钮认不出时按左上返回键退回造访面板，再推进候选（不退路就会卡在该面板直到总时限）。模板只留返回键：真机实测该面板左上返回 0.999、主页 0.999 并在同一搜索框内，两键同列时主页键排在前面胜出——这就是旧节点一跳回大厅的原因"
+            "_label": "替换面板退路：第一张卡的「替换」钮认不出时按左上返回键退回造访面板，再推进候选（不退路就会卡在该面板直到总时限）。只认返回键：真机实测该面板左上返回 0.999、主页 0.999 并在同一搜索框内，两键同列时主页键排在前面胜出——这就是旧节点一跳回大厅的原因；规格按名取启动链的 startup.spec.back"
         },
         "recognition": {
-            "type": "Custom",
+            "type": "Or",
             "param": {
-                "custom_recognition": "MaaRM_Template",
-                "custom_recognition_param": {
-                    "mode": "template",
-                    "rect": [
-                        0.0,
-                        0.0,
-                        0.14,
-                        0.1
-                    ],
-                    "templates": [
-                        "common_back.png"
-                    ],
-                    "threshold": 0.85
-                }
+                "any_of": ["startup.spec.back"]
             }
         },
         "action": {
@@ -1071,26 +1059,12 @@
     },
     "motorcade.点返回": {
         "attach": {
-            "_label": "出口层：左上返回/主页（全局模板）退出当前屏；地图退出后大厅锚点命中 = run(reached) 终点"
+            "_label": "出口层：左上「返回箭头」按名引用启动链规格（startup.spec.back），退一级；主页键不在这一步——中途跳主页等于放弃本轮，回主页另有末位节点"
         },
         "recognition": {
-            "type": "Custom",
+            "type": "Or",
             "param": {
-                "custom_recognition": "MaaRM_Template",
-                "custom_recognition_param": {
-                    "mode": "template",
-                    "rect": [
-                        0.0,
-                        0.0,
-                        0.14,
-                        0.1
-                    ],
-                    "templates": [
-                        "common_home.png",
-                        "common_back.png"
-                    ],
-                    "threshold": 0.85
-                }
+                "any_of": ["startup.spec.back"]
             }
         },
         "action": {
@@ -1194,6 +1168,36 @@
         "pre_delay": 0,
         "post_delay": 0,
         "timeout": 2500,
+        "rate_limit": 0
+    },
+    "motorcade.回大厅": {
+        "attach": {
+            "_label": "末位出口：左上「主页键」按名引用启动链规格（startup.spec.home）。只在起跑汇聚别的候选全落空时轮到这里——语义是收尾或退路，不是面板内的推进；任务链没走完就走到这里会直接结束本轮收菜"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["startup.spec.home"]
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {
+                    "wait_after_ms": 1800
+                }
+            }
+        },
+        "next": [
+            "motorcade.boot"
+        ],
+        "on_error": [
+            "motorcade.boot"
+        ],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 4000,
         "rate_limit": 0
     }
 }

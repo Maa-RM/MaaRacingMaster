@@ -105,7 +105,8 @@ def test_stop_signal_aborts_without_clicking(tpl_dir) -> None:
 # ---------------------------------------------------------------------------
 
 CLOSE_NODE = dict(hr.SPEC_NODES)["关闭叉"]
-EXIT_NODE = dict(hr.SPEC_NODES)["返回/主页"]
+BACK_NODE = dict(hr.SPEC_NODES)["返回"]
+HOME_NODE = dict(hr.SPEC_NODES)["主页"]
 
 
 def _spec(template="common_back.png", *, rect=(0.70, 0.02, 0.99, 0.42),
@@ -120,10 +121,11 @@ def _spec(template="common_back.png", *, rect=(0.70, 0.02, 0.99, 0.42),
 
 
 def _specs() -> dict:
-    """两份规格：关闭叉用右上模板，退出用左上模板（与真源同形）。"""
+    """三份规格：关闭叉用右上模板，返回与主页各一份（与真源同形）。"""
     return {
         CLOSE_NODE: _spec("common_back.png", rect=(0.70, 0.02, 0.99, 0.42)),
-        EXIT_NODE: _spec("common_back.png", rect=(0.0, 0.0, 0.14, 0.10), threshold=0.85),
+        BACK_NODE: _spec("common_back.png", rect=(0.0, 0.0, 0.14, 0.10), threshold=0.85),
+        HOME_NODE: _spec("common_back.png", rect=(0.01, 0.0, 0.15, 0.10), threshold=0.85),
     }
 
 
@@ -144,9 +146,14 @@ def test_close_x_spec_is_read_from_the_node(tpl_dir) -> None:
     assert blind.clicks == [], "没有规格时不得凭空造一个默认值去点"
 
 
-def test_exit_spec_covers_back_and_home_from_one_node(tpl_dir) -> None:
-    """返回箭头与主页共用一份规格（startup.spec.exit），不再各写一份常量。"""
-    graph = _Graph(tpl_dir, [_frame_with_back(tpl_dir)], ["miss", "hit"], spec=_specs())
+def test_exit_specs_are_back_then_home(tpl_dir) -> None:
+    """返回排在主页前：能一级一级退就不直接跳大厅（中途跳主页等于放弃当前页面）。"""
+    assert [label for label, _ in hr.SPEC_NODES] == ["关闭叉", "返回", "主页"]
+
+    # 只给主页规格时同样能退（主页是终局出口，不是禁用项）
+    only_home = {HOME_NODE: _spec("common_back.png", rect=(0.0, 0.0, 0.14, 0.10),
+                                  threshold=0.85)}
+    graph = _Graph(tpl_dir, [_frame_with_back(tpl_dir)], ["miss", "hit"], spec=only_home)
     assert hr.return_to_hall(graph, ANCHOR) is True
     assert len(graph.clicks) == 1
 

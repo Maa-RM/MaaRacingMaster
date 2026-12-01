@@ -244,3 +244,22 @@ def test_hall_showcase_wake_is_wired_into_boot():
 
     graph = json.loads((RES_DIR / "pipeline" / "motorcade.json").read_text(encoding="utf-8"))
     assert "startup.hall.idle" in graph["motorcade.boot"]["next"]
+
+
+def test_back_and_home_are_two_entries():
+    """返回（退一级）与回主页（终局出口）必须分开：合在一起时主页键会赢。
+
+    真机实测造访面板上两键同框同分、主页排在前面，于是「刷完候选」那一步直接
+    跳回大厅、整轮提前结束。返回只在面板内推进，回主页留在汇聚表末位当退路。
+    """
+    import json
+
+    from maaracing_master.plugins.motorcade import RES_DIR
+
+    graph = json.loads((RES_DIR / "pipeline" / "motorcade.json").read_text(encoding="utf-8"))
+    back = graph["motorcade.点返回"]["recognition"]["param"]["any_of"]
+    home = graph["motorcade.回大厅"]["recognition"]["param"]["any_of"]
+    assert back == ["startup.spec.back"], "面板内推进不得带主页键"
+    assert home == ["startup.spec.home"]
+    assert graph["motorcade.boot"]["next"][-1] == "motorcade.回大厅", \
+        "回主页必须是汇聚表的最后一位（退路）"

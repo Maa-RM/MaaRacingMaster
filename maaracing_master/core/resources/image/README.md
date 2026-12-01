@@ -15,8 +15,9 @@
 | `common_home.png` | 左上角主页按钮（房子，点击直接回大厅） | 活动页（2026-11-28） |
 | `common_popup_reward_title.png` | 「奖励」聚合弹窗的标题字（紧字形裁剪，含 2px 呼吸边） | 奖励弹窗无损截图（2026-11-29，自 `tests/fixtures/claim_popup_0609.png` 重裁；前身 `startup_popup_continue.png`，「continue」名不副实） |
 
-`common_back.png` / `common_home.png` 当前只由启动链接入（`startup.popup.exit`）；模块要用时
-按文件名直接引用即可，不复制副本。
+`common_back.png` / `common_home.png` 当前由启动链与车队模块按名引用（规格节点
+`startup.spec.back` / `startup.spec.home`，`startup.popup.exit` 与业务节点都只引用不复制）；
+模块要用时按文件名直接引用即可，不复制副本。
 
 ## 规则
 

@@ -60,17 +60,21 @@ def test_startup_exit_controls_stay_out_of_main_candidates() -> None:
     assert exit_node["on_error"] == ["startup.boot"]
 
     # 识别规格住在纯锚点节点里（识别件统一走桥 + 规格单一真源），退出节点按名引用它；
-    # 断言的仍是同一组不变量：两张模板、搜索区不出左上控件区、门槛不放宽。
+    # 断言的仍是同一组不变量：搜索区不出左上控件区、门槛不放宽。
     assert exit_node["recognition"]["type"] == "Or"
-    assert exit_node["recognition"]["param"]["any_of"] == ["startup.spec.exit"]
-    spec = graph["startup.spec.exit"]
-    assert spec["attach"]["_anchor_only"] is True
-    param = spec["recognition"]["param"]["custom_recognition_param"]
-    assert param["templates"] == ["common_back.png", "common_home.png"]
-    rect = param["rect"]
-    assert rect[2] <= 0.15 and rect[3] <= 0.11, f"搜索区越出左上控件区: {rect}"
-    # 两张模板都是紧裁的本体（跨页同分），门槛按弹窗模板的通用口径，别为兼容旧图放宽
-    assert param["threshold"] >= 0.85
+    # 返回排在主页前 = 优先级：能退一级就不直接跳大厅（中途跳主页等于放弃本轮）
+    assert exit_node["recognition"]["param"]["any_of"] == [
+        "startup.spec.back", "startup.spec.home"]
+    for name, tpl in (("startup.spec.back", "common_back.png"),
+                      ("startup.spec.home", "common_home.png")):
+        spec = graph[name]
+        assert spec["attach"]["_anchor_only"] is True
+        param = spec["recognition"]["param"]["custom_recognition_param"]
+        assert param["templates"] == [tpl]
+        rect = param["rect"]
+        assert rect[2] <= 0.15 and rect[3] <= 0.11, f"搜索区越出左上控件区: {rect}"
+        # 模板都是紧裁的本体（跨页同分），门槛按弹窗模板的通用口径，别为兼容旧图放宽
+        assert param["threshold"] >= 0.85
 
 
 def test_hall_anchor_requires_bottom_bar() -> None:

@@ -278,10 +278,10 @@
         "timeout": 500,
         "rate_limit": 0
     },
-    "startup.spec.exit": {
+    "startup.spec.back": {
         "attach": {
             "_anchor_only": true,
-            "_label": "全屏公告/活动页左上角的退出控件规格（唯一真源）：返回箭头与主页按钮共用全局模板目录，只判不点。搜索区限左上 179x72——放宽会把大厅其余控件纳进候选。消费者不复制这份参数：启动链按名在 Or 里引用，崩溃层退路按节点名向框架取"
+            "_label": "「返回上一级」规格（唯一真源）：左上返回箭头，只判不点。搜索区限左上 179x72——放宽会把大厅其余控件纳进候选"
         },
         "recognition": {
             "type": "Custom",
@@ -290,7 +290,33 @@
                 "custom_recognition_param": {
                     "mode": "template",
                     "rect": [0.0, 0.0, 0.14, 0.1],
-                    "templates": ["common_back.png", "common_home.png"],
+                    "templates": ["common_back.png"],
+                    "threshold": 0.85
+                }
+            }
+        },
+        "action": {
+            "type": "DoNothing",
+            "param": {}
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 500,
+        "rate_limit": 0
+    },
+    "startup.spec.home": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "「回主页」规格（唯一真源）：左上主页键，只判不点。语义是终局/异常出口——任务链没走完就按它等于中途放弃这一轮，所以业务只在收尾或退路里用，面板内推进一律用返回"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Template",
+                "custom_recognition_param": {
+                    "mode": "template",
+                    "rect": [0.0, 0.0, 0.14, 0.1],
+                    "templates": ["common_home.png"],
                     "threshold": 0.85
                 }
             }
@@ -306,12 +332,15 @@
     },
     "startup.popup.exit": {
         "attach": {
-            "_label": "全屏公告/活动页左上角的返回箭头与主页按钮：识别规格引用 startup.spec.exit（不复制参数），只经兜底门出手，点任一都退出该页"
+            "_label": "全屏公告/活动页左上角的退出控件：先返回、退不动才回主页（any_of 顺序即优先级），只经兜底门出手"
         },
         "recognition": {
             "type": "Or",
             "param": {
-                "any_of": ["startup.spec.exit"]
+                "any_of": [
+                    "startup.spec.back",
+                    "startup.spec.home"
+                ]
             }
         },
         "action": {
