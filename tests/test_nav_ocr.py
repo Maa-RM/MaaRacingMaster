@@ -68,6 +68,31 @@ def test_pick_no_match_and_empty_expected():
     assert ng.pick_expected_block([_blk("   ", (0.1, 0.9, 0.2, 0.95))], ["经营"]) is None
 
 
+def test_pick_abstains_on_conflicting_texts_when_asked():
+    """高风险按钮：同序两块不同文案时弃权，而不是按面积押大（月卡事故的形态）。"""
+    paid = _blk("领取并续费", (0.5, 0.6, 0.9, 0.8))
+    free = _blk("领取奖励", (0.52, 0.65, 0.71, 0.76))
+    assert ng.pick_expected_block([paid, free], ["领取"], on_tie="abstain") is None
+    # 默认策略保持现状：取大块
+    hit = ng.pick_expected_block([paid, free], ["领取"])
+    assert hit is not None and hit.rect == paid.rect
+
+
+def test_pick_abstain_still_hits_single_and_duplicate_blocks():
+    """abstain 只否决「不同文案并列」：单块照旧命中，同一元素的重复检测也照旧。"""
+    small = _blk("领取奖励", (0.52, 0.65, 0.71, 0.76))
+    assert ng.pick_expected_block([small], ["领取"], on_tie="abstain") is small
+    big = _blk("领取奖励", (0.5, 0.6, 0.9, 0.8))
+    hit = ng.pick_expected_block([small, big], ["领取"], on_tie="abstain")
+    assert hit is not None and hit.rect == big.rect
+
+
+def test_pick_rejects_unknown_on_tie():
+    with pytest.raises(ValueError):
+        ng.pick_expected_block([_blk("经营", (0.1, 0.9, 0.2, 0.95))], ["经营"],
+                               on_tie="bigest")
+
+
 # ---------------- OcrRecognizer（桥降级语义） ----------------
 
 
@@ -155,3 +180,30 @@ def test_analyze_engine_unavailable_degrades_with_edge_warning(monkeypatch) -> N
     assert second.detail == {"error": "ocr_unavailable"}
     warns = [c for c in rec._graph._log.call_args_list if c.args[1] == "WARNING"]
     assert len(warns) == 1, "引擎不可用告警必须按边沿去重"
+
+
+def test_analyze_abstain_skips_conflicting_blocks(monkeypatch) -> None:
+    """`on_tie: abstain` 进节点就生效：并列的「领取并续费」不再被点。"""
+    paid = OcrBlock("领取并续费", (0.5, 0.6, 0.9, 0.8))
+    free = OcrBlock("领取奖励", (0.52, 0.65, 0.71, 0.76))
+    _, rec = _recognizer(monkeypatch, [paid, free])
+    base = {"expected": ["领取"], "roi": [0.5, 0.59, 0.92, 0.82]}
+
+    assert rec.analyze(None, _argv({**base, "on_tie": "abstain"})).box is None
+    # 不写 on_tie 时仍按默认取大块——现状不被这次改动改变
+    assert rec.analyze(None, _argv(base)).box is not None
+
+
+def test_analyze_rejects_unknown_on_tie_without_clicking(monkeypatch) -> None:
+    """并列策略写错字是配置错误：按弃权处理并按边沿报一次，绝不退化成默认值。"""
+    _, rec = _recognizer(monkeypatch, [OcrBlock("经营", (0.25, 0.89, 0.31, 0.96))])
+    param = {"expected": ["经营"], "on_tie": "bigest"}
+
+    first = rec.analyze(None, _argv(param))
+    second = rec.analyze(None, _argv(param))
+
+    assert first.box is None and first.detail == {"error": "on_tie 非法"}
+    assert second.box is None
+    errs = [c for c in rec._graph._log.call_args_list if c.args[1] == "ERROR"]
+    assert len(errs) == 1, "配置错误日志按边沿去重"
+    rec._graph._publish_nav.assert_not_called()

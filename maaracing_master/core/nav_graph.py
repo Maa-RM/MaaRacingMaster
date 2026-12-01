@@ -58,7 +58,7 @@ from maaracing_master.core.advance import (
     AdvanceRecognizer,
     RECOGNIZER_NAME as ADVANCE_NAME,
 )
-from maaracing_master.core.text_blocks import TIE_BIGGEST, select
+from maaracing_master.core.text_blocks import TIE_ABSTAIN, TIE_BIGGEST, select
 from maaracing_master.core.clicker import Clicker
 from maaracing_master.core.logger import logger
 from maaracing_master.core.ocr import clamp_zone, get_det_engine
@@ -316,17 +316,21 @@ class TemplateRecognizer(CustomRecognition):
             detail={"template": hit_name, "score": round(score, 3), "name": argv.node_name})
 
 
-def pick_expected_block(blocks, expected: list[str]):
-    """按 expected 文案挑块：归一化后「包含」即命中，表序优先、同序取大块。
+def pick_expected_block(blocks, expected: list[str], on_tie: str = TIE_BIGGEST):
+    """按 expected 文案挑块：归一化后「包含」即命中，表序优先；并列按 `on_tie` 裁。
 
-    与 `advance` 的分工：那边是「未知页面找推进按钮」，并列即弃权；这边是「已知文案
-    定位」，调用方用紧 roi 保证不串字，并列只意味着同一元素的重复检测，故取大框。
-    判定内核只有一份（`text_blocks.select`），差别只是并列策略——两边各写一遍时，
-    同一屏两块同文案会在两条通路上点不同的块。
+    与 `advance` 的分工：那边是「未知页面找推进按钮」，并列即弃权；这边默认「已知文案
+    定位」，调用方用紧 roi 保证不串字，并列只意味着同一元素的重复检测，故取大框。差别
+    只有并列策略一项，判据内核只有一份（`text_blocks.select`）——两边各写一遍时，同一屏
+    两块同文案会在两条通路上点不同的块。
+
+    `on_tie="abstain"` 供**高风险按钮**逐节点选择：紧 roi 挡不住「领取奖励 / 领取并续费」
+    这种同序并列时（2026-11-30 月卡事故），按面积取大正好会点中付费那颗；弃权保住的是
+    「这一步过不去、下一轮重试」，而不是把选择权交给面积。
 
     返回 OcrBlock 或 None；expected 空表返回 None（无依据不命中）。
     """
-    block, _word, _tied = select(blocks, words=expected, on_tie=TIE_BIGGEST)
+    block, _word, _tied = select(blocks, words=expected, on_tie=on_tie)
     return block
 
 
@@ -342,6 +346,9 @@ class OcrRecognizer(CustomRecognition):
         roi        [x0,y0,x1,y1] 归一化搜索条带。**必须收紧到目标文字**：宽条带
                    会把相邻按钮串进同一块（实测「经营」条带稍宽即读成「色经」）
         min_score  0.5          文字置信度下限
+        on_tie     "biggest"    同序并列多块时的裁法：`biggest` 取大块（默认，紧 roi 下
+                   并列通常只是重复检测）；`abstain` 弃权不命中，给高风险按钮用——
+                   紧 roi 挡不住「领取奖励 / 领取并续费」这类并列时，取大块会点中付费那颗
 
     帧源与识别框语义同 MaaRM_Template（argv.image 注入帧 / MaaFW rect=(x,y,w,h)）。
     """
@@ -352,14 +359,26 @@ class OcrRecognizer(CustomRecognition):
         # 「引擎不可用」与「文案未命中」都要按边沿记录：常驻图里没命中的节点
         # 每轮都会重试，逐轮打就是稳态重复（与 TemplateRecognizer._miss_nodes 同款）。
         self._miss_edges: set[str] = set()
+        # 并列策略写错字同样按边沿报：它是节点配置错误，重试也不会自愈。
+        self._bad_tie: set[str] = set()
 
     def analyze(self, context, argv):
         p = _parse(argv.custom_recognition_param)
+        name = argv.node_name
         expected = [w for w in (p.get("expected") or []) if isinstance(w, str) and w]
         if not expected:
-            self._graph._log(f"[v4] 节点「{argv.node_name}」MaaRM_Ocr 无 expected，"
+            self._graph._log(f"[v4] 节点「{name}」MaaRM_Ocr 无 expected，"
                              "判为识别失败", "ERROR")
             return self.AnalyzeResult(box=None, detail={"error": "无识别依据"})
+        on_tie = p.get("on_tie", TIE_BIGGEST)
+        if on_tie not in (TIE_ABSTAIN, TIE_BIGGEST):
+            if name not in self._bad_tie:
+                self._bad_tie.add(name)
+                self._graph._log(
+                    f"[v4] 「{name}」MaaRM_Ocr 的 on_tie={on_tie!r} 非法（只认 "
+                    f"{TIE_BIGGEST}/{TIE_ABSTAIN}），按弃权处理——宁可这一页过不去，"
+                    f"也不猜着点", "ERROR")
+            return self.AnalyzeResult(box=None, detail={"error": "on_tie 非法"})
         frame = getattr(argv, "image", None)
         if frame is None:
             frame = self._graph.frame()
@@ -377,7 +396,6 @@ class OcrRecognizer(CustomRecognition):
         zone = clamp_zone(p.get("roi") or (0.0, 0.0, 1.0, 1.0))
         blocks = get_det_engine().recognize_blocks_in(
             rgb, zone, min_score=float(p.get("min_score", DEFAULT_OCR_MIN_SCORE)))
-        name = argv.node_name
         if blocks is None:
             if name not in self._miss_edges:
                 self._miss_edges.add(name)
@@ -385,7 +403,7 @@ class OcrRecognizer(CustomRecognition):
                                  "本次不命中", "WARNING")
             return self.AnalyzeResult(box=None, detail={"error": "ocr_unavailable"})
 
-        hit = pick_expected_block(blocks, expected)
+        hit = pick_expected_block(blocks, expected, on_tie)
         if hit is None:
             if name not in self._miss_edges:
                 self._miss_edges.add(name)
