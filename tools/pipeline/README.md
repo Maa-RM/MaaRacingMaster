@@ -67,6 +67,8 @@ tools/pipeline/
 校验（CI 同款）：`python tools/pipeline/truth.py`
 
 > **纯锚点形态**：`attach._anchor_only` 的节点必须被引用或声明模块直驱；节点名全城唯一、无命名空间，core/plugin 的分离靠引用方向单向守住。
+>
+> **参数是黑盒，所以键名要机检**：`custom_recognition_param` / `custom_action_param` 对框架不透明，schema 只服务编辑器提示。校验器按「代码实际读取的键」列白名单，多写一个键（拼错、用旧键、把 `rect` 写成 `roi`）就红；未注册的识别器/动作名同样红。`And`/`Or` 的内联子项只认节点形态 `{"recognition": {...}}`——写成 `{"type": ..., "param": ...}` 会被框架当默认节点解析成 `DirectHit` 全屏命中，且不报错。两道检查都走**整棵组合树**（`any_of` 与 `all_of`、任意嵌套深度），v1 平铺形态（`action: "Custom"` + 参数在节点顶层）同样覆盖。另有一道专属闸：`MaaRM_Advance` 节点不许自带 `blocklist`——黑名单真源只有 `core/advance.py` 一处，节点里的旧词表会整体覆盖默认值。
 
 ## 模板图采集工作流（2026-09-07 定案，v4 载体沿用）
 

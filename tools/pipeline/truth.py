@@ -209,13 +209,14 @@ def all_name_refs(node: dict) -> list[str]:
 
 
 def custom_recognitions(node: dict) -> list[tuple[str | None, dict]]:
-    """取节点声明的 (Custom 识别名, 参数表) 列表，**两种协议形态 + Or 分支全兼容**。
+    """取节点声明的 (Custom 识别名, 参数表) 列表，**两种协议形态 + 整棵组合树全兼容**。
 
     v1 平铺：节点顶层 `custom_recognition` + `custom_recognition_param`；
     v2 归一：`recognition: {type, param:{custom_recognition, custom_recognition_param}}`
     ——MPE 保存时统一按 v2 写回（框架两种都吃）。只认其中一种形态的读取方会在
     MPE 存盘后静默拿到空值（重复识别机检、模板契约断言都会假装通过）。
-    Or 分支（如起跑汇聚节点内联全 stage 信号）逐个展开。
+    `Or.any_of` / `And.all_of` 的内联子项逐个展开，且递归到任意深度——只走 any_of
+    会让 `And` 里包着的识别件整套逃过参数键检查。
     """
     out: list[tuple[str | None, dict]] = []
 
@@ -230,12 +231,20 @@ def custom_recognitions(node: dict) -> list[tuple[str | None, dict]]:
         if not isinstance(n, dict) or level(n):
             return
         reco = n.get("recognition")
-        if isinstance(reco, dict):
-            rp = reco.get("param") or {}
-            if level(rp):
-                return
-            for sub in rp.get("any_of") or []:   # Or 分支递归
+        if isinstance(reco, list):
+            for sub in reco:
                 walk(sub)
+            return
+        if isinstance(reco, dict) and level(reco.get("param") or {}):
+            return
+        for holder in (n, reco, (reco or {}).get("param") if isinstance(reco, dict) else None):
+            if not isinstance(holder, dict):
+                continue
+            for key in ("any_of", "all_of"):
+                lst = holder.get(key)
+                if isinstance(lst, list):
+                    for sub in lst:
+                        walk(sub)
 
     walk(node)
     return out
@@ -271,6 +280,32 @@ def action_type(node: dict) -> str | None:
         t = a.get("type")
         return t if isinstance(t, str) else None
     return None
+
+
+def custom_action(node: dict) -> tuple[str | None, dict]:
+    """取 Custom 动作的 (动作名, 参数表)，v1 字符串与 v2 对象两种形态都认。
+
+    v1：`action: "Custom"` + **节点顶层** `custom_action` / `custom_action_param`；
+    v2：`action: {type: "Custom", param: {custom_action, custom_action_param}}`。
+    只按 v2 读会在 v1 节点上拿到空参数（或直接对字符串取 `.get` 抛异常）。
+    """
+    a = node.get("action")
+    if isinstance(a, str):
+        if a != "Custom":
+            return None, {}
+        src: Any = node
+    elif isinstance(a, dict):
+        if a.get("type") != "Custom":
+            return None, {}
+        src = a.get("param")
+    else:
+        return None, {}
+    if not isinstance(src, dict):
+        return None, {}
+    name = src.get("custom_action")
+    param = src.get("custom_action_param")
+    return (name if isinstance(name, str) and name else None), \
+        (param if isinstance(param, dict) else {})
 
 
 def action_checks(full: dict) -> list[str]:
@@ -355,10 +390,8 @@ def param_key_checks(graph: dict) -> list[str]:
 
         if action_type(node) != "Custom":
             continue
-        ap = (node.get("action") or {}).get("param") or {}
-        act_name = ap.get("custom_action")
-        param = ap.get("custom_action_param")
-        if not isinstance(act_name, str) or not isinstance(param, dict):
+        act_name, param = custom_action(node)
+        if act_name is None:
             continue
         allowed = ACTION_PARAM_KEYS.get(act_name)
         if allowed is None:
@@ -827,37 +860,66 @@ def and_or_shape_checks(graph: dict) -> list[str]:
        （全部子项都跑）才用它选输出框。
     """
     problems: list[str] = []
-    for name, node in graph.items():
-        if not isinstance(node, dict):
-            continue
-        reco = node.get("recognition")
+
+    def check(where: str, holder: dict) -> None:
+        reco = holder.get("recognition")
         if isinstance(reco, str):              # v1 平铺：子项与参数在节点顶层
-            rtype, param = reco, node
+            rtype, param = reco, holder
         elif isinstance(reco, dict):           # v2 归一
             rtype, param = reco.get("type"), (reco.get("param") or {})
         else:
-            continue
+            return
         if rtype not in ("Or", "And"):
-            continue
+            return
         key = "any_of" if rtype == "Or" else "all_of"
         children = param.get(key) or []
         if not isinstance(children, list):
-            problems.append(f"{name}: {rtype}.{key} 必须是数组")
-            continue
+            problems.append(f"{where}: {rtype}.{key} 必须是数组")
+            return
         for i, child in enumerate(children):
             if isinstance(child, str):
                 continue
             if not isinstance(child, dict):
-                problems.append(f"{name}: {rtype}.{key}[{i}] 既不是节点名也不是内联识别对象：{child!r}")
+                problems.append(f"{where}: {rtype}.{key}[{i}] 既不是节点名也不是内联识别对象：{child!r}")
                 continue
             if "recognition" not in child:
                 problems.append(
-                    f"{name}: {rtype}.{key}[{i}] 内联子项缺 `recognition` 键——框架会把它当默认节点"
+                    f"{where}: {rtype}.{key}[{i}] 内联子项缺 `recognition` 键——框架会把它当默认节点"
                     f"解析并退化成 DirectHit，实测返回全屏命中 (0,0,1280,720) 且不报错")
+                continue
+            # 嵌套的组合（如 And 内联的 Or）同样要过这两条：全屏 DirectHit 的风险
+            # 与在顶层完全一样，只是藏在更深一层。
+            check(f"{where}.{key}[{i}]", child)
         if rtype == "Or" and "box_index" in param:
             problems.append(
-                f"{name}: Or 上写了 box_index——Or 命中首个子项即停，该参数不改变结果框"
+                f"{where}: Or 上写了 box_index——Or 命中首个子项即停，该参数不改变结果框"
                 f"（实测 box_index=0/1 同框），要选输出框请用 And")
+
+    for name, node in graph.items():
+        if isinstance(node, dict):
+            check(name, node)
+    return problems
+
+
+def advance_blocklist_checks(graph: dict) -> list[str]:
+    """校验器第 12 条：`MaaRM_Advance` 节点不得自带 `blocklist`。
+
+    黑名单是误点防护里唯一「宁可流程过不去」的筛子，真源只有一处
+    （`core/advance.py` 的 `DEFAULT_BLOCKLIST`）。节点里写一份旧词表会**整体覆盖**
+    默认值：2026-11-30 的两个生产节点就带着扩容前的 12 词版本，把「续费 / 解锁 /
+    兑换」这类新增条目全部作废，而校验器当时全绿。需要更多词就补默认值（全局生效），
+    不要在节点里各自维护一份。
+    """
+    problems: list[str] = []
+    for name, node in graph.items():
+        if not isinstance(node, dict):
+            continue
+        for reco_name, param in custom_recognitions(node):
+            if reco_name == "MaaRM_Advance" and "blocklist" in param:
+                problems.append(
+                    f"{name}: MaaRM_Advance 自带 blocklist——它会覆盖 DEFAULT_BLOCKLIST，"
+                    f"新增的高风险词条全部失效。删掉这个键改用默认值；需要更多词就补 "
+                    f"core/advance.py 的 DEFAULT_BLOCKLIST")
     return problems
 
 
@@ -870,6 +932,7 @@ def main() -> int:
     errors += template_fit_checks(graph, origin)  # 搜索区必须容纳模板（含 settle）
     errors += and_or_shape_checks(graph)          # And/Or 子项形态与无效参数
     errors += param_key_checks(graph)             # 桥参数键白名单（拼错即静默失效）
+    errors += advance_blocklist_checks(graph)     # 文字兜底黑名单只有一处真源
     for w in warns:
         print(f"[warn] {w}")
     for e in errors:

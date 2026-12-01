@@ -23,6 +23,7 @@
 | 远程元数据信任边界（公告/版本标记校验、外链目标白名单） | [`core/remote_meta.py`](./remote_meta.py)（§1.12） |
 | 安全传输（主机白名单、跳转校验、进度/取消/残片清理） | [`core/download.py`](./download.py)（纯搬字节，不含安装/解压语义） |
 | 崩溃层退路（退出类控件回溯到大厅） | [`core/hall_return.py`](./hall_return.py)（§1.24） |
+| 文字块选择（筛序、并列策略） | [`core/text_blocks.py`](./text_blocks.py)：未知页兜底与已知文案定位共用的一份判据，差别只有并列策略（弃权 / 取大框） |
 | MaaFW 对象签名与红线 | [docs/MAAFW_GUIDE.md](../../docs/MAAFW_GUIDE.md) |
 
 ***
