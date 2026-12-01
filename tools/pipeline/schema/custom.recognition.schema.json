@@ -131,7 +131,13 @@
                     "minItems": 1
                 },
                 "roi": { "$ref": "#/$defs/NormalizedRect" },
-                "min_score": { "type": "number", "minimum": 0, "maximum": 1 }
+                "min_score": { "type": "number", "minimum": 0, "maximum": 1 },
+                "on_tie": {
+                    "title": "并列策略",
+                    "description": "同序（白名单序）上有多个不同文案同时命中时怎么办。biggest = 取面积更大的一块（默认；紧 roi 下并列通常只是同一元素的重复检测）；abstain = 弃权不命中（高风险按钮用：宁可这一步过不去也不猜着点，月卡事故就是按面积取大正好点中付费按钮）",
+                    "type": "string",
+                    "enum": ["biggest", "abstain"]
+                }
             },
             "required": ["expected"]
         },

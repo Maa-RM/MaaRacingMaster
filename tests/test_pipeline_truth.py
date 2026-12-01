@@ -236,6 +236,19 @@ def test_advance_blocklist_must_not_be_declared_per_node():
     assert ct.advance_blocklist_checks(ok) == []
 
 
+def test_ocr_on_tie_is_a_known_key():
+    """`on_tie` 必须进白名单：漏了它，节点里写并列弃权会变成「改了没反应」。"""
+    def node(param: dict) -> dict:
+        return {"recognition": {"type": "Custom", "param": {
+            "custom_recognition": "MaaRM_Ocr", "custom_recognition_param": param}}}
+
+    assert ct.param_key_checks({"节点": node(
+        {"expected": ["领取"], "on_tie": "abstain"})}) == []
+    errs = ct.param_key_checks({"节点": node(
+        {"expected": ["领取"], "onTie": "abstain"})})
+    assert any("onTie" in e for e in errs), errs
+
+
 # ---------------------------------------------------------------------------
 # 模板件准入登记（节点 × 文件 × 用途）
 # ---------------------------------------------------------------------------

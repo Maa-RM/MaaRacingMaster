@@ -333,7 +333,7 @@ def action_checks(full: dict) -> list[str]:
 RECOGNIZER_PARAM_KEYS: dict[str, set[str]] = {
     "MaaRM_Template": {"mode", "rect", "templates", "threshold", "colorspace",
                        "guard", "arbitration", "color_assert", "mask_cursor", "max_occlusion"},
-    "MaaRM_Ocr": {"expected", "roi", "min_score"},
+    "MaaRM_Ocr": {"expected", "roi", "min_score", "on_tie"},
     "MaaRM_ColorMatch": {"rect", "lower", "upper", "method", "connected", "count"},
     "MaaRM_Advance": {"words", "blocklist", "zone", "max_chars", "min_area", "min_score"},
 }
