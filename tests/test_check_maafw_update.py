@@ -84,3 +84,34 @@ def test_fetch_failure_degrades_to_notice(monkeypatch, capsys):
     assert cm.main([]) == 0
     out = capsys.readouterr().out
     assert "::notice" in out and "跳过巡检" in out
+
+
+def test_fully_yanked_release_is_not_an_upgrade_target(monkeypatch):
+    """整版被撤回（文件还在、全标 yanked）不算更新：否则 CI 会提示升到撤回版。"""
+    import json
+
+    payload = {"releases": {
+        "5.12.3": [{"yanked": False}],
+        "5.16.1": [{"yanked": True}, {"yanked": True}],   # 全撤
+        "5.14.0": [{"yanked": False}, {"yanked": True}],  # 还有一个可用文件
+        "0.0.1": [],                                       # 占位，没有任何文件
+    }}
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def read(self):
+            return json.dumps(payload).encode("utf-8")
+
+    monkeypatch.setattr(cm.urllib.request, "urlopen", lambda *_a, **_kw: _Resp())
+    versions = cm.fetch_release_versions()
+    assert sorted(versions) == ["5.12.3", "5.14.0"]
+
+    newest_stable, _ = cm.pick_versions(versions)
+    assert newest_stable == "5.14.0"
+    # 锁定 5.14.0 时不得因为一个已撤回的 5.16.1 报警。
+    assert cm.build_verdict("5.14.0", newest_stable, None)[0] == "ok"

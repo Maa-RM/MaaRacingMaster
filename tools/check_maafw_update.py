@@ -121,13 +121,20 @@ def build_verdict(pinned: str, newest_stable: str | None,
 
 
 def fetch_release_versions(url: str = PYPI_URL, timeout: float = FETCH_TIMEOUT_S) -> list[str]:
-    """向 PyPI 取版本集合。只收还有文件的版本：占位/已撤包的条目不算更新。"""
+    """向 PyPI 取版本集合。只收**还有未撤回文件**的版本。
+
+    PyPI 允许保留发布文件并把整版标记为 yanked（`"yanked": true`）：文件列表非空，
+    但该版本已不该被当作升级目标。只判「文件列表非空」会让 CI 提示升级到一个被撤回的
+    版本，所以每版至少要有一个 `yanked` 为假的文件才算数。
+    """
     with urllib.request.urlopen(url, timeout=timeout) as resp:  # noqa: S310 —— 固定 https 地址
         payload = json.loads(resp.read().decode("utf-8"))
     releases = payload.get("releases") or {}
     versions: list[str] = []
     for version, files in releases.items():
-        if isinstance(files, list) and files:
+        if not isinstance(files, list):
+            continue
+        if any(isinstance(f, dict) and not f.get("yanked") for f in files):
             versions.append(version)
     return versions
 
