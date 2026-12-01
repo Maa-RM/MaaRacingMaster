@@ -22,7 +22,8 @@
             "motorcade.确认签约",
             "motorcade.刷新弹窗",
             "motorcade.点返回",
-            "motorcade.点经营"
+            "motorcade.点经营",
+            "startup.hall.idle"
         ],
         "pre_delay": 0,
         "post_delay": 0,

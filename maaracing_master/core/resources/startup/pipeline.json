@@ -14,6 +14,7 @@
             "startup.popup.close_x",
             "startup.login.engine_start",
             "startup.hall.confirm.1",
+            "startup.hall.idle",
             "startup.advance.gate"
         ],
         "pre_delay": 0,
@@ -21,10 +22,10 @@
         "timeout": -1,
         "rate_limit": 600
     },
-    "startup.anchor.hall_race": {
+    "startup.spec.race_btn": {
         "attach": {
             "_anchor_only": true,
-            "_label": "大厅判据：右下角「比赛」按钮（贴边，弹窗居中时不被盖住）"
+            "_label": "「比赛」按钮规格（唯一真源）：右下角贴边，弹窗居中时不被盖住。只判不点——大厅判据与展示态唤醒都按名引用它"
         },
         "recognition": {
             "type": "Custom",
@@ -36,6 +37,48 @@
                     "templates": ["startup_hall_race_btn.png"],
                     "threshold": 0.9
                 }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "startup.spec.hall_bar": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "大厅底栏规格（唯一真源）：左下「车库/工坊/角色/经营」四个文案。展示态（车展动画）会把底栏整条替换掉，所以它是「大厅可操作」的必要条件，否则只判到「在主页」"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["车库", "工坊", "角色", "经营"],
+                    "roi": [0.0, 0.9, 0.35, 0.99]
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "startup.anchor.hall_race": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "大厅判据：比赛按钮在 **且** 底栏在，同帧成立才算到大厅（两种条件缺一：底栏被展示态替换 = 还不能干活，先由 startup.hall.idle 点掉动画）"
+        },
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "startup.spec.race_btn",
+                    "startup.spec.hall_bar"
+                ],
+                "box_index": 0
             }
         },
         "action": {"type": "DoNothing", "param": {}},
@@ -65,6 +108,33 @@
         "pre_delay": 0,
         "post_delay": 0,
         "timeout": 200,
+        "rate_limit": 0
+    },
+    "startup.hall.idle": {
+        "attach": {
+            "_label": "大厅展示态：挂机后主页会切成车展动画（比赛按钮还在、底栏整条消失），点一处空白即可退出。识别就是比赛按钮——它只在正常态已经被大厅判据先认走之后才轮到这里，所以命中即等价于「在主页但底栏不在」；点击点选画面中上部空地：避开左上广告卡（会开浏览器）、右上货币栏、右下比赛按钮、底栏与角色（点角色会开人物页）"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["startup.spec.race_btn"]
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Input",
+                "custom_action_param": {
+                    "point": [0.5, 0.3],
+                    "wait_after_ms": 900
+                }
+            }
+        },
+        "next": ["startup.anchor.hall_race"],
+        "on_error": ["startup.boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 800,
         "rate_limit": 0
     },
     "startup.popup.claim_daily": {

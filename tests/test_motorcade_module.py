@@ -234,3 +234,13 @@ def test_replacement_panel_gate_is_reachable_only_after_sign_click():
     graph = json.loads((RES_DIR / "pipeline" / "motorcade.json").read_text(encoding="utf-8"))
     assert "motorcade.替换门" not in graph["motorcade.boot"]["next"]
     assert "motorcade.替换门" in graph["motorcade.点签约"]["next"]
+
+
+def test_hall_showcase_wake_is_wired_into_boot():
+    """展示态唤醒必须进车队汇聚表，否则挂机后整轮空转到上限。"""
+    import json
+
+    from maaracing_master.plugins.motorcade import RES_DIR
+
+    graph = json.loads((RES_DIR / "pipeline" / "motorcade.json").read_text(encoding="utf-8"))
+    assert "startup.hall.idle" in graph["motorcade.boot"]["next"]

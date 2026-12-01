@@ -73,6 +73,39 @@ def test_startup_exit_controls_stay_out_of_main_candidates() -> None:
     assert param["threshold"] >= 0.85
 
 
+def test_hall_anchor_requires_bottom_bar() -> None:
+    """「到大厅」必须是「比赛按钮在 且 底栏在」：展示态（车展动画）比赛按钮还在、
+    底栏整条消失，只认按钮就会把「还不能干活的主页」判成大厅，随后去点底栏落空。"""
+    graph = _load(STARTUP)
+    anchor = graph["startup.anchor.hall_race"]
+    assert anchor["recognition"]["type"] == "And"
+    assert anchor["recognition"]["param"]["all_of"] == [
+        "startup.spec.race_btn", "startup.spec.hall_bar"]
+    for name in ("startup.spec.race_btn", "startup.spec.hall_bar"):
+        assert graph[name]["attach"]["_anchor_only"] is True
+        assert graph[name]["action"]["type"] == "DoNothing"
+    bar = graph["startup.spec.hall_bar"]["recognition"]["param"]["custom_recognition_param"]
+    assert "经营" in bar["expected"] and "车库" in bar["expected"]
+    # 底栏只在屏幕底部一条窄带里，搜索区放宽会把地图/车库页的文字也算进来
+    assert bar["roi"][1] >= 0.85, f"底栏搜索区过高: {bar['roi']}"
+
+
+def test_hall_idle_wakes_showcase_with_a_blank_click() -> None:
+    """展示态唤醒：只认比赛按钮（正常态已被大厅判据先认走），点一处空白退出。"""
+    graph = _load(STARTUP)
+    idle = graph["startup.hall.idle"]
+    assert idle["recognition"]["param"]["any_of"] == ["startup.spec.race_btn"]
+    action = idle["action"]["param"]
+    assert action["custom_action"] == "MaaRM_Input"
+    x, y = action["custom_action_param"]["point"]
+    # 点画面中上部空地：避开左上广告卡、右上货币栏、右下比赛按钮、底栏与角色
+    assert 0.3 <= x <= 0.7 and 0.15 <= y <= 0.45, f"空白点不在安全区: {x}, {y}"
+    assert idle["next"] == ["startup.anchor.hall_race"]
+    # 唤醒节点排在确认链之后：正常大厅先由确认链认走，轮不到它
+    nxt = graph["startup.boot"]["next"]
+    assert nxt.index("startup.hall.confirm.1") < nxt.index("startup.hall.idle")
+
+
 def test_startup_gate_waits_and_timeout_covers_ocr() -> None:
     gate = _load(STARTUP)["startup.advance.gate"]
     assert gate["recognition"]["type"] == "DirectHit"
