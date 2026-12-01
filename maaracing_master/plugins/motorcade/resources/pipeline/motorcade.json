@@ -19,7 +19,6 @@
             "motorcade.点关闭弹窗",
             "motorcade.地图门",
             "motorcade.造访门",
-            "motorcade.替换门",
             "motorcade.确认签约",
             "motorcade.刷新弹窗",
             "motorcade.点返回",
@@ -764,7 +763,7 @@
     },
     "motorcade.替换门": {
         "attach": {
-            "_label": "页面门·替换面板（「管理可签约车手」标题）：路由点第一张卡的替换钮"
+            "_label": "页面门·替换面板（「管理可签约车手」标题）：只在点签约之后可达（不进起跑汇聚的轮询表），路由点第一张卡的替换钮"
         },
         "recognition": {
             "type": "Custom",
@@ -839,7 +838,7 @@
     },
     "motorcade.点第一替换": {
         "attach": {
-            "_label": "替换链：第一张卡「替换」钮 OCR 点击（列表由游戏按车手有效评分升序排、最弱者恒第一张——RULES §4.2；紧 ROI 防点错行）"
+            "_label": "替换链：第一张卡「替换」钮 OCR 点击（列表按游戏自己的有效评分排序、随候选变化——RULES §4.2；紧 ROI 防点错行）"
         },
         "recognition": {
             "type": "Custom",
