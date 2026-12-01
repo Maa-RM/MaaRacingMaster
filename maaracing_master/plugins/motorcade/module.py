@@ -35,7 +35,10 @@ class MotorcadeModule(ActivityModule):
     REQUIRES_GAMEPAD_EXCLUSIVE = False
 
     # 插件自带必需资源（相对插件目录），启动前逐项检查存在性
-    REQUIRED_ASSETS: tuple[str, ...] = ("resources/pipeline/motorcade.json",)
+    REQUIRED_ASSETS: tuple[str, ...] = (
+        "resources/pipeline/motorcade.json",
+        "resources/image/motorcade_visit_upgrade_arrow.png",
+    )
 
     # 统一调试流的存盘档位：导航段要图（UI 导航，帧率低）
     DEBUG_SAVE = "on"

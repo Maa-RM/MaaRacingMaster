@@ -218,3 +218,19 @@ def test_offline_ctx_rejected(env):
     mod = m.MotorcadeModule(None)
     with pytest.raises(AssertionError):
         mod.start()
+
+
+def test_replacement_panel_gate_is_reachable_only_after_sign_click():
+    """替换面板的门只能由「点签约」进来，不能进起跑汇聚的轮询表。
+
+    起跑汇聚会在任意画面轮询：若它也能命中替换面板，那么一个「来源不明」的面板
+    （上一轮残留 / 人手点开）会被直接点掉第一张卡并确认签约——绕过了造访面板上的
+    升级箭头判据，可能换走更强的现役车手。放进链里则只有点过签约才会走到这里。
+    """
+    import json
+
+    from maaracing_master.plugins.motorcade import RES_DIR
+
+    graph = json.loads((RES_DIR / "pipeline" / "motorcade.json").read_text(encoding="utf-8"))
+    assert "motorcade.替换门" not in graph["motorcade.boot"]["next"]
+    assert "motorcade.替换门" in graph["motorcade.点签约"]["next"]
