@@ -923,6 +923,378 @@ def advance_blocklist_checks(graph: dict) -> list[str]:
     return problems
 
 
+# ---------------------------------------------------------------------------
+# 第 13 条：模板识别件准入登记（2026-12-01）
+#
+# 为什么需要：用模板识别本身没有错，错在「谁都能随手加一张图，而没人知道为什么用图」。
+# 换肤、改文案、分辨率微调都会让图失效，失效时校验器一片绿——它只保证图自洽，不保证
+# 判据选对了载体。所以把「这张图在这个节点以什么身份出现」变成必须写下的登记：
+#   · 文件级：这张 PNG 是无字图形（icon）、结构锚点（structural），还是带字控件（text_btn）。
+#   · 站点级：节点 × 文件 × 用途（识别 reco / 点击后等待 settle / 反误点护栏 guard），
+#     一处一条；同一张图在同一节点既做识别又做等待，就要登记两条。
+# 判据是三元组本身，不是「节点名登记过」——给已登记节点追加第三张图，或在它的内联
+# 子项里新塞一个模板，都会落到一条没登记的站点上，当场红。
+# 带字模板走独立台账 TEXT_BTN_DEBT：带字控件理论上该用文字判据，现状用图是欠账，台账
+# 只许删不许加（新增带字模板必须先在计划里排批次）。存量受 ADR-0029 冻结——已真机验证
+# 的链不回头改造，台账保持不动即可，不构成「必须立刻迁移」的压力。
+# settle 用同一张图时由站点登记一并管，不重复计入台账（迁移时识别与等待成对处理）。
+# ---------------------------------------------------------------------------
+
+TEMPLATE_KINDS = frozenset({"icon", "structural", "text_btn"})
+TEMPLATE_USES = frozenset({"reco", "settle", "guard", "module"})
+# 模板搜索区面积上限（归一化）：搜索区越大，同形元素混进来的概率越高，命中分也越容易被
+# 背景稀释。现有最大 0.58 是「奖励」弹窗标题（整行文字，需要横向余量），故上限设为 0.6。
+TEMPLATE_ROI_MAX_AREA = 0.6
+
+# 模块侧判据集：不在 pipeline 图里、由模块代码在自己控制环里按拍直接跑的模板判据。
+# 键是相对 PACK 的资源文件，值是载体名（登记表与台账用它当「谁在用」）。
+# 屏幕事实必须落数据真源，闸门才看得见它——纯 Python 字面量是闸门的盲区，所以正解是
+# 消灭字面量，而不是给盲区开一个登记位（2026-12-01 定）。
+MODULE_SIGNAL_FILES: dict[str, str] = {
+    "plugins/infinite_drive/resources/policy/drive_signals.json": "infinite_drive.driving",
+}
+
+# 文件名 → 选型分类。icon = 图形本身承载语义（箭头/叉/齿轮）；structural = 靠「位置 + 外观」
+# 成立的结构锚点；text_btn = 图里是可读文字，本可用文字判据（计入台账）。
+TEMPLATE_FILE_KINDS: dict[str, str] = {
+    "common_back.png": "icon",
+    "common_close_dark.png": "icon",
+    "common_close_light.png": "icon",
+    "common_home.png": "icon",
+    "common_popup_reward_title.png": "text_btn",
+    "inf_car_confirm_btn.png": "text_btn",
+    "inf_card_select_btn.png": "text_btn",
+    "inf_career_award.png": "text_btn",
+    "inf_drive_gear.png": "icon",
+    "inf_drive_score_rate.png": "text_btn",
+    "inf_event_hint.png": "text_btn",
+    "inf_exit_cancel_btn.png": "text_btn",
+    "inf_exit_confirm_btn.png": "text_btn",
+    "inf_fun_card.png": "text_btn",
+    "inf_giveup_continue_btn.png": "text_btn",
+    "inf_giveup_round_btn.png": "text_btn",
+    "inf_hall_race_btn.png": "icon",
+    "inf_level_challenge_btn.png": "text_btn",
+    "inf_rank_fun_tab.png": "text_btn",
+    "inf_result_next_btn.png": "structural",
+    "inf_result_score_label.png": "text_btn",
+    "inf_setting_exit_btn.png": "text_btn",
+    "inf_setting_resume_btn.png": "text_btn",
+    "inf_start_challenge_btn.png": "text_btn",
+    "inf_store_banner.png": "text_btn",
+    "motorcade_visit_upgrade_arrow.png": "icon",
+    "startup_hall_manager_icon.png": "icon",
+    "startup_hall_race_btn.png": "icon",
+    "startup_login_engine_start.png": "text_btn",
+    "startup_popup_claim_daily.png": "text_btn",
+    "startup_popup_claim_signin.png": "text_btn",
+}
+
+# 节点 → 使用点。一处一登记；同图同节点两种用途要写两条（漏写 settle 是最常见的静默漂移）。
+TEMPLATE_SITES: dict[str, tuple[tuple[str, str], ...]] = {
+    "infinite_drive.__confirm.事件介绍": (("inf_event_hint.png", "reco"),),
+    "infinite_drive.__confirm.准备页": (("inf_start_challenge_btn.png", "reco"),),
+    "infinite_drive.__confirm.卡牌选择": (("inf_card_select_btn.png", "reco"),),
+    "infinite_drive.__confirm.商店横幅": (("inf_store_banner.png", "reco"),),
+    "infinite_drive.__confirm.娱乐玩法页": (("inf_fun_card.png", "reco"),),
+    "infinite_drive.__confirm.放弃确认框": (("inf_giveup_continue_btn.png", "reco"),),
+    "infinite_drive.__confirm.模式页": (("inf_career_award.png", "reco"),),
+    "infinite_drive.__confirm.比赛页": (("inf_rank_fun_tab.png", "reco"),),
+    "infinite_drive.__confirm.结算页": (("inf_result_score_label.png", "reco"),),
+    "infinite_drive.__confirm.设置页": (("inf_setting_exit_btn.png", "reco"),),
+    "infinite_drive.__confirm.退出确认框": (("inf_exit_confirm_btn.png", "reco"),),
+    "infinite_drive.__confirm.选车页": (("inf_car_confirm_btn.png", "reco"),),
+    "infinite_drive.提前退出.点取消": (("inf_exit_cancel_btn.png", "reco"),
+                                     ("inf_exit_cancel_btn.png", "settle")),
+    "infinite_drive.提前退出.点确认退出": (("inf_exit_confirm_btn.png", "reco"),
+                                        ("inf_exit_confirm_btn.png", "settle")),
+    "infinite_drive.提前退出.点继续": (("inf_setting_resume_btn.png", "reco"),
+                                     ("inf_setting_resume_btn.png", "settle")),
+    "infinite_drive.提前退出.点退出": (("inf_setting_exit_btn.png", "reco"),
+                                     ("inf_setting_exit_btn.png", "settle")),
+    "infinite_drive.提前退出.点齿轮": (("inf_drive_gear.png", "reco"),
+                                     ("inf_drive_gear.png", "settle")),
+    "infinite_drive.点下一关": (("inf_result_next_btn.png", "reco"),
+                              ("inf_result_next_btn.png", "settle")),
+    "infinite_drive.点关卡挑战": (("inf_level_challenge_btn.png", "reco"),
+                              ("inf_level_challenge_btn.png", "settle")),
+    "infinite_drive.点娱乐玩法": (("inf_rank_fun_tab.png", "reco"),
+                              ("inf_rank_fun_tab.png", "settle")),
+    "infinite_drive.点开始挑战": (("inf_start_challenge_btn.png", "reco"),
+                              ("inf_start_challenge_btn.png", "settle")),
+    "infinite_drive.点放弃本轮": (("inf_giveup_round_btn.png", "reco"),
+                              ("inf_giveup_round_btn.png", "settle")),
+    "infinite_drive.点极速狂飙卡片": (("inf_fun_card.png", "reco"),
+                                  ("inf_fun_card.png", "settle")),
+    "infinite_drive.点比赛": (("inf_hall_race_btn.png", "reco"),
+                            ("inf_hall_race_btn.png", "settle")),
+    "infinite_drive.点继续放弃": (("inf_giveup_continue_btn.png", "reco"),
+                              ("inf_giveup_continue_btn.png", "settle")),
+    "infinite_drive.选卡.r1": (("inf_card_select_btn.png", "reco"),),
+    "infinite_drive.选卡.r2": (("inf_card_select_btn.png", "reco"),),
+    "infinite_drive.选卡.r3": (("inf_card_select_btn.png", "reco"),),
+    "infinite_drive.选车.r1": (("inf_car_confirm_btn.png", "reco"),),
+    "infinite_drive.选车.r2": (("inf_car_confirm_btn.png", "reco"),
+                             ("inf_car_confirm_btn.png", "settle")),
+    # 模块侧：驾驶页每拍的「还在驾驶页」判据（不在图里，跑在控制环内）
+    "infinite_drive.driving": (("inf_drive_gear.png", "module"),
+                              ("inf_drive_score_rate.png", "module")),
+    "motorcade.__confirm.经营主页": (("common_back.png", "reco"),),
+    "motorcade.升级箭头门": (("motorcade_visit_upgrade_arrow.png", "reco"),),
+    "motorcade.奖励弹窗": (("common_popup_reward_title.png", "reco"),),
+    "startup.anchor.hall_manager": (("startup_hall_manager_icon.png", "reco"),),
+    "startup.login.engine_start": (("startup_login_engine_start.png", "reco"),),
+    "startup.popup.claim_daily": (("startup_popup_claim_daily.png", "reco"),),
+    "startup.popup.claim_signin": (("startup_popup_claim_signin.png", "reco"),),
+    "startup.popup.continue": (("common_popup_reward_title.png", "reco"),),
+    "startup.spec.back": (("common_back.png", "reco"),),
+    "startup.spec.close_x": (("common_close_dark.png", "reco"),
+                             ("common_close_light.png", "reco")),
+    "startup.spec.home": (("common_home.png", "reco"),),
+    "startup.spec.race_btn": (("startup_hall_race_btn.png", "reco"),),
+}
+
+# 带字模板存量台账（键 = 节点|文件）：只许删不许加。条目消失即说明该处已迁移，必须同步
+# 删行，棘轮才会收紧。只记识别用途——settle 用同一张图，迁移时按 I4 成对处理。
+TEXT_BTN_DEBT: frozenset[str] = frozenset({
+    "infinite_drive.__confirm.事件介绍|inf_event_hint.png",
+    "infinite_drive.__confirm.准备页|inf_start_challenge_btn.png",
+    "infinite_drive.__confirm.卡牌选择|inf_card_select_btn.png",
+    "infinite_drive.__confirm.商店横幅|inf_store_banner.png",
+    "infinite_drive.__confirm.娱乐玩法页|inf_fun_card.png",
+    "infinite_drive.__confirm.放弃确认框|inf_giveup_continue_btn.png",
+    "infinite_drive.__confirm.模式页|inf_career_award.png",
+    "infinite_drive.__confirm.比赛页|inf_rank_fun_tab.png",
+    "infinite_drive.__confirm.结算页|inf_result_score_label.png",
+    "infinite_drive.__confirm.设置页|inf_setting_exit_btn.png",
+    "infinite_drive.__confirm.退出确认框|inf_exit_confirm_btn.png",
+    "infinite_drive.__confirm.选车页|inf_car_confirm_btn.png",
+    "infinite_drive.提前退出.点取消|inf_exit_cancel_btn.png",
+    "infinite_drive.提前退出.点确认退出|inf_exit_confirm_btn.png",
+    "infinite_drive.提前退出.点继续|inf_setting_resume_btn.png",
+    "infinite_drive.提前退出.点退出|inf_setting_exit_btn.png",
+    "infinite_drive.点关卡挑战|inf_level_challenge_btn.png",
+    "infinite_drive.点娱乐玩法|inf_rank_fun_tab.png",
+    "infinite_drive.点开始挑战|inf_start_challenge_btn.png",
+    "infinite_drive.点放弃本轮|inf_giveup_round_btn.png",
+    "infinite_drive.点极速狂飙卡片|inf_fun_card.png",
+    "infinite_drive.点继续放弃|inf_giveup_continue_btn.png",
+    "infinite_drive.选卡.r1|inf_card_select_btn.png",
+    "infinite_drive.选卡.r2|inf_card_select_btn.png",
+    "infinite_drive.选卡.r3|inf_card_select_btn.png",
+    "infinite_drive.选车.r1|inf_car_confirm_btn.png",
+    "infinite_drive.选车.r2|inf_car_confirm_btn.png",
+    "infinite_drive.driving|inf_drive_score_rate.png",
+    "motorcade.奖励弹窗|common_popup_reward_title.png",
+    "startup.login.engine_start|startup_login_engine_start.png",
+    "startup.popup.claim_daily|startup_popup_claim_daily.png",
+    "startup.popup.claim_signin|startup_popup_claim_signin.png",
+    "startup.popup.continue|common_popup_reward_title.png",
+})
+
+
+def template_refs_in_json(path: Path) -> list[str]:
+    """JSON 里以字符串形式出现的模板文件名（任意深度，去重后排序）。"""
+    names: set[str] = set()
+
+    def walk(obj: Any) -> None:
+        if isinstance(obj, str):
+            if obj.endswith(".png"):
+                names.add(obj)
+        elif isinstance(obj, dict):
+            for v in obj.values():
+                walk(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                walk(v)
+
+    try:
+        walk(_load(path))
+    except (OSError, json.JSONDecodeError):
+        return []
+    return sorted(names)
+
+
+def template_sites(
+    graph: dict,
+    module_files: dict[str, str] | None = None,
+) -> set[tuple[str, str, str]]:
+    """扫出全图实际的（载体, 模板文件, 用途）——走整棵组合树，内联子项与 guard 同样算。
+
+    `custom_recognitions` 已覆盖 v1/v2 两种形态与任意嵌套深度的内联子项；这里只按
+    `MaaRM_Template` 过滤。settle 侧从 Custom 动作参数里取，`custom_action` 兼容
+    v1 平铺（参数在节点顶层）与 v2 嵌套。模块侧判据集按 `module_files` 的登记读 JSON，
+    载体名取登记里的值——不按文件路径猜。
+    """
+    module_files = MODULE_SIGNAL_FILES if module_files is None else module_files
+    sites: set[tuple[str, str, str]] = set()
+    for name, node in graph.items():
+        if not isinstance(node, dict):
+            continue
+        for reco_name, param in custom_recognitions(node):
+            if reco_name != "MaaRM_Template":
+                continue
+            for holder, use in ((param, "reco"), (param.get("guard"), "guard")):
+                if not isinstance(holder, dict):
+                    continue
+                for t in holder.get("templates") or []:
+                    if isinstance(t, str) and t:
+                        sites.add((name, t, use))
+        _act, a_param = custom_action(node)
+        settle = a_param.get("settle")
+        if isinstance(settle, dict):
+            for t in settle.get("templates") or []:
+                if isinstance(t, str) and t:
+                    sites.add((name, t, "settle"))
+    for rel, carrier in sorted(module_files.items()):
+        for t in template_refs_in_json(PACK / rel):
+            sites.add((carrier, t, "module"))
+    return sites
+
+
+def template_admission_checks(
+    graph: dict,
+    files: dict[str, str] | None = None,
+    sites: dict[str, tuple[tuple[str, str], ...]] | None = None,
+    debt: frozenset[str] | None = None,
+    module_files: dict[str, str] | None = None,
+) -> list[str]:
+    """校验器第 13 条：模板件的文件类型、使用点与带字台账三向对齐。
+
+    双向都查：图里有、表里没有 = 未登记（新增一张图/一处用法）；表里有、图里没有 =
+    登记腐坏（该处已删，登记行必须一起删，否则登记表会慢慢变成一份与真实无干的清单）。
+    表自身也查：kind / use 写错字会让闸门静默失效，所以取值必须先过枚举。
+    """
+    files = TEMPLATE_FILE_KINDS if files is None else files
+    sites = TEMPLATE_SITES if sites is None else sites
+    debt = TEXT_BTN_DEBT if debt is None else debt
+    problems: list[str] = []
+
+    for f, kind in sorted(files.items()):
+        if kind not in TEMPLATE_KINDS:
+            problems.append(f"登记表: 模板 {f} 的类型 {kind!r} 非法（可选 "
+                            f"{'/'.join(sorted(TEMPLATE_KINDS))}）")
+    declared: set[tuple[str, str, str]] = set()
+    for node, pairs in sites.items():
+        for f, use in pairs:
+            if use not in TEMPLATE_USES:
+                problems.append(f"登记表: {node} 的 {f} 用途 {use!r} 非法（可选 "
+                                f"{'/'.join(sorted(TEMPLATE_USES))}）")
+                continue
+            declared.add((node, f, use))
+
+    actual = template_sites(graph, module_files)
+    for node, f, use in sorted(actual - declared):
+        problems.append(
+            f"{node}: 模板 {f} 以 {use} 用途出现但未登记 → 在 TEMPLATE_SITES 补一行并说明"
+            f"为什么这里必须用图（带字控件请先说明为何不能用文字判据）")
+    for node, f, use in sorted(declared - actual):
+        problems.append(
+            f"{node}: 登记了 {f} 作 {use}，图上已经没有这处用法 → 同步删掉登记行"
+            f"（登记表与真实不符时，未登记检查会失效）")
+    for f in sorted({f for _n, f, _u in actual} - set(files)):
+        problems.append(
+            f"模板 {f} 未登记类型 → 在 TEMPLATE_FILE_KINDS 写明它是无字图形、结构锚点还是"
+            f"带字控件（带字控件会计入台账）")
+
+    now_debt = {f"{n}|{f}" for n, f, use in actual
+                if use in ("reco", "module") and files.get(f) == "text_btn"}
+    for key in sorted(now_debt - debt):
+        problems.append(
+            f"{key.replace('|', ' → ')}: 新增带字模板 → 带字控件应优先走文字判据；确需用图请"
+            f"先在计划里排批次并写明理由，再登记进 TEXT_BTN_DEBT")
+    for key in sorted(debt - now_debt):
+        problems.append(
+            f"{key.replace('|', ' → ')}: 台账里的带字模板已不在图中 → 该处已迁移，删掉这一行"
+            f"把棘轮收紧（台账只许删不许加）")
+    return problems
+
+
+def _resource_json_files() -> list[Path]:
+    """资源目录下的全部 JSON（归档区除外——默认发现也不扫归档）。"""
+    return [p for p in sorted(PACK.rglob("*.json"))
+            if "resources" in p.parts and "_archive" not in p.parts]
+
+
+def _display_path(p: Path) -> str:
+    """仓库内路径写成相对形式（报告与基线都按这个口径读）；仓外路径（测试夹具）原样给。"""
+    try:
+        return p.relative_to(REPO).as_posix()
+    except ValueError:
+        return p.as_posix()
+
+
+def template_ref_file_checks(
+    refs: dict[Path, list[str]],
+    declared: set[Path],
+    kinds: dict[str, str] | None = None,
+) -> list[str]:
+    """每份提到模板图的 JSON 都必须已声明，且图名都必须已登记类型。
+
+    闸门只能看见落在数据里的模板事实，看不见代码字面量——所以这条的作用是把「新开一个
+    数据文件、绕开登记」变成红，而不是假装没这回事。缺失的登记位补在 MODULE_SIGNAL_FILES。
+    """
+    kinds = TEMPLATE_FILE_KINDS if kinds is None else kinds
+    problems: list[str] = []
+    for path, names in sorted(refs.items()):
+        if not names:
+            continue
+        if path not in declared:
+            problems.append(
+                f"{_display_path(path)}: 提到了模板图但没有声明 → pipeline 真源"
+                f"与 MODULE_SIGNAL_FILES 之外不得出现模板名（模板事实必须落进闸门看得见的"
+                f"数据，代码里的字面量闸门扫不到）")
+        for n in names:
+            if n not in kinds:
+                problems.append(
+                    f"{_display_path(path)}: 模板 {n} 未登记类型 → 在 "
+                    f"TEMPLATE_FILE_KINDS 写明它是无字图形、结构锚点还是带字控件")
+    return problems
+
+
+def template_data_file_checks() -> list[str]:
+    """资源目录全量兜底：扫所有 JSON，任何模板名都不得逃出登记表。"""
+    refs = {p: template_refs_in_json(p) for p in _resource_json_files()}
+    declared = set(pipeline_files()) | {PACK / rel for rel in MODULE_SIGNAL_FILES}
+    return template_ref_file_checks(refs, declared)
+
+
+def template_roi_area_checks(graph: dict) -> list[str]:
+    """校验器第 13 条附：模板搜索区面积上限。
+
+    搜索区是「这张图可能出现在哪里」，不是「整页都算」。区域越大，同形元素混进来的
+    概率越高，命中分也越容易被背景稀释——一个 60% 屏幕大的搜索窗等于放弃了区域约束。
+    settle 的搜索区同理（它决定「按钮还在不在」的判据范围）。
+    """
+    problems: list[str] = []
+
+    def check(where: str, spec: dict) -> None:
+        rect = spec.get("rect")
+        if not (isinstance(rect, list) and len(rect) == 4
+                and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in rect)):
+            return
+        area = (float(rect[2]) - float(rect[0])) * (float(rect[3]) - float(rect[1]))
+        if area > TEMPLATE_ROI_MAX_AREA + 1e-9:
+            problems.append(
+                f"{where}: 模板搜索区面积 {round(area, 3)} 超过上限 {TEMPLATE_ROI_MAX_AREA}"
+                f"（rect={rect}）→ 收窄到这个按钮真正会出现的位置")
+
+    for name, node in graph.items():
+        if not isinstance(node, dict):
+            continue
+        for reco_name, param in custom_recognitions(node):
+            if reco_name == "MaaRM_Template" and (param.get("templates") or []):
+                check(name, param)
+            guard = param.get("guard")
+            if reco_name == "MaaRM_Template" and isinstance(guard, dict):
+                check(f"{name}.guard", guard)
+        _act, a_param = custom_action(node)
+        settle = a_param.get("settle")
+        if isinstance(settle, dict) and (settle.get("templates") or []):
+            check(f"{name}.settle", settle)
+    return problems
+
+
 def main() -> int:
     graph, origin = load_graph()
     errors, warns = validate_graph(graph)
@@ -933,6 +1305,9 @@ def main() -> int:
     errors += and_or_shape_checks(graph)          # And/Or 子项形态与无效参数
     errors += param_key_checks(graph)             # 桥参数键白名单（拼错即静默失效）
     errors += advance_blocklist_checks(graph)     # 文字兜底黑名单只有一处真源
+    errors += template_admission_checks(graph)    # 模板件准入登记（文件类型/站点/带字台账）
+    errors += template_data_file_checks()         # 资源目录 JSON 里的模板名不得逃出登记
+    errors += template_roi_area_checks(graph)     # 模板搜索区面积上限
     for w in warns:
         print(f"[warn] {w}")
     for e in errors:
