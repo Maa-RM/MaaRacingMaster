@@ -95,10 +95,28 @@ def test_hall_anchor_requires_bottom_bar() -> None:
 
 
 def test_hall_idle_wakes_showcase_with_a_blank_click() -> None:
-    """展示态唤醒：只认比赛按钮（正常态已被大厅判据先认走），点一处空白退出。"""
+    """展示态唤醒要有正证据：比赛按钮在 **且** 广告卡 CTA 在，两条件同帧成立才点。
+
+    只认比赛按钮时，正常大厅一旦底栏文字识别抖动就会被点空白；正证据把「点空白」变成
+    有依据的动作，也让唤醒与大厅判据互斥——两者先后顺序不再承担正确性。
+    """
     graph = _load(STARTUP)
     idle = graph["startup.hall.idle"]
-    assert idle["recognition"]["param"]["any_of"] == ["startup.spec.race_btn"]
+    assert idle["recognition"]["type"] == "And"
+    param = idle["recognition"]["param"]
+    assert param["all_of"] == ["startup.spec.race_btn", "startup.spec.showcase_cta"]
+    assert param["box_index"] == 0
+
+    cta = graph["startup.spec.showcase_cta"]
+    assert cta["attach"]["_anchor_only"] is True
+    assert cta["action"]["type"] == "DoNothing"
+    spec = cta["recognition"]["param"]["custom_recognition_param"]
+    # 车、品牌、车介绍、镜头都随玩家选择变，只有这句卡片文案不变
+    assert spec["expected"] == ["了解更多"]
+    roi = spec["roi"]
+    assert roi[0] < 0.05 and roi[2] < 0.2, f"广告卡 CTA 搜索区越出左上卡片带: {roi}"
+    assert 0.25 <= roi[1] and roi[3] <= 0.5, f"广告卡 CTA 搜索区越出左上卡片带: {roi}"
+
     action = idle["action"]["param"]
     assert action["custom_action"] == "MaaRM_Input"
     x, y = action["custom_action_param"]["point"]
@@ -108,9 +126,6 @@ def test_hall_idle_wakes_showcase_with_a_blank_click() -> None:
     # 业务跑图会在「刚点掉动画、还没干活」时被判完成（2026-12-01 真机事故）。
     assert idle["next"] == ["startup.hall.confirm.1"]
     assert idle["next"] != ["startup.anchor.hall_race"]
-    # 唤醒节点排在确认链之后：正常大厅先由确认链认走，轮不到它
-    nxt = graph["startup.boot"]["next"]
-    assert nxt.index("startup.hall.confirm.1") < nxt.index("startup.hall.idle")
 
 
 def test_startup_gate_waits_and_timeout_covers_ocr() -> None:

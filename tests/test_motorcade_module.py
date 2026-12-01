@@ -252,7 +252,9 @@ def test_hall_showcase_wake_is_wired_into_boot():
     assert "motorcade.大厅待机" in nxt
     assert "startup.hall.idle" not in nxt, "不能用启动链的唤醒节点：它的 next 通到终点"
     wake = graph["motorcade.大厅待机"]
-    assert wake["recognition"]["param"]["any_of"] == ["startup.spec.race_btn"]
+    assert wake["recognition"]["type"] == "And"
+    assert wake["recognition"]["param"]["all_of"] == [
+        "startup.spec.race_btn", "startup.spec.showcase_cta"]
     assert wake["next"] == ["motorcade.boot"]
 
 
