@@ -1547,3 +1547,38 @@ def test_settle_land_confirm_covers_both_landings() -> None:
     assert node["recognition"]["type"] == "Or"
     assert set(node["recognition"]["param"]["any_of"]) == {
         "infinite_drive.__confirm.准备页", m._MODE_ANCHOR}
+
+
+def test_start_assembles_startup_bundle_for_hall_return(monkeypatch) -> None:
+    """崩溃层退路的退出控件规格住在启动链 bundle 里，装配时必须一起装。
+
+    不装的话 `return_to_hall` 按名取不到 `startup.spec.*`，每轮跳过全部控件、空转到
+    上限——屏幕上有返回箭头也退不出去。这里用桩图把 start() 跑到「加载失败」提前
+    返回，只看装配了哪些目录。
+    """
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from maaracing_master.plugins.infinite_drive import module as m
+
+    plugins: list[tuple[str, str]] = []
+
+    class _Graph:
+        def __init__(self, ctx) -> None:
+            self.ctx = ctx
+
+        def add_plugin(self, pipeline_dir, image_dir) -> None:
+            plugins.append((str(pipeline_dir), str(image_dir)))
+
+        def set_log_group(self, group_id) -> None:
+            pass
+
+        def load(self) -> bool:
+            return False
+
+    monkeypatch.setattr(m, "NavGraph", _Graph)
+    monkeypatch.setattr(m, "logger", MagicMock())
+    ctx = SimpleNamespace(connect=lambda: True, check_window_aspect=lambda: True,
+                          lifecycle=SimpleNamespace(running=True))
+    assert m.InfiniteDriveModule(ctx).start() is False
+    assert any("startup" in pipeline for pipeline, _ in plugins), plugins

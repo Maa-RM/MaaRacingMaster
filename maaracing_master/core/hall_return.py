@@ -90,6 +90,11 @@ def return_to_hall(graph, hall_anchor: str, *, max_rounds: int = 8,
     防止在无法退出的页面上无限点。
     """
     deadline = time.monotonic() + deadline_s
+    targets = _targets(graph)
+    if not targets:
+        # 规格取不到等于「这一层没有手」，屏幕上有返回箭头也退不出去：必须留痕。
+        logger.log("[退大厅] 取不到退出控件规格（导航图没装启动链 bundle？），"
+                   "本轮不点任何控件", "WARNING")
     for _ in range(max_rounds):
         if time.monotonic() >= deadline:
             break
@@ -103,7 +108,7 @@ def return_to_hall(graph, hall_anchor: str, *, max_rounds: int = 8,
             # 框架收摊中（查不成 ≠ 页面不在）：不动作，等一拍重判，不能在此时点击。
             sleep(IDLE_POLL_S)
             continue
-        clicked = _click_one_primitive(graph)
+        clicked = _click_one_primitive(graph, targets)
         sleep(SETTLE_S if clicked else IDLE_POLL_S)
     return _at_hall(graph, hall_anchor) is True
 
@@ -116,7 +121,7 @@ def _at_hall(graph, hall_anchor: str) -> bool | None:
     return None if outcome == "not_ready" else False
 
 
-def _click_one_primitive(graph) -> bool:
+def _click_one_primitive(graph, targets) -> bool:
     """在当前帧里找第一个命中的退出控件并点它；一个都没找到返回 False。"""
     # `NavGraph.frame()` 直通采集器缓存，**已是 RGB**（与模板同语义）。这里曾经再转
     # 一次 BGR→RGB，等于把 R 与 B 通道对调后去匹配——彩色模板分数被压低、灰度模板
@@ -125,7 +130,7 @@ def _click_one_primitive(graph) -> bool:
     if rgb is None:
         return False
     h, w = rgb.shape[:2]
-    for label, names, (x1, y1, x2, y2), threshold, colorspace in _targets(graph):
+    for label, names, (x1, y1, x2, y2), threshold, colorspace in targets:
         roi = (int(x1 * w), int(y1 * h), int((x2 - x1) * w), int((y2 - y1) * h))
         box, score, hit = find_any_cs(rgb, list(names), graph.image_dirs,
                                       colorspace=colorspace,

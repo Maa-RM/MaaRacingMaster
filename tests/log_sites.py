@@ -386,6 +386,9 @@ SITES: list[LogSite] = [
     _s('core/window_utils.py', 'find_game_hwnd._lg', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：测试桩/未开组路径才走到这里，归属与内容由调用方决定。'),
     _s('core/window_utils.py', 'resize_game_window_720p._lg', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：未接组时回落散行，调用方决定内容。'),
 
+    # ---- core/hall_return.py ----
+    _s('core/hall_return.py', 'return_to_hall', '[退大厅] 取不到退出控件规格（导航图没装启动链 bundle？），本轮不点任何控件', 'WARNING', 'state', 'cross', '装配缺口：调用方的图没装启动链 bundle 时崩溃层无控件可用，属需要人修装配的可恢复降级；发生在恢复路径，无稳定业务组可挂。'),
+
     # ---- core/nav_graph.py ----
     _s('core/nav_graph.py', '_post_pipeline_merged._lg', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：启动段未接组时回落散行。'),
     _s('core/nav_graph.py', 'NavGraph._log', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：图未被插件接组时（测试/独立使用）回落散行。'),
