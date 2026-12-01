@@ -234,3 +234,155 @@ def test_advance_blocklist_must_not_be_declared_per_node():
         "custom_recognition": "MaaRM_Advance",
         "custom_recognition_param": {"words": ["继续"]}}}}}
     assert ct.advance_blocklist_checks(ok) == []
+
+
+# ---------------------------------------------------------------------------
+# 模板件准入登记（节点 × 文件 × 用途）
+# ---------------------------------------------------------------------------
+
+def _tpl(templates: list[str], rect: list[float] | None = None) -> dict:
+    """v2 形态的 MaaRM_Template 识别节点。"""
+    return {"recognition": {"type": "Custom", "param": {
+        "custom_recognition": "MaaRM_Template",
+        "custom_recognition_param": {
+            "rect": rect or [0.4, 0.4, 0.5, 0.5], "templates": templates}}},
+        "attach": {"_dwell": True}}
+
+
+def _settle(templates: list[str], rect: list[float] | None = None) -> dict:
+    return {"action": {"type": "Custom", "param": {
+        "custom_action": "MaaRM_Click",
+        "custom_action_param": {"settle": {
+            "rect": rect or [0.4, 0.4, 0.5, 0.5], "templates": templates}}}}}
+
+
+def _admit(graph: dict, files: dict, sites: dict, debt: frozenset = frozenset()) -> list[str]:
+    return ct.template_admission_checks(graph, files=files, sites=sites, debt=debt,
+                                        module_files={})
+
+
+def test_repo_templates_all_admitted():
+    """回归锁：仓库现存的每一处模板用法都在登记表里，且搜索区都在面积上限内。"""
+    graph, _ = ct.load_graph()
+    assert ct.template_admission_checks(graph) == []
+    assert ct.template_roi_area_checks(graph) == []
+
+
+def test_admitted_site_passes():
+    """正常场景不得误报：一处一登记、类型也登记了就绿。"""
+    graph = {"甲": _tpl(["a.png"])}
+    assert _admit(graph, {"a.png": "icon"}, {"甲": (("a.png", "reco"),)}) == []
+
+
+def test_appending_third_template_to_registered_node_is_error():
+    """绕法一：节点名已登记，往同一个 templates 列表里再塞一张新图。"""
+    graph = {"甲": _tpl(["a.png", "b.png", "c.png"])}
+    errs = _admit(graph, {"a.png": "icon", "b.png": "icon"},
+                  {"甲": (("a.png", "reco"), ("b.png", "reco"))})
+    assert any("c.png" in e and "未登记" in e for e in errs), errs
+
+
+def test_inline_child_template_is_checked():
+    """绕法二：不动节点的 templates，在 And/Or 的内联子项里新塞一个模板识别。"""
+    graph = {"甲": {"recognition": {"type": "Or", "param": {"any_of": [
+        _tpl(["a.png"]),
+        {"recognition": {"type": "And", "param": {"all_of": [_tpl(["d.png"])]}}}]}}}}
+    errs = _admit(graph, {"a.png": "icon", "d.png": "text_btn"},
+                  {"甲": (("a.png", "reco"),)})
+    assert any("d.png" in e and "未登记" in e for e in errs), errs
+
+
+def test_settle_needs_its_own_site_entry():
+    """同图同节点两种用途必须登记两次——漏写 settle 是最常见的静默漂移。"""
+    graph = {"甲": {**_tpl(["a.png"]), **_settle(["a.png"])}}
+    one = _admit(graph, {"a.png": "icon"}, {"甲": (("a.png", "reco"),)})
+    assert any("settle" in e and "未登记" in e for e in one), one
+    both = _admit(graph, {"a.png": "icon"},
+                  {"甲": (("a.png", "reco"), ("a.png", "settle"))})
+    assert both == [], both
+
+
+def test_text_btn_debt_only_shrinks():
+    """带字模板走台账：新增即红；迁移后不删行也红（棘轮只能收紧）。"""
+    graph = {"甲": _tpl(["t.png"])}
+    sites = {"甲": (("t.png", "reco"),)}
+    # 新增带字模板
+    errs = _admit(graph, {"t.png": "text_btn"}, sites)
+    assert any("新增带字模板" in e for e in errs), errs
+    # 登记进台账即绿
+    assert _admit(graph, {"t.png": "text_btn"}, sites, frozenset({"甲|t.png"})) == []
+    # 迁移完成后台账里的残留行必须删
+    errs = _admit({"乙": _tpl(["i.png"])}, {"i.png": "icon"},
+                  {"乙": (("i.png", "reco"),)}, frozenset({"甲|t.png"}))
+    assert any("台账" in e and "只许删不许加" in e for e in errs), errs
+
+
+def test_stale_site_entry_is_error():
+    """表里有、图里没有：登记腐坏同样要红，否则登记表会变成与真实无干的清单。"""
+    graph = {"甲": _tpl(["a.png"])}
+    errs = _admit(graph, {"a.png": "icon"},
+                  {"甲": (("a.png", "reco"),), "乙": (("a.png", "reco"),)})
+    assert any("乙" in e and "同步删掉登记行" in e for e in errs), errs
+
+
+def test_registry_table_typos_are_error():
+    """表自身写错字会让闸门静默失效，所以取值先过枚举。"""
+    graph = {"甲": _tpl(["a.png"])}
+    bad_kind = _admit(graph, {"a.png": "text-button"}, {"甲": (("a.png", "reco"),)})
+    assert any("类型" in e and "非法" in e for e in bad_kind), bad_kind
+    bad_use = _admit(graph, {"a.png": "icon"}, {"甲": (("a.png", "recognize"),)})
+    assert any("用途" in e and "非法" in e for e in bad_use), bad_use
+
+
+def test_template_roi_area_cap():
+    """搜索区不能大半个屏幕——那等于放弃区域约束，同形元素会混进来。"""
+    wide = {"甲": _tpl(["a.png"], rect=[0.05, 0.05, 0.85, 0.85])}   # 0.64
+    errs = ct.template_roi_area_checks(wide)
+    assert any("上限" in e for e in errs), errs
+    narrow = {"甲": {**_tpl(["a.png"], rect=[0.4, 0.4, 0.5, 0.5]),
+                     **_settle(["a.png"], rect=[0.4, 0.4, 0.5, 0.5])}}
+    assert ct.template_roi_area_checks(narrow) == []
+
+
+def test_json_template_names_are_collected_at_any_depth(tmp_path):
+    """模块侧判据集里的模板名要能被扫出来，且嵌套再深也不漏。"""
+    p = tmp_path / "signals.json"
+    p.write_text('{"a": [{"template": "x.png", "nested": {"b": ["y.png"]}}], "c": "not.png"}',
+                 encoding="utf-8")
+    assert ct.template_refs_in_json(p) == ["not.png", "x.png", "y.png"]
+
+
+def test_undeclared_json_with_template_is_error(tmp_path):
+    """新开一个数据文件放模板名、却不在 MODULE_SIGNAL_FILES 里：闸门看不见它，必须红。"""
+    extra = tmp_path / "extra.json"
+    errs = ct.template_ref_file_checks({extra: ["a.png"]}, declared=set(),
+                                       kinds={"a.png": "icon"})
+    assert any("没有声明" in e and "MODULE_SIGNAL_FILES" in e for e in errs), errs
+    assert ct.template_ref_file_checks({extra: ["a.png"]}, declared={extra},
+                                       kinds={"a.png": "icon"}) == []
+
+
+def test_png_in_json_must_be_registered(tmp_path):
+    """已声明的数据文件里出现没登记类型的图，同样红。"""
+    declared = tmp_path / "signals.json"
+    errs = ct.template_ref_file_checks({declared: ["b.png"]}, declared={declared},
+                                       kinds={"a.png": "icon"})
+    assert any("b.png" in e and "未登记类型" in e for e in errs), errs
+
+
+def test_module_signal_site_is_registered_like_any_other(tmp_path):
+    """模块侧判据集里的用法也要登记；带字模板照样进台账（不吃「代码里」这个例外）。"""
+    src = tmp_path / "signals.json"
+    src.write_text('[{"template": "m.png"}]', encoding="utf-8")
+    module = {str(src): "插件.driving"}
+
+    errs = ct.template_admission_checks({}, files={"m.png": "text_btn"}, sites={},
+                                       debt=frozenset(), module_files=module)
+    assert any("未登记" in e for e in errs), errs
+    assert any("新增带字模板" in e for e in errs), errs
+
+    ok = ct.template_admission_checks(
+        {}, files={"m.png": "text_btn"},
+        sites={"插件.driving": (("m.png", "module"),)},
+        debt=frozenset({"插件.driving|m.png"}), module_files=module)
+    assert ok == [], ok
