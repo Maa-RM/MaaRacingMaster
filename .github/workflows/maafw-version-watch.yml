@@ -1,0 +1,38 @@
+# =============================================================================
+# MaaFW 上游版本巡检 — 每周一次 + 手动 + 改了依赖清单时触发。
+#
+# 只警告不拦：升级要重跑发布锁清单并做一次真机回归，不是 CI 能自动决定的事；
+# 框架的小版本多数是平台适配（macOS / iOS / 模拟器），与识别链无关。把这种判断
+# 做成红灯，只会把闸门训成噪音源。
+#
+# 判据与文案都在 tools/check_maafw_update.py（含单测），本文件只负责触发与报告。
+# 警告写进 job 注解与步骤摘要；上游查询失败时降级为说明，不红。
+# =============================================================================
+name: MaaFW 版本巡检
+
+on:
+  schedule:
+    # 每周一 01:00 UTC（09:00 北京时间）。定时只在默认分支上运行。
+    - cron: '0 1 * * 1'
+  workflow_dispatch:
+  push:
+    paths:
+      - 'requirements.txt'
+      - 'scripts/release/requirements-runtime-lock.txt'
+      - 'tools/check_maafw_update.py'
+      - '.github/workflows/maafw-version-watch.yml'
+
+jobs:
+  check:
+    name: 检查锁定版本是否落后
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7.0.1
+
+      - name: 查询上游版本并告警
+        # 纯标准库：不装依赖，因此不设 setup-python 也能跑。
+        run: python3 tools/check_maafw_update.py
