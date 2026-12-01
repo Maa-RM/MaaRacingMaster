@@ -28,10 +28,13 @@ from maaracing_master.core.template_match import find_any_cs
 # （`NavGraph.node_spec`），避免手抄常量随图漂移——此前关闭叉就是三份各写一遍，
 # 图里 0.9、这里 0.85，同一个叉两处判成不同结果。
 #
-# 顺序即优先级：关闭叉 → 返回/主页。
+# 顺序即优先级：关闭叉 → 返回（退一级） → 主页（终局出口）。
+# 返回排在主页前是有意的：能一级一级退就不直接跳大厅，中间的弹窗/面板才有机会被
+# 正常走掉；主页只在「退不动了」时才用。
 SPEC_NODES: tuple[tuple[str, str], ...] = (
     ("关闭叉", "startup.spec.close_x"),
-    ("返回/主页", "startup.spec.exit"),
+    ("返回", "startup.spec.back"),
+    ("主页", "startup.spec.home"),
 )
 PRIMITIVE_THRESHOLD = 0.85   # 规格节点自己没写阈值时的兜底值
 CLICK_TIMEOUT_S = 5.0   # 崩溃层要快：导航超时就换下一个原语，不在此地长等

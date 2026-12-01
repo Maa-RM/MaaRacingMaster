@@ -234,3 +234,44 @@ def test_replacement_panel_gate_is_reachable_only_after_sign_click():
     graph = json.loads((RES_DIR / "pipeline" / "motorcade.json").read_text(encoding="utf-8"))
     assert "motorcade.替换门" not in graph["motorcade.boot"]["next"]
     assert "motorcade.替换门" in graph["motorcade.点签约"]["next"]
+
+
+def test_hall_showcase_wake_is_wired_into_boot():
+    """展示态唤醒必须进车队汇聚表，且点完要回**本图**汇聚表。
+
+    直接引用启动链那个唤醒节点会让跑图在「刚点掉动画、还没干活」时被判完成：
+    它点完回启动链确认链，确认链的终点没有 next，任务一命中终点就结束，而收菜段
+    的终点判据正是「到大厅」。
+    """
+    import json
+
+    from maaracing_master.plugins.motorcade import RES_DIR
+
+    graph = json.loads((RES_DIR / "pipeline" / "motorcade.json").read_text(encoding="utf-8"))
+    nxt = graph["motorcade.boot"]["next"]
+    assert "motorcade.大厅待机" in nxt
+    assert "startup.hall.idle" not in nxt, "不能用启动链的唤醒节点：它的 next 通到终点"
+    wake = graph["motorcade.大厅待机"]
+    assert wake["recognition"]["type"] == "And"
+    assert wake["recognition"]["param"]["all_of"] == [
+        "startup.spec.race_btn", "startup.spec.showcase_cta"]
+    assert wake["next"] == ["motorcade.boot"]
+
+
+def test_back_and_home_are_two_entries():
+    """返回（退一级）与回主页（终局出口）必须分开：合在一起时主页键会赢。
+
+    真机实测造访面板上两键同框同分、主页排在前面，于是「刷完候选」那一步直接
+    跳回大厅、整轮提前结束。返回只在面板内推进，回主页留在汇聚表末位当退路。
+    """
+    import json
+
+    from maaracing_master.plugins.motorcade import RES_DIR
+
+    graph = json.loads((RES_DIR / "pipeline" / "motorcade.json").read_text(encoding="utf-8"))
+    back = graph["motorcade.点返回"]["recognition"]["param"]["any_of"]
+    home = graph["motorcade.回大厅"]["recognition"]["param"]["any_of"]
+    assert back == ["startup.spec.back"], "面板内推进不得带主页键"
+    assert home == ["startup.spec.home"]
+    assert graph["motorcade.boot"]["next"][-1] == "motorcade.回大厅", \
+        "回主页必须是汇聚表的最后一位（退路）"

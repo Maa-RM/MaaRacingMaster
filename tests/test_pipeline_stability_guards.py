@@ -60,17 +60,72 @@ def test_startup_exit_controls_stay_out_of_main_candidates() -> None:
     assert exit_node["on_error"] == ["startup.boot"]
 
     # 识别规格住在纯锚点节点里（识别件统一走桥 + 规格单一真源），退出节点按名引用它；
-    # 断言的仍是同一组不变量：两张模板、搜索区不出左上控件区、门槛不放宽。
+    # 断言的仍是同一组不变量：搜索区不出左上控件区、门槛不放宽。
     assert exit_node["recognition"]["type"] == "Or"
-    assert exit_node["recognition"]["param"]["any_of"] == ["startup.spec.exit"]
-    spec = graph["startup.spec.exit"]
-    assert spec["attach"]["_anchor_only"] is True
-    param = spec["recognition"]["param"]["custom_recognition_param"]
-    assert param["templates"] == ["common_back.png", "common_home.png"]
-    rect = param["rect"]
-    assert rect[2] <= 0.15 and rect[3] <= 0.11, f"搜索区越出左上控件区: {rect}"
-    # 两张模板都是紧裁的本体（跨页同分），门槛按弹窗模板的通用口径，别为兼容旧图放宽
-    assert param["threshold"] >= 0.85
+    # 返回排在主页前 = 优先级：能退一级就不直接跳大厅（中途跳主页等于放弃本轮）
+    assert exit_node["recognition"]["param"]["any_of"] == [
+        "startup.spec.back", "startup.spec.home"]
+    for name, tpl in (("startup.spec.back", "common_back.png"),
+                      ("startup.spec.home", "common_home.png")):
+        spec = graph[name]
+        assert spec["attach"]["_anchor_only"] is True
+        param = spec["recognition"]["param"]["custom_recognition_param"]
+        assert param["templates"] == [tpl]
+        rect = param["rect"]
+        assert rect[2] <= 0.15 and rect[3] <= 0.11, f"搜索区越出左上控件区: {rect}"
+        # 模板都是紧裁的本体（跨页同分），门槛按弹窗模板的通用口径，别为兼容旧图放宽
+        assert param["threshold"] >= 0.85
+
+
+def test_hall_anchor_requires_bottom_bar() -> None:
+    """「到大厅」必须是「比赛按钮在 且 底栏在」：展示态（车展动画）比赛按钮还在、
+    底栏整条消失，只认按钮就会把「还不能干活的主页」判成大厅，随后去点底栏落空。"""
+    graph = _load(STARTUP)
+    anchor = graph["startup.anchor.hall_race"]
+    assert anchor["recognition"]["type"] == "And"
+    assert anchor["recognition"]["param"]["all_of"] == [
+        "startup.spec.race_btn", "startup.spec.hall_bar"]
+    for name in ("startup.spec.race_btn", "startup.spec.hall_bar"):
+        assert graph[name]["attach"]["_anchor_only"] is True
+        assert graph[name]["action"]["type"] == "DoNothing"
+    bar = graph["startup.spec.hall_bar"]["recognition"]["param"]["custom_recognition_param"]
+    assert "经营" in bar["expected"] and "车库" in bar["expected"]
+    # 底栏只在屏幕底部一条窄带里，搜索区放宽会把地图/车库页的文字也算进来
+    assert bar["roi"][1] >= 0.85, f"底栏搜索区过高: {bar['roi']}"
+
+
+def test_hall_idle_wakes_showcase_with_a_blank_click() -> None:
+    """展示态唤醒要有正证据：比赛按钮在 **且** 广告卡 CTA 在，两条件同帧成立才点。
+
+    只认比赛按钮时，正常大厅一旦底栏文字识别抖动就会被点空白；正证据把「点空白」变成
+    有依据的动作，也让唤醒与大厅判据互斥——两者先后顺序不再承担正确性。
+    """
+    graph = _load(STARTUP)
+    idle = graph["startup.hall.idle"]
+    assert idle["recognition"]["type"] == "And"
+    param = idle["recognition"]["param"]
+    assert param["all_of"] == ["startup.spec.race_btn", "startup.spec.showcase_cta"]
+    assert param["box_index"] == 0
+
+    cta = graph["startup.spec.showcase_cta"]
+    assert cta["attach"]["_anchor_only"] is True
+    assert cta["action"]["type"] == "DoNothing"
+    spec = cta["recognition"]["param"]["custom_recognition_param"]
+    # 车、品牌、车介绍、镜头都随玩家选择变，只有这句卡片文案不变
+    assert spec["expected"] == ["了解更多"]
+    roi = spec["roi"]
+    assert roi[0] < 0.05 and roi[2] < 0.2, f"广告卡 CTA 搜索区越出左上卡片带: {roi}"
+    assert 0.25 <= roi[1] and roi[3] <= 0.5, f"广告卡 CTA 搜索区越出左上卡片带: {roi}"
+
+    action = idle["action"]["param"]
+    assert action["custom_action"] == "MaaRM_Input"
+    x, y = action["custom_action_param"]["point"]
+    # 点画面中上部空地：避开左上广告卡、右上货币栏、右下比赛按钮、底栏与角色
+    assert 0.3 <= x <= 0.7 and 0.15 <= y <= 0.45, f"空白点不在安全区: {x}, {y}"
+    # 点完回确认链重判，**不能直接指到终点锚点**：终点节点没有 next，一命中任务就结束，
+    # 业务跑图会在「刚点掉动画、还没干活」时被判完成（2026-12-01 真机事故）。
+    assert idle["next"] == ["startup.hall.confirm.1"]
+    assert idle["next"] != ["startup.anchor.hall_race"]
 
 
 def test_startup_gate_waits_and_timeout_covers_ocr() -> None:

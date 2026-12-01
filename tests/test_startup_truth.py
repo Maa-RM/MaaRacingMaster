@@ -32,7 +32,7 @@ POPUPS = [
 ]
 LOGIN = "startup.login.engine_start"
 CONFIRMS = ["startup.hall.confirm.1", "startup.hall.confirm.2", "startup.hall.confirm.3"]
-ANCHORS = ["startup.anchor.hall_race", "startup.anchor.hall_manager"]
+ANCHORS = ["startup.spec.race_btn", "startup.anchor.hall_manager"]
 
 
 def _graph() -> tuple[dict, dict]:
@@ -152,7 +152,10 @@ def test_templates_resolve_and_do_not_shadow_plugins():
 
 @pytest.mark.skipif(not PIPELINE.is_file(), reason="启动链真源不存在")
 def test_hall_anchor_threshold_leaves_room_over_popup_frames():
-    """实测：干净大厅帧 0.99、弹窗帧最高 0.83。阈值 0.90 才有分离度。"""
+    """实测：干净大厅帧 0.99、弹窗帧最高 0.83。阈值 0.90 才有分离度。
+
+    大厅判据本身是 And 组合（比赛按钮 + 底栏），阈值住在两个规格节点里。
+    """
     graph, _ = _graph()
     for name in ANCHORS:
         th = graph[name]["recognition"]["param"]["custom_recognition_param"]["threshold"]

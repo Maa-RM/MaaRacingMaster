@@ -14,6 +14,7 @@
             "startup.popup.close_x",
             "startup.login.engine_start",
             "startup.hall.confirm.1",
+            "startup.hall.idle",
             "startup.advance.gate"
         ],
         "pre_delay": 0,
@@ -21,10 +22,10 @@
         "timeout": -1,
         "rate_limit": 600
     },
-    "startup.anchor.hall_race": {
+    "startup.spec.race_btn": {
         "attach": {
             "_anchor_only": true,
-            "_label": "大厅判据：右下角「比赛」按钮（贴边，弹窗居中时不被盖住）"
+            "_label": "「比赛」按钮规格（唯一真源）：右下角贴边，弹窗居中时不被盖住。只判不点——大厅判据与展示态唤醒都按名引用它"
         },
         "recognition": {
             "type": "Custom",
@@ -36,6 +37,69 @@
                     "templates": ["startup_hall_race_btn.png"],
                     "threshold": 0.9
                 }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "startup.spec.hall_bar": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "大厅底栏规格（唯一真源）：左下「车库/工坊/角色/经营」四个文案。展示态（车展动画）会把底栏整条替换掉，所以它是「大厅可操作」的必要条件，否则只判到「在主页」"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["车库", "工坊", "角色", "经营"],
+                    "roi": [0.0, 0.9, 0.35, 0.99]
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "startup.spec.showcase_cta": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "展示态广告卡 CTA 规格（唯一真源）：左上广告卡里的「了解更多」按钮。车、品牌、车介绍与镜头都随玩家选择变化，只有这句文案不变——因此它是展示态唯一的正证据；只判不点，唤醒节点按名引用它"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["了解更多"],
+                    "roi": [0.03, 0.32, 0.115, 0.39]
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "startup.anchor.hall_race": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "大厅判据：比赛按钮在 **且** 底栏在，同帧成立才算到大厅（两种条件缺一：底栏被展示态替换 = 还不能干活，先由 startup.hall.idle 点掉动画）"
+        },
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "startup.spec.race_btn",
+                    "startup.spec.hall_bar"
+                ],
+                "box_index": 0
             }
         },
         "action": {"type": "DoNothing", "param": {}},
@@ -65,6 +129,37 @@
         "pre_delay": 0,
         "post_delay": 0,
         "timeout": 200,
+        "rate_limit": 0
+    },
+    "startup.hall.idle": {
+        "attach": {
+            "_label": "大厅展示态（**仅启动链用**）：挂机后主页会切成车展动画，比赛按钮还在、底栏整条消失。识别取「比赛按钮在 且 广告卡 CTA 在」两条件同帧成立——只认比赛按钮的话，正常大厅一旦底栏文字识别抖动就会被点空白；正证据让它成为有依据的动作，也解掉与大厅判据的先后依赖（两者互斥）。点完回确认链重判，**不能指到终点锚点**：终点节点没有 next，一命中任务就结束，业务跑图会在「刚把动画点掉、还什么都没做」时被判完成（2026-12-01 真机事故）。业务图要唤醒请自己声明一个 next 回自己汇聚表的同规格节点"
+        },
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "startup.spec.race_btn",
+                    "startup.spec.showcase_cta"
+                ],
+                "box_index": 0
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Input",
+                "custom_action_param": {
+                    "point": [0.5, 0.3],
+                    "wait_after_ms": 900
+                }
+            }
+        },
+        "next": ["startup.hall.confirm.1"],
+        "on_error": ["startup.boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 800,
         "rate_limit": 0
     },
     "startup.popup.claim_daily": {
@@ -208,10 +303,10 @@
         "timeout": 500,
         "rate_limit": 0
     },
-    "startup.spec.exit": {
+    "startup.spec.back": {
         "attach": {
             "_anchor_only": true,
-            "_label": "全屏公告/活动页左上角的退出控件规格（唯一真源）：返回箭头与主页按钮共用全局模板目录，只判不点。搜索区限左上 179x72——放宽会把大厅其余控件纳进候选。消费者不复制这份参数：启动链按名在 Or 里引用，崩溃层退路按节点名向框架取"
+            "_label": "「返回上一级」规格（唯一真源）：左上返回箭头，只判不点。搜索区限左上 179x72——放宽会把大厅其余控件纳进候选"
         },
         "recognition": {
             "type": "Custom",
@@ -220,7 +315,33 @@
                 "custom_recognition_param": {
                     "mode": "template",
                     "rect": [0.0, 0.0, 0.14, 0.1],
-                    "templates": ["common_back.png", "common_home.png"],
+                    "templates": ["common_back.png"],
+                    "threshold": 0.85
+                }
+            }
+        },
+        "action": {
+            "type": "DoNothing",
+            "param": {}
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 500,
+        "rate_limit": 0
+    },
+    "startup.spec.home": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "「回主页」规格（唯一真源）：左上主页键，只判不点。语义是终局/异常出口——任务链没走完就按它等于中途放弃这一轮，所以业务只在收尾或退路里用，面板内推进一律用返回"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Template",
+                "custom_recognition_param": {
+                    "mode": "template",
+                    "rect": [0.0, 0.0, 0.14, 0.1],
+                    "templates": ["common_home.png"],
                     "threshold": 0.85
                 }
             }
@@ -236,12 +357,15 @@
     },
     "startup.popup.exit": {
         "attach": {
-            "_label": "全屏公告/活动页左上角的返回箭头与主页按钮：识别规格引用 startup.spec.exit（不复制参数），只经兜底门出手，点任一都退出该页"
+            "_label": "全屏公告/活动页左上角的退出控件：先返回、退不动才回主页（any_of 顺序即优先级），只经兜底门出手"
         },
         "recognition": {
             "type": "Or",
             "param": {
-                "any_of": ["startup.spec.exit"]
+                "any_of": [
+                    "startup.spec.back",
+                    "startup.spec.home"
+                ]
             }
         },
         "action": {
