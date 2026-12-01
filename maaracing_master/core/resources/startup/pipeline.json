@@ -157,9 +157,10 @@
         "timeout": 500,
         "rate_limit": 0
     },
-    "startup.popup.close_x": {
+    "startup.spec.close_x": {
         "attach": {
-            "_label": "弹窗右上角关闭叉：两张皮肤共用全局模板目录（深色弹窗白叉 / 白色弹窗深叉）。搜索区取整个右上象限——叉的位置随弹窗尺寸浮动，收窄到某次实测的框会在换皮时失效。阈值 0.9：同族模板在「×500」这类计数文本上实测 0.877，0.85 挡不住；真机命中 0.94 仍有余量"
+            "_anchor_only": true,
+            "_label": "关闭叉识别规格（唯一真源）：两张皮肤共用全局模板目录（深色弹窗白叉 / 白色弹窗深叉），搜索区取整个右上象限——叉随弹窗尺寸浮动，收窄会在换皮时失效。阈值 0.9：同族模板在「×500」这类计数文本上实测 0.877，0.85 挡不住。色彩域取 gray：浅底弹窗彩匹配只有 0.807（过不了阈值），灰度 0.956；深底弹窗两者持平（0.940/0.942），无弹窗画面最高 0.60。**只判不点**，消费者不复制这份参数：启动链与车队图按节点名在 Or 里引用它，崩溃层退路按节点名向框架取规格（见 core/CODE_WIKI 与 ADR-0030）"
         },
         "recognition": {
             "type": "Custom",
@@ -169,8 +170,28 @@
                     "mode": "template",
                     "rect": [0.70, 0.02, 0.99, 0.42],
                     "templates": ["common_close_dark.png", "common_close_light.png"],
-                    "threshold": 0.9
+                    "threshold": 0.9,
+                    "colorspace": "gray"
                 }
+            }
+        },
+        "action": {
+            "type": "DoNothing",
+            "param": {}
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 500,
+        "rate_limit": 0
+    },
+    "startup.popup.close_x": {
+        "attach": {
+            "_label": "弹窗右上角关闭叉：识别规格引用 startup.spec.close_x（不复制参数），命中即点框中心"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["startup.spec.close_x"]
             }
         },
         "action": {
@@ -187,9 +208,10 @@
         "timeout": 500,
         "rate_limit": 0
     },
-    "startup.popup.exit": {
+    "startup.spec.exit": {
         "attach": {
-            "_label": "全屏公告/活动页左上角的返回箭头与主页按钮（全局模板）：只经兜底门出手，点任一都退出该页。搜索区限左上 179x72——放宽会把大厅其余控件纳进候选"
+            "_anchor_only": true,
+            "_label": "全屏公告/活动页左上角的退出控件规格（唯一真源）：返回箭头与主页按钮共用全局模板目录，只判不点。搜索区限左上 179x72——放宽会把大厅其余控件纳进候选。消费者不复制这份参数：启动链按名在 Or 里引用，崩溃层退路按节点名向框架取"
         },
         "recognition": {
             "type": "Custom",
@@ -201,6 +223,25 @@
                     "templates": ["common_back.png", "common_home.png"],
                     "threshold": 0.85
                 }
+            }
+        },
+        "action": {
+            "type": "DoNothing",
+            "param": {}
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 500,
+        "rate_limit": 0
+    },
+    "startup.popup.exit": {
+        "attach": {
+            "_label": "全屏公告/活动页左上角的返回箭头与主页按钮：识别规格引用 startup.spec.exit（不复制参数），只经兜底门出手，点任一都退出该页"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["startup.spec.exit"]
             }
         },
         "action": {

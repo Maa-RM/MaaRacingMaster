@@ -84,10 +84,12 @@ def load_template(name: str, image_dirs: list[Path]) -> np.ndarray | None:
 
 
 def _best_match(frame: np.ndarray, template: np.ndarray, scales,
-                roi: Box | None) -> tuple[Box | None, float]:
+                roi: Box | None,
+                scale_out: list[float] | None = None) -> tuple[Box | None, float]:
     """多尺度匹配内核（唯一一份）：返回 (最优框 x1y1x2y2, 置信度)，不放日志。
 
     roi：(x, y, w, h) 限定搜索区，缺省全图；返回框为全图坐标（含 roi 偏移）。
+    scale_out：命中时把胜出的尺度追加进去（调用方据此判断「模板是不是 1:1 裁的」）。
     尺度全部放不下搜索区时返回 (None, 0.0)。
     """
     search = frame
@@ -98,7 +100,7 @@ def _best_match(frame: np.ndarray, template: np.ndarray, scales,
         ox, oy = rx, ry
 
     th, tw = template.shape[0], template.shape[1]
-    best_val, best_box = 0.0, None
+    best_val, best_box, best_scale = 0.0, None, None
     for scale in scales:
         # P4c 口径统一：整数尺寸（min 4px）+ 缩小时 AREA（避免锯齿）/放大时 CUBIC
         # ——与原 detector/调试台的缩放实现一致，历史校准阈值可原样迁移。
@@ -116,7 +118,9 @@ def _best_match(frame: np.ndarray, template: np.ndarray, scales,
             continue
         if max_val > best_val:
             x1, y1 = max_loc[0] + ox, max_loc[1] + oy
-            best_val, best_box = max_val, (x1, y1, x1 + nw, y1 + nh)
+            best_val, best_box, best_scale = max_val, (x1, y1, x1 + nw, y1 + nh), scale
+    if best_box is not None and scale_out is not None and best_scale is not None:
+        scale_out.append(float(best_scale))
     return best_box, float(best_val)
 
 
@@ -133,7 +137,8 @@ def best_match_score(frame: np.ndarray, template: np.ndarray, scales=DEFAULT_SCA
 
 def find_template(frame: np.ndarray, template: np.ndarray, threshold: float = 0.7,
                   scales=DEFAULT_SCALES, roi: Box | None = None,
-                  log_miss: bool = True) -> tuple[Box | None, float]:
+                  log_miss: bool = True,
+                  scale_out: list[float] | None = None) -> tuple[Box | None, float]:
     """在 frame 里多尺度匹配 template。
 
     roi：(x, y, w, h) 限定搜索区，缺省全图。
@@ -144,7 +149,7 @@ def find_template(frame: np.ndarray, template: np.ndarray, threshold: float = 0.
     逐模板再打一份就是同一件事的第二层表达：常驻锚点在厅里每帧必然不匹配，
     实测这类逐帧重复占运行日志的大头（与 best_match_score 同款理由）。
     """
-    best_box, best_val = _best_match(frame, template, scales, roi)
+    best_box, best_val = _best_match(frame, template, scales, roi, scale_out=scale_out)
     if best_val < threshold or best_box is None:
         if log_miss:
             logger.log(f"模板未命中: 最高分={best_val:.3f} < {threshold:.2f}", "DEBUG")
@@ -202,7 +207,8 @@ def _fit_roi(roi: Box, frame_shape, tpl_shape) -> Box:
 
 def match_template_cs(frame: np.ndarray, tpl: np.ndarray, *, colorspace: str = "rgb",
                       threshold: float = 0.7, scales=DEFAULT_SCALES,
-                      roi: Box | None = None) -> tuple[Box | None, float]:
+                      roi: Box | None = None,
+                      scale_out: list[float] | None = None) -> tuple[Box | None, float]:
     """带色彩空间的单模板匹配。
 
     - rgb：三通道联合匹配（默认，与 find_template 同源，多尺度）；
@@ -215,7 +221,8 @@ def match_template_cs(frame: np.ndarray, tpl: np.ndarray, *, colorspace: str = "
     f, t = _match_colorspace(frame, tpl, colorspace)
     # log_miss=False：本函数的契约是「调用方自己做阈值/领先仲裁」（见 find_any_cs），
     # 逐模板日志归聚合层——否则每帧每模板一条，把运行日志淹掉。
-    return find_template(f, t, threshold=threshold, scales=scales, roi=roi, log_miss=False)
+    return find_template(f, t, threshold=threshold, scales=scales, roi=roi,
+                         log_miss=False, scale_out=scale_out)
 
 
 def find_any_cs(frame: np.ndarray, names: list[str], image_dirs: list[Path], *,
@@ -229,22 +236,43 @@ def find_any_cs(frame: np.ndarray, names: list[str], image_dirs: list[Path], *,
     """
     thresholds = thresholds or {}
     best_box, best_hit_val, best_name = None, 0.0, ""
+    best_scale: float | None = None
     best_miss_val = 0.0
     for name in names:
         tpl = load_template(name, image_dirs)
         if tpl is None:
             continue
+        hit_scale: list[float] = []
         box, val = match_template_cs(frame, tpl, colorspace=colorspace,
                                      threshold=float(thresholds.get(name, threshold)),
-                                     scales=scales, roi=roi)
+                                     scales=scales, roi=roi, scale_out=hit_scale)
         if box is not None:
             if val > best_hit_val:
                 best_box, best_hit_val, best_name = box, val, name
+                best_scale = hit_scale[-1] if hit_scale else None
         elif val > best_miss_val:
             best_miss_val = val
     if best_box is not None:
+        _note_scale(best_name, best_scale)
         return best_box, best_hit_val, best_name
     return None, best_miss_val, ""
+
+
+# 命中尺度只在「不是 1.0」时说一次：那不是正常状态，说明模板不是按 720p 1:1 裁的
+# （采集纪律要求永不缩放）。同一模板同一档只记一条，避免常驻图每帧刷屏。
+_SCALE_NOTED: set[tuple[str, float]] = set()
+
+
+def _note_scale(name: str, scale: float | None) -> None:
+    if not name or scale is None or abs(scale - 1.0) < 1e-6:
+        return
+    key = (name, round(scale, 3))
+    if key in _SCALE_NOTED:
+        return
+    _SCALE_NOTED.add(key)
+    logger.log(
+        f"模板「{name}」在 {scale:g} 档命中（多尺度把非 1:1 的模板兜住了）——"
+        f"按采集纪律应重裁成 720p 1:1，尺度档只当兜底", "WARNING")
 
 
 def color_assert_ok(frame: np.ndarray, box: Box, sub_rect_norm: list[float],

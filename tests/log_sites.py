@@ -370,6 +370,7 @@ SITES: list[LogSite] = [
 
     # ---- core/template_match.py ----
     _s('core/template_match.py', 'load_template', '模板不存在: {}.png/.jpg（搜索 {} 个目录）', 'WARNING', 'state', 'cross', '状态跃迁/可恢复降级：WARNING 不静默；发生在组外线程，无归属可挂。'),
+    _s('core/template_match.py', '_note_scale', '模板「{}」在 {} 档命中（多尺度把非 1:1 的模板兜住了）——按采集纪律应重裁成 720p 1:1，尺度档只当兜底', 'WARNING', 'state', 'cross', '采集纪律的可恢复降级：多尺度兜住了非 1:1 的模板，属需要人回去重裁的信号；匹配发生在组外线程。'),
 
     # ---- core/wgcap.py ----
     _s('core/wgcap.py', 'WgcCapture.start.on_closed', 'WGC 捕获窗口已关闭', 'WARNING', 'state', 'cross', '状态跃迁/可恢复降级：WARNING 不静默；发生在组外线程，无归属可挂。'),
@@ -384,6 +385,9 @@ SITES: list[LogSite] = [
     _s('core/window_utils.py', 'bg_click_window_pos', '[后台点击] 鼠标位于副屏或跨屏交界处，已拦截移窗口点击（多屏用户建议改用「鼠标动、游戏不动」）', 'WARNING', 'state', 'cross', '后台点击护栏：跨屏瞬移有异构 DPI 风险，拦截并提示替代方式；工具层无组可挂。'),
     _s('core/window_utils.py', 'find_game_hwnd._lg', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：测试桩/未开组路径才走到这里，归属与内容由调用方决定。'),
     _s('core/window_utils.py', 'resize_game_window_720p._lg', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：未接组时回落散行，调用方决定内容。'),
+
+    # ---- core/hall_return.py ----
+    _s('core/hall_return.py', 'return_to_hall', '[退大厅] 取不到退出控件规格（导航图没装启动链 bundle？），本轮不点任何控件', 'WARNING', 'state', 'cross', '装配缺口：调用方的图没装启动链 bundle 时崩溃层无控件可用，属需要人修装配的可恢复降级；发生在恢复路径，无稳定业务组可挂。'),
 
     # ---- core/nav_graph.py ----
     _s('core/nav_graph.py', '_post_pipeline_merged._lg', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：启动段未接组时回落散行。'),

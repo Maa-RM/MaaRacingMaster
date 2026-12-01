@@ -58,7 +58,7 @@ from maaracing_master import SOURCE_MODE
 from maaracing_master.core.base import ActivityContext, ActivityModule
 from maaracing_master.core.hall_return import return_to_hall
 from maaracing_master.core.logger import logger
-from maaracing_master.core.nav_graph import NavGraph, ProbeOutcome
+from maaracing_master.core.nav_graph import CORE_RES_DIR, NavGraph, ProbeOutcome
 from maaracing_master.core.ocr import RapidOcrEngine
 from maaracing_master.core.advance import normalize_text
 from maaracing_master.core.paths import debug_dir
@@ -582,6 +582,10 @@ class InfiniteDriveModule(ActivityModule):
             # 开组后的所有出口都在 try 内：图加载/深度启动失败也不能漏收组。
             graph = NavGraph(self.ctx)
             graph.add_plugin(PIPELINE_DIR, IMAGE_DIR)
+            # 崩溃层退路（core.hall_return）按名取退出控件规格（startup.spec.*），
+            # 规格住在启动链 bundle 里；不装它这一层会静默跳过所有控件、空转到上限。
+            graph.add_plugin(CORE_RES_DIR / "startup" / "pipeline.json",
+                             CORE_RES_DIR / "startup" / "image")
             self._graph = graph
             self._sync_log_group()   # 图对象晚于开组创建：补一次组号同步
             if not graph.load():

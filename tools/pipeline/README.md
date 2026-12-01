@@ -61,7 +61,7 @@ tools/pipeline/
 
 - 活动插件：`plugins/<id>/resources/pipeline/*.json` —— 节点图与锚点
 - 共享默认值：`maaracing_master/core/resources/pipeline/default_pipeline.json` —— 跨模块节点级 timing 默认值（顶层 `Default` 键，MaaFW 原生格式）。maafw 5.12.3 无原生套用机制，由加载边界（`core/nav_graph` 合并 post 前）以 Python 侧套用；校验器跳过此文件。共用链节点目录仍不存在：尚无第二个模块接图，抽公共层为时过早，真出现时再建，且受分层红线约束（core 不得引用 `<module>.` 节点，见 `truth.namespace_checks` 与 MAAFW_GUIDE §5.6）
-- 启动步骤自有链：`maaracing_master/core/resources/startup/` —— （`pipeline.json` + `image/`）。有终点、有业务归属，由 `LaunchGameStep` 显式加载，**不进**共用目录（否则会被所有模块的导航图一起并入）。规则见该目录下的 `README.md`，决策见 ADR-0018
+- 启动步骤自有链：`maaracing_master/core/resources/startup/` —— （`pipeline.json` + `image/`）。有终点、有业务归属，由 `LaunchGameStep` 显式加载，**不进**共用目录（否则会被所有模块的导航图一起并入）。业务模块需要复用它的锚点/规格时，**在自己的装配里显式 `add_plugin` 那一份**（如车队的入口锚点、极速狂飙崩溃层退路要用的 `startup.spec.*` 退出控件规格）。规则见该目录下的 `README.md`，决策见 ADR-0018
 - 归档鉴宝的图与策略表仍在 `plugins/_archive/treasure/resources/`；默认发现不扫归档区
 
 校验（CI 同款）：`python tools/pipeline/truth.py`
@@ -73,6 +73,8 @@ tools/pipeline/
 > 适用：为图节点锚点采集模板图。分工：**人工截图+裁剪标注 → 导出 regions.json + PNG → 工具侧换算入库**（rect 归一化/JSON/校验/提交均为工具侧职责）。
 
 **来源纪律**：只从 1280×720 运行帧截图裁剪（启动即统一 720p），1:1 像素裁剪、**永不缩放**（模板与运行帧同尺度，匹配单尺度 1.0）。
+
+**引擎的多尺度是兜底，不是旋钮**：7 档只用来容忍采集误差，模板真按 1:1 裁时命中 1.0 档。命中非 1.0 档会打一条 WARNING（同一模板同一档只报一次）——但**别一看到就重裁**：匹配器是「各档取最高分、再判阈值」，先把同一帧单独跑一遍 1.0 档，过了阈值说明只是尺度容差、原样保留；没过才说明模板裁小了，回采重裁。不调尺度档——它只该用来兜底。分不清「识别不到」是 ROI 错了、模板裁错了还是尺度不对，就是这条告警缺席的代价。
 
 **人工截图通道的坐标系换算（2026-09-16 实测）**：截图工具产出的是**带窗口边框的窗口截图**，实测 1281×759——比客户区多出左侧 1 px 边框与顶部 38 px 标题栏。此类 PNG 必须先裁出客户区（`img[38:758, 1:1281]`，恰 720×1280）再定位、算 rect，否则 ROI 整体偏移 38 px、运行期全部失配。校验办法：取一张来自真正运行帧的既有模板（如 speedrush 域的 `hall_race_btn.png`）在该客户区上匹配，分数应达 ~1.0000。
 

@@ -1193,6 +1193,17 @@ class NavGraph:
 
     # ---------- 桥要用的宿主能力（截图/点击都收口到这里）----------
 
+    def node_spec(self, name: str) -> dict | None:
+        """取真源节点的原始定义（框架已解析的 dict），供**不在路由里**的消费者复用规格。
+
+        用于「一份识别规格多处共用」：规格只写在图里一次，节点序里的消费者按名引用
+        （`Or` 子项），而像崩溃层退路这种不参与路由的代码只能走这里把同一份参数取回来。
+        节点不存在或图未加载返回 None——调用方按「没有规格」降级，不要替它编默认值。
+        """
+        if self._resource is None:
+            return None
+        return self._resource.get_node_data(name)
+
     def frame(self):
         """取一帧供识别。WGC 后端本身就是读中心采集器的缓存帧（零阻塞），
         所以这里不再自设 TTL 缓存——缓存会和框架的节点重试节奏打架：
