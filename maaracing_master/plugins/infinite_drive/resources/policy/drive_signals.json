@@ -1,0 +1,12 @@
+[
+  {
+    "template": "inf_drive_score_rate.png",
+    "rect": [0.7539, 0.0333, 0.8211, 0.0791],
+    "threshold": 0.80
+  },
+  {
+    "template": "inf_drive_gear.png",
+    "rect": [0.0344, 0.0333, 0.0625, 0.0861],
+    "threshold": 0.72
+  }
+]

@@ -3,7 +3,7 @@
 > **本文是什么**：无限驾驶域（极速狂飙 v2 后继）的**实现知识**——模块职责索引、真源分立、搬迁模块的已知坑点。
 > **本文不是什么**：游戏规则事实（→ [RULES.md](./RULES.md)）；v1 策略实现与历史坑点（→ [归档 CODE_WIKI](../_archive/speedrush/CODE_WIKI.md)）；插件平台架构（→ [docs/CODE_WIKI.md](../../../docs/CODE_WIKI.md) 与 [core/CODE_WIKI.md](../../core/CODE_WIKI.md)）。
 > **信源等级**：L2 —— 可作「本域代码怎么组织、各模块负责什么、有哪些已知坑」的直接依据；不作游戏规则与几何数值的最终依据（回其真源）。
-> **真源路由**：游戏事实 = [RULES.md](./RULES.md)；几何标定 = [resources/calibration/gate0.json](./resources/calibration/gate0.json)；HUD 区域 = [resources/policy/hud_regions.json](./resources/policy/hud_regions.json)；模块行为以各模块源码为准。
+> **真源路由**：游戏事实 = [RULES.md](./RULES.md)；几何标定 = [resources/calibration/gate0.json](./resources/calibration/gate0.json)；HUD 区域 = [resources/policy/hud_regions.json](./resources/policy/hud_regions.json)；驾驶页判据 = [resources/policy/drive_signals.json](./resources/policy/drive_signals.json)；模块行为以各模块源码为准。
 > **继承**：通用协作与信源规则见 [`AGENTS.md`](../../../AGENTS.md)；本文只补充本域特有约束。
 
 **先读**：[RULES.md](./RULES.md) —— v2 口径的游戏规则事实（只收核对未变条目）。本域一切实现都以游戏规则为前提；**规则与本文冲突时以 RULES.md 为准**，并回头修本文。
@@ -43,6 +43,7 @@
 | 游戏事实 | [RULES.md](./RULES.md) | 外部事实，人工复核制；只收 v2 核对未变条目 |
 | 几何标定 | [resources/calibration/gate0.json](./resources/calibration/gate0.json) | 唯一入口 `world_model.load_calib()`，fail-loud 读取；消费模块不写字面量默认值 |
 | HUD 区域 | [resources/policy/hud_regions.json](./resources/policy/hud_regions.json) | 驾驶页区域集，**v1 标定，v2 HUD 改版后需重验**；键按角色三分（读格 / 判色带 / 跳过），缺角或半改名在加载期 fail loud |
+| 驾驶页判据 | [resources/policy/drive_signals.json](./resources/policy/drive_signals.json) | 「还在驾驶页」判据集：模板名 + 搜索区 + 阈值，唯一入口 `driving.load_drive_signals()`，键集与几何在加载期 fail loud。屏幕事实不写代码字面量——字面量校验器扫不到 |
 | 驾驶行为 | [driving.py](./driving.py) 与 [module.py](./module.py) | 路线选择、横向控制与固定油门下发 |
 
 街车框底的地面投影使用固定焦距和相机高，两项标定由 [world_model.py](./world_model.py) 提供，标定依据见 RULES.md 的相机条目。线角使用的全幅焦距由车道标定文件提供。
@@ -134,6 +135,7 @@
 
 - **DML 锁与 GPU 排班**：线观测走 GPU 槽位排班——等控制拍放锁后的槽窗开跑，放锁即交还锁，超窗放弃本帧、不抢锁（[lane_obs.py](./lane_obs.py)）。DML 调用卡住时外部采样命令会被一起卡住，取证线程必须分开（[gpu_probe.py](./gpu_probe.py)）。
 - **HUD 读数降级与敌我判定**：读不出的格只带原始文本与不可信标志，不静默丢、也不冒充读数；两块比分面板会上下互换，敌我按块色成对判，位置永不参与判定；两卡版式不同，身份先判、再按身份选题框——按槽位取一个「够大的框」会把对手比分末位读掉或把图标读进来（[hud.py](./hud.py)）。区域真源是 v1 标定，v2 HUD 改版后需重验（见 §2）。
+- **驾驶页判据用图不用字**：控制环每拍（50ms 量级）要判「还在不在驾驶页」，「得分速度」标签与倒计时齿轮都是在本进程裁小图直接匹配，不经任务调度。「高频时序判据」是带字模板唯一正当的保留理由（性能，不是「没有文案」）；它已在准入台账里记成欠账，换文案或换肤即失效，改判据要同时改 [drive_signals.json](./resources/policy/drive_signals.json) 与 [driving.py](./driving.py)。搜索区与阈值同属屏幕事实，只落数据文件（[driving.py](./driving.py)）。
 - **归一纪律**：未经按行归一的像素横向差禁止当距离用——横向读数一律来自车道线拟合或经标定尺子归一，距离按框底行落差对地面投影换算；标定常数不写字面量默认值，全部从标定真源 fail-loud 读取（[world_model.py](./world_model.py)）。
 - **XInput 槽位锁定**：虚拟手柄在程序不驱动时恒为静止全零，锁错槽位会把整局录成全零——文件看着完好，比没有数据更坏；两个录制器共用同一份挑选规则，不得各写一遍（[pad_source.py](./pad_source.py)）。
 - **录制反压**：帧入队用非阻塞投递，队列满即丢帧并计数，绝不阻塞采集侧；叠加图渲染在落盘线程串行，失败只计数不抛（[recorder.py](./recorder.py)）。

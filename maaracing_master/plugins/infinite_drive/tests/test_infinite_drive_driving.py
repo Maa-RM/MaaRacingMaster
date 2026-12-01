@@ -157,6 +157,47 @@ def test_driving_score_bar_recognizes_hud_when_gear_is_unreadable() -> None:
     assert not drive_hud_visible(np.roll(frame, 120, axis=0))
 
 
+def test_drive_signals_source_is_valid() -> None:
+    """真源本身必须过校验（回归锁：不能只让测试夹具通过而树里的真源是坏的）。"""
+    from maaracing_master.plugins.infinite_drive.driving import load_drive_signals
+
+    signals = load_drive_signals()
+    assert signals
+    for name, (x1, y1, x2, y2), threshold in signals:
+        assert name.endswith(".png")
+        assert 0.0 <= x1 < x2 <= 1.0 and 0.0 <= y1 < y2 <= 1.0
+        assert 0.0 < threshold <= 1.0
+
+
+def test_drive_signals_reject_bad_source(tmp_path) -> None:
+    """键写错、值越界一律 fail loud——带着错数据跑会持续误判「还在驾驶页」。"""
+    import json
+
+    from maaracing_master.plugins.infinite_drive.driving import load_drive_signals
+
+    def write(obj) -> object:
+        p = tmp_path / "signals.json"
+        p.write_text(json.dumps(obj), encoding="utf-8")
+        return p
+
+    ok = [{"template": "a.png", "rect": [0.1, 0.1, 0.2, 0.2], "threshold": 0.8}]
+    assert len(load_drive_signals(write(ok))) == 1
+
+    bad_sources = [
+        [],
+        {"a": 1},
+        [{"template": "a.png", "rect": [0.1, 0.1, 0.2, 0.2], "thresold": 0.8}],
+        [{"template": "a.jpg", "rect": [0.1, 0.1, 0.2, 0.2], "threshold": 0.8}],
+        [{"template": "a.png", "rect": [0.2, 0.1, 0.1, 0.2], "threshold": 0.8}],
+        [{"template": "a.png", "rect": [0.1, 0.1, 0.2, 1.2], "threshold": 0.8}],
+        [{"template": "a.png", "rect": [0.1, 0.1, 0.2, 0.2], "threshold": 0}],
+        "not-a-list",
+    ]
+    for bad in bad_sources:
+        with pytest.raises(ValueError):
+            load_drive_signals(write(bad))
+
+
 @pytest.mark.parametrize("camera_height", [None, 1.25, 1.9])
 def test_opening_observation_never_requests_camera_input(monkeypatch, camera_height) -> None:
     from types import SimpleNamespace
