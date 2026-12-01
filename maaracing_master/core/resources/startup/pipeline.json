@@ -357,7 +357,6 @@
                 "custom_recognition": "MaaRM_Advance",
                 "custom_recognition_param": {
                     "words": ["继续", "进入", "领取", "确定", "确认", "下一步", "点击屏幕", "点击空白", "跳过"],
-                    "blocklist": ["购买", "消耗", "钻石", "点券", "取消", "退出", "删除", "分享", "转发", "发送", "订阅", "充值"],
                     "zone": [0.0, 0.45, 1.0, 1.0],
                     "max_chars": 8,
                     "min_area": 0.0008,

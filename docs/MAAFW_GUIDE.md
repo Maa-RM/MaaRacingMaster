@@ -397,7 +397,7 @@ tasker.post_task("日常清理").wait()
 |---|---|---|---|
 | `threshold`（模板） | 0.7 | 0.75 | 桥更严：不写阈值时，同一模板在桥下更难命中 |
 | `threshold`（守卫内） | 0.7 | 0.75 | 同上 |
-| `threshold`（点击后等待 settle 内） | 0.7 | 0.8 | 判「按钮已消失」更严 |
+| `threshold`（点击后等待 settle 内） | 0.7 | 0.8 | 桥更容易判「按钮已消失」而**提前结束等待**：阈值越高越早收工，越低越倾向等满预算——方向与「更严 = 等更久」相反 |
 | `ColorMatch.method` | 4（RGB） | 40（HSV） | 桥默认按色相取块 |
 | `ColorMatch.connected` | false | true | 桥默认只数最大连通块 |
 | OCR 置信度 | `threshold` 0.3 | `min_score` 0.5（键名也不同） | 桥更严 |

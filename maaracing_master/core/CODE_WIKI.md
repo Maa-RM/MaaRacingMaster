@@ -321,9 +321,13 @@
 **配套层：[advance.py](./advance.py)（`MaaRM_Advance`）**——未知页文字通路的唯一消费者与判定层。
 它在文字块之上只做一件事：从「画面里所有字」里挑出「该点的那一个」，把框交给 `MaaRM_Click`。
 用途是**未知页面兜底**：导航图是「一页一模板一节点」，版本更新一次换掉一批界面时枚举追不上，
-而文案（继续 / 进入 / 领取 / 点击屏幕继续）比皮肤稳定。三条误点防护（下半屏搜索区、
-白名单 + 文案长度上限、黑名单）是它存在的条件，不是可调项——规则单测在
-[`tests/test_core_advance.py`](../../tests/test_core_advance.py)，zone 接缝在
+而文案（继续 / 进入 / 领取 / 点击屏幕继续）比皮肤稳定。四条误点防护（下半屏搜索区、
+白名单 + 文案长度上限、黑名单、**同序并列弃权**）是它存在的条件，不是可调项。
+黑名单的真源只有 `DEFAULT_BLOCKLIST` 一处：节点里写 `blocklist` 会**整体覆盖**默认值
+（旧词表把新增条目全部作废，校验器硬拦），要加词就补默认值。规则单测在
+[`tests/test_core_advance.py`](../../tests/test_core_advance.py)，其中「高风险按钮文案覆盖」
+一项以 `tests/fixtures/button_texts_high_risk.json` 为准（取自游戏本地化表；花货币与下注族
+必须 100% 被黑名单拦下），zone 接缝在
 [`tests/test_advance_zone.py`](../../tests/test_advance_zone.py)（裁剪与坐标映射的语义锁
 随引擎件住 [`tests/test_core_ocr.py`](../../tests/test_core_ocr.py)）。检测输入先按 `zone` 裁图
 （下半屏约 0.5s/次，档位与实测见 `ocr.py` 的 `BLOCK_DET_*`）；入场点是启动链与无限驾驶的

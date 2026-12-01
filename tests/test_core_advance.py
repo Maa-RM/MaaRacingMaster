@@ -83,3 +83,63 @@ def test_tiny_text_block_ignored():
 
 def test_empty_text_ignored():
     assert _pick([_block("   ", (0.5, 0.9, 0.6, 0.95))]) is None
+
+# ---------------------------------------------------------------------------
+# 2026-11-30 月卡误点事故后的判据修正
+# ---------------------------------------------------------------------------
+
+def test_monthly_card_paid_button_is_vetoed():
+    """真实事故帧：两块都含「领取」，付费钮面积更大（0.0052 > 0.0044）。
+
+    旧规则按面积择优会点中「领取并续费」；现在「续费」进黑名单，付费块直接淘汰，
+    剩下免费块可以被点——不需要为月卡单写一个节点。
+    """
+    free = _block("领取奖励", (0.471, 0.679, 0.559, 0.729))
+    paid = _block("领取并续费", (0.651, 0.679, 0.758, 0.728))
+    hit = _pick([free, paid])
+    assert hit is not None and hit[0].text == "领取奖励"
+
+
+def test_same_rank_different_text_abstains():
+    """白名单序相同、文案不同的并列必须弃权，不能靠面积猜。"""
+    from maaracing_master.core.advance import decide
+
+    a = _block("领取奖励", (0.47, 0.68, 0.56, 0.73))
+    b = _block("领取礼包", (0.65, 0.68, 0.76, 0.73))     # 面积更大，但不是花钱钮
+    hit, ambiguous = decide([a, b], words=DEFAULT_WORDS, blocklist=DEFAULT_BLOCKLIST,
+                            zone=DEFAULT_ZONE, max_chars=MAX_TEXT_CHARS,
+                            min_area=MIN_TEXT_AREA)
+    assert hit is None
+    assert sorted(ambiguous) == ["领取奖励", "领取礼包"]
+
+
+def test_blocklist_covers_high_risk_button_texts():
+    """词表覆盖回归：高风险按钮文案来自游戏本地化表，不许靠人记着补词。
+
+    - 花货币族与下注族必须 100% 被黑名单拦下（新版本游戏加了新文案而词表没跟，
+      这条会红）；
+    - 不可逆族允许一部分不拦，但只能是下面这份固定清单——它们是「放弃 / 替换 /
+      上阵 / 撤离」这类状态编辑，风险不是花钱；把它们也拦掉，会让正常流程里的
+      放弃确认、方案替换对话走不动。
+    """
+    import json
+    from pathlib import Path
+
+    fixture = json.loads((Path(__file__).parent / "fixtures" /
+                          "button_texts_high_risk.json").read_text(encoding="utf-8"))
+
+    def blocked(text: str) -> bool:
+        norm = normalize_text(text)
+        return any(normalize_text(w) in norm for w in DEFAULT_BLOCKLIST)
+
+    for cat in ("花货币", "下注"):
+        missing = [t for t in fixture[cat] if not blocked(t)]
+        assert missing == [], f"{cat} 有高风险文案未被词表拦下：{missing}"
+
+    allowed = {
+        "上阵", "放弃", "放弃保存", "放弃制造", "放弃改装", "放弃替换", "放弃本轮",
+        "放弃远征", "放弃选择", "方案替换", "确认上阵", "确认中断", "确认交换",
+        "确认撤离", "确认替换", "确认移除", "装备并替换", "覆盖",
+    }
+    missing = sorted(t for t in fixture["不可逆"] if not blocked(t))
+    assert set(missing) == allowed, f"不可逆族未拦清单变了：{missing}"

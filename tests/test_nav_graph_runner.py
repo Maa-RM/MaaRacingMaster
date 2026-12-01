@@ -152,7 +152,8 @@ def _settle_env(monkeypatch, *, box=None, score=0.25, template_ok=True,
     monkeypatch.setattr(ng, "load_template",
                         lambda _n, _dirs: (np.zeros((4, 4, 3), dtype=np.uint8)
                                           if template_ok else None))
-    monkeypatch.setattr(ng, "match_template_cs", lambda *a, **k: (box, score))
+    # settle 与识别共用同一内核：桩掉 find_any_cs（返回 (box, 最高分, 命中模板名)）
+    monkeypatch.setattr(ng, "find_any_cs", lambda *a, **k: (box, score, "probe"))
     argv = MagicMock()
     argv.node_name = "speedrush.点确认上阵"
     argv.box = (100, 100, 40, 40)
