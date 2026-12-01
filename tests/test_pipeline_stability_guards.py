@@ -104,7 +104,10 @@ def test_hall_idle_wakes_showcase_with_a_blank_click() -> None:
     x, y = action["custom_action_param"]["point"]
     # 点画面中上部空地：避开左上广告卡、右上货币栏、右下比赛按钮、底栏与角色
     assert 0.3 <= x <= 0.7 and 0.15 <= y <= 0.45, f"空白点不在安全区: {x}, {y}"
-    assert idle["next"] == ["startup.anchor.hall_race"]
+    # 点完回确认链重判，**不能直接指到终点锚点**：终点节点没有 next，一命中任务就结束，
+    # 业务跑图会在「刚点掉动画、还没干活」时被判完成（2026-12-01 真机事故）。
+    assert idle["next"] == ["startup.hall.confirm.1"]
+    assert idle["next"] != ["startup.anchor.hall_race"]
     # 唤醒节点排在确认链之后：正常大厅先由确认链认走，轮不到它
     nxt = graph["startup.boot"]["next"]
     assert nxt.index("startup.hall.confirm.1") < nxt.index("startup.hall.idle")
