@@ -986,8 +986,6 @@ TEMPLATE_FILE_KINDS: dict[str, str] = {
     "startup_hall_manager_icon.png": "icon",
     "startup_hall_race_btn.png": "icon",
     "startup_login_engine_start.png": "text_btn",
-    "startup_popup_claim_daily.png": "text_btn",
-    "startup_popup_claim_signin.png": "text_btn",
 }
 
 # 节点 → 使用点。一处一登记；同图同节点两种用途要写两条（漏写 settle 是最常见的静默漂移）。
@@ -1044,8 +1042,6 @@ TEMPLATE_SITES: dict[str, tuple[tuple[str, str], ...]] = {
     "motorcade.奖励弹窗": (("common_popup_reward_title.png", "reco"),),
     "startup.anchor.hall_manager": (("startup_hall_manager_icon.png", "reco"),),
     "startup.login.engine_start": (("startup_login_engine_start.png", "reco"),),
-    "startup.popup.claim_daily": (("startup_popup_claim_daily.png", "reco"),),
-    "startup.popup.claim_signin": (("startup_popup_claim_signin.png", "reco"),),
     "startup.popup.continue": (("common_popup_reward_title.png", "reco"),),
     "startup.spec.back": (("common_back.png", "reco"),),
     "startup.spec.close_x": (("common_close_dark.png", "reco"),
@@ -1087,8 +1083,6 @@ TEXT_BTN_DEBT: frozenset[str] = frozenset({
     "infinite_drive.driving|inf_drive_score_rate.png",
     "motorcade.奖励弹窗|common_popup_reward_title.png",
     "startup.login.engine_start|startup_login_engine_start.png",
-    "startup.popup.claim_daily|startup_popup_claim_daily.png",
-    "startup.popup.claim_signin|startup_popup_claim_signin.png",
     "startup.popup.continue|common_popup_reward_title.png",
 })
 
