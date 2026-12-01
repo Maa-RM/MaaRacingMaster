@@ -1,6 +1,6 @@
 # ADR-0029（arch-global）：识别件选型定为「文字优先三问」，文字目标不再裁模板
 
-- **状态**：`accepted`
+- **状态**：`amended by ADR-0030`（仅决策 2 中「原生 `ColorMatch`」分支被收窄为「原生只作协议对照」；三问顺序、文字优先与存量政策仍生效）
 - **日期**：2026-11-29
 - **决策者**：用户（质询「项目是不是太依赖到处取图」并拍板文字优先）
 - **相关**：[`docs/MAAFW_GUIDE.md`](../MAAFW_GUIDE.md) §5.3 决策表、[`maaracing_master/core/CODE_WIKI.md`](../../maaracing_master/core/CODE_WIKI.md) §1.10（导航桥）/ §1.11（OCR 引擎）、[ADR-0001](0001-arch-global-分层靠引用方向不靠目录.md)（分层）

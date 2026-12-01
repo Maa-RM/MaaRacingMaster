@@ -119,7 +119,7 @@ def test_spec_colorspace_contract(truth):
     spec = policy["perception"]["spec"]
     for name, a in spec.items():
         cs = a.get("colorspace")
-        assert cs is None or cs in ("gray", "rgb", "rgb_strict"), f"{name}: {cs!r}"
+        assert cs is None or cs in ("gray", "rgb"), f"{name}: {cs!r}"
     gray_set = {n for n, a in spec.items() if a.get("colorspace") == "gray"}
     assert gray_set == {
         "appraiser_p1_caroline", "appraiser_p2_shotaro", "appraiser_selected_check",

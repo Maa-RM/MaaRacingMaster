@@ -74,7 +74,7 @@ MaaFramework 生态已经给出标准答案：**pipeline 节点即真源**，且
           "templates": ["hall_peak_appraise_card.png"],
           "roi": [0.76, 0.80, 0.90, 0.89],
           "threshold": 0.8,
-          "colorspace": "rgb_strict",               // gray | rgb | rgb_strict
+          "colorspace": "rgb",                      // gray | rgb
           "color_assert": {"rect": [0.1,0.1,0.3,0.3], "hue": [35,60]},
           "mask_cursor": true,
           "max_occlusion": 0.4
@@ -188,11 +188,11 @@ v3 的 `anchors / stages / transitions / routes / policies` 五段、`<id>_asset
 
 - **按节点声明** **`colorspace`**：
 
-  - `rgb_strict`：分通道 NCC 取最低分，对"结构对但颜色错"零容忍（激活态/稀有度判定专用）；
-
   - `rgb`：三通道标准匹配，默认；
 
-  - `gray`：历史兼容 + 明确声明才用（MAA 生态互操作）。
+  - `gray`：双方转亮度单通道（换肤/浅底文字类目标的稳定解）。
+
+  > 曾有第三档 `rgb_strict`（分通道 NCC 取最低分，为「结构对但颜色错」的激活态/稀有度判定预留）。真源使用次数为 0，属为假想场景预留的旋钮，已删除——真需要「结构对颜色错」时先试 `gray` + 收紧 ROI，再不得已用 `color_assert` 显式断言色相。
 
 - **`color_assert`**：模板命中后子区域均值色相校验，近零成本二次闸门。
 

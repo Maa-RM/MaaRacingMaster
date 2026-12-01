@@ -97,7 +97,7 @@
                     },
                     "required": ["templates", "rect"]
                 },
-                "colorspace": { "enum": ["gray", "rgb", "rgb_strict"] },
+                "colorspace": { "enum": ["gray", "rgb"] },
                 "color_assert": {
                     "title": "色相断言",
                     "type": "object",

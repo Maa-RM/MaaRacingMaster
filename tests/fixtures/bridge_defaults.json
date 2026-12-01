@@ -1,0 +1,9 @@
+{
+ "_comment": "桥与原生同名键的默认值对照。bridge 侧必须与 core/nav_graph.py 的 DEFAULT_* 常量一致（tests/test_nav_bridge_defaults.py 锁住）；native 侧取自 maafw 5.12.3 官方协议。两侧不等是决策不是疏漏——改齐等于一次性改掉所有靠缺省值工作的节点。",
+ "template_threshold": {"native": 0.7, "bridge": 0.75},
+ "guard_threshold": {"native": 0.7, "bridge": 0.75},
+ "settle_threshold": {"native": 0.7, "bridge": 0.8},
+ "colormatch_method": {"native": 4, "bridge": 40},
+ "colormatch_connected": {"native": false, "bridge": true},
+ "ocr_confidence": {"native": 0.3, "bridge": 0.5}
+}

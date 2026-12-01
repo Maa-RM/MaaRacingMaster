@@ -172,12 +172,12 @@ def cursor_occlusion_radius_px(frame_w: int) -> float:
 
 def _match_colorspace(frame: np.ndarray, tpl: np.ndarray,
                       colorspace: str) -> tuple[np.ndarray, np.ndarray]:
-    """按 colorspace 预处理匹配双方。gray=亮度单通道；rgb_strict 由调用方分通道。"""
+    """按 colorspace 预处理匹配双方。gray=亮度单通道，其余用彩色。"""
     if colorspace == "gray":
         g = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
         t = cv2.cvtColor(tpl, cv2.COLOR_RGB2GRAY)
         return g, t
-    return frame, tpl  # rgb / rgb_strict 用彩色
+    return frame, tpl  # rgb 用彩色
 
 
 def _fit_roi(roi: Box, frame_shape, tpl_shape) -> Box:
@@ -206,35 +206,11 @@ def match_template_cs(frame: np.ndarray, tpl: np.ndarray, *, colorspace: str = "
     """带色彩空间的单模板匹配。
 
     - rgb：三通道联合匹配（默认，与 find_template 同源，多尺度）；
-    - gray：双方转亮度单通道（MAA 生态互操作形态，多尺度）；
-    - rgb_strict：R/G/B 三通道独立 NCC 取**最低分**——"结构对但颜色错"零容忍。
-      负分（反相）必须参与 min，故不走 find_template（其内部 0 下限会吞负分）；
-      尺度固定 1.0（strict 场景为固定 UI 的激活态/稀有度判定），多尺度 strict 归 P2b。
+    - gray：双方转亮度单通道（MAA 生态互操作形态，多尺度）。
     - roi 装不下模板时以框中心外扩到刚好容纳（见 ``_fit_roi``）。
     """
     if roi is not None:
         roi = _fit_roi(roi, frame.shape, tpl.shape)
-    if colorspace == "rgb_strict":
-        search, ox, oy = frame, 0, 0
-        if roi is not None:
-            rx, ry, rw, rh = roi
-            search = frame[ry:ry + rh, rx:rx + rw]
-            ox, oy = rx, ry
-        # 逐像素 min：同一位置三通道 NCC 都要过（"每通道各自 max 的 min"会放行
-        # 各通道在不同位置命中的假阳性）。负分（反相）天然参与 min。
-        res_min = cv2.matchTemplate(search[:, :, 0].astype(np.float32),
-                                    tpl[:, :, 0].astype(np.float32),
-                                    cv2.TM_CCOEFF_NORMED)
-        for c in range(1, 3):
-            res_c = cv2.matchTemplate(search[:, :, c].astype(np.float32),
-                                      tpl[:, :, c].astype(np.float32),
-                                      cv2.TM_CCOEFF_NORMED)
-            res_min = np.minimum(res_min, res_c)
-        _mn, mv, _mnl, ml = cv2.minMaxLoc(res_min)
-        if mv < threshold or ml is None:
-            return None, float(mv)
-        th, tw = tpl.shape[:2]
-        return (ml[0] + ox, ml[1] + oy, ml[0] + ox + tw, ml[1] + oy + th), float(mv)
     # gray 直走单通道匹配（find_template 与通道数无关；转三通道会白白 3 倍开销）
     f, t = _match_colorspace(frame, tpl, colorspace)
     # log_miss=False：本函数的契约是「调用方自己做阈值/领先仲裁」（见 find_any_cs），
