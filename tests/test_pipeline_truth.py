@@ -88,3 +88,149 @@ def test_anchor_only_must_stay_route_free():
             "尾": {"attach": {"_dwell": True}}}
     errors, _ = ct.validate_graph(fake)
     assert any("纯锚点必须零路由" in e for e in errors), errors
+
+def test_and_or_inline_child_must_be_node_shaped():
+    """内联子项缺 recognition 键会退化成 DirectHit 全屏命中（实测），必须当场拦。"""
+    bad = {"门": {"recognition": {"type": "Or", "param": {"any_of": [
+        {"type": "Custom", "param": {"custom_recognition": "MaaRM_Template"}}]}}},
+        "尾": {"attach": {"_dwell": True}}}
+    errs = ct.and_or_shape_checks(bad)
+    assert any("缺 `recognition` 键" in e and "DirectHit" in e for e in errs), errs
+
+    good = {"门": {"recognition": {"type": "Or", "param": {"any_of": [
+        "规格节点",
+        {"recognition": {"type": "Custom", "param": {"custom_recognition": "MaaRM_Template"}}}]}}},
+        "尾": {"attach": {"_dwell": True}}}
+    assert ct.and_or_shape_checks(good) == []
+
+
+def test_and_or_inline_child_checked_in_v1_flat_form():
+    """v1 平铺（recognition 写字符串、子项在节点顶层）同样要查——MPE 存盘会换形态。"""
+    bad = {"门": {"recognition": "Or", "any_of": [{"foo": 1}]},
+            "尾": {"attach": {"_dwell": True}}}
+    errs = ct.and_or_shape_checks(bad)
+    assert len(errs) == 1 and "缺 `recognition` 键" in errs[0], errs
+
+
+def test_box_index_rejected_on_or_but_allowed_on_and():
+    """Or 命中首个子项即停，box_index 不产生效果；And 全部子项都跑，选框才有意义。"""
+    or_node = {"门": {"recognition": {"type": "Or", "param": {
+        "any_of": ["甲", "乙"], "box_index": 1}}}}
+    errs = ct.and_or_shape_checks(or_node)
+    assert any("Or 上写了 box_index" in e for e in errs), errs
+
+    and_node = {"门": {"recognition": {"type": "And", "param": {
+        "all_of": ["甲", "乙"], "box_index": 1}}}}
+    assert ct.and_or_shape_checks(and_node) == []
+
+# ---------------------------------------------------------------------------
+# 参数键白名单（拼错即静默失效，框架原样吞掉）
+# ---------------------------------------------------------------------------
+
+def _node(reco_param: dict, action_param: dict | None = None) -> dict:
+    node = {"recognition": {"type": "Custom", "param": {
+        "custom_recognition": "MaaRM_Template", "custom_recognition_param": reco_param}}}
+    if action_param is not None:
+        node["action"] = {"type": "Custom", "param": {
+            "custom_action": "MaaRM_Click", "custom_action_param": action_param}}
+    return node
+
+
+def test_unknown_recognizer_key_is_error():
+    """拼错 / 用旧键 / 把 rect 写成 roi，都必须在静态闸这里红。"""
+    bad = _node({"rect": [0.1, 0.1, 0.2, 0.2], "templates": ["a.png"], "thresold": 0.9})
+    errs = ct.param_key_checks({"节点": bad})
+    assert any("thresold" in e and "改了没反应" in e for e in errs), errs
+
+
+def test_unknown_nested_key_is_error():
+    """子对象（guard / arbitration / color_assert / settle）里的键同样要查。"""
+    bad = _node({"rect": [0.1, 0.1, 0.2, 0.2], "templates": ["a.png"],
+                 "guard": {"templates": ["b.png"], "thresh": 0.8}})
+    errs = ct.param_key_checks({"节点": bad})
+    assert any("guard" in e and "thresh" in e for e in errs), errs
+
+
+def test_unknown_action_key_is_error():
+    bad = _node({"rect": [0.1, 0.1, 0.2, 0.2], "templates": ["a.png"]},
+                {"wait_after_ms": 800, "target": [0.5, 0.5]})
+    errs = ct.param_key_checks({"节点": bad})
+    assert any("target" in e for e in errs), errs
+
+
+def test_unregistered_recognizer_is_error():
+    """未注册的识别器名等于整段配置没人读——这条比键名拼错更彻底。"""
+    node = {"recognition": {"type": "Custom", "param": {
+        "custom_recognition": "MaaRM_TemplateV2",
+        "custom_recognition_param": {"rect": [0.1, 0.1, 0.2, 0.2], "templates": ["a.png"]}}}}
+    errs = ct.param_key_checks({"节点": node})
+    assert any("未注册的识别器" in e for e in errs), errs
+
+
+def test_valid_node_passes_param_key_checks():
+    """原本正常的节点不得被误报（回归锁：只测失败例不算修完）。"""
+    ok = _node({"mode": "template", "rect": [0.1, 0.1, 0.2, 0.2],
+                "templates": ["a.png"], "threshold": 0.9, "colorspace": "gray",
+                "guard": {"templates": ["b.png"], "threshold": 0.8},
+                "arbitration": {"template_thresholds": {"a.png": 0.9}},
+                "mask_cursor": True, "max_occlusion": 0.3},
+               {"wait_after_ms": 800,
+                "settle": {"templates": ["a.png"], "threshold": 0.8}})
+    assert ct.param_key_checks({"节点": ok}) == []
+
+
+def test_nested_and_or_shape_is_checked():
+    """And 内联子项里再包 Or 时，那一层的「缺 recognition」同样是全屏 DirectHit 风险。"""
+    bad = {"门": {"recognition": {"type": "And", "param": {"all_of": [
+        {"recognition": {"type": "Or", "param": {"any_of": [
+            {"type": "Custom", "param": {"custom_recognition": "MaaRM_Template"}}]}}}]}}}}
+    errs = ct.and_or_shape_checks(bad)
+    assert any("all_of[0]" in e and "缺 `recognition` 键" in e for e in errs), errs
+
+    good = {"门": {"recognition": {"type": "And", "param": {"all_of": [
+        {"recognition": {"type": "Or", "param": {"any_of": [
+            {"recognition": {"type": "Custom", "param": {
+                "custom_recognition": "MaaRM_Template"}}}]}}}]}}}}
+    assert ct.and_or_shape_checks(good) == []
+
+
+def test_nested_and_param_key_is_checked():
+    """And.all_of 内联子项的桥参数同样要吃键白名单——只走 Or 会给 And 留后门。"""
+    bad = {"门": {"recognition": {"type": "And", "param": {"all_of": [
+        {"recognition": {"type": "Custom", "param": {
+            "custom_recognition": "MaaRM_Template",
+            "custom_recognition_param": {
+                "rect": [0.1, 0.1, 0.2, 0.2], "templates": ["a.png"], "thresold": 0.9}}}}]}}}}
+    errs = ct.param_key_checks(bad)
+    assert any("thresold" in e for e in errs), errs
+
+
+def test_v1_flat_custom_action_is_read_without_crashing():
+    """v1 的 `action: "Custom"` 把参数平铺在节点顶层，读参数时不能对字符串取 .get。"""
+    flat = {"recognition": {"type": "Custom", "param": {
+        "custom_recognition": "MaaRM_Template",
+        "custom_recognition_param": {"rect": [0.1, 0.1, 0.2, 0.2],
+                                     "templates": ["a.png"]}}},
+        "action": "Custom",
+        "custom_action": "MaaRM_Click",
+        "custom_action_param": {"wait_after_ms": 800, "target": [0.5, 0.5]}}
+    errs = ct.param_key_checks({"节点": flat})
+    assert any("target" in e for e in errs), errs
+
+    same_keys_v2 = {"节点": _node({"rect": [0.1, 0.1, 0.2, 0.2], "templates": ["a.png"]},
+                                  {"wait_after_ms": 800})}
+    assert ct.param_key_checks(same_keys_v2) == []
+
+
+def test_advance_blocklist_must_not_be_declared_per_node():
+    """黑名单真源只有一处：节点自带一份旧词表会整体覆盖默认值（2026-11-30 事故）。"""
+    bad = {"节点": {"recognition": {"type": "Custom", "param": {
+        "custom_recognition": "MaaRM_Advance",
+        "custom_recognition_param": {"blocklist": ["购买"]}}}}}
+    errs = ct.advance_blocklist_checks(bad)
+    assert any("DEFAULT_BLOCKLIST" in e for e in errs), errs
+
+    ok = {"节点": {"recognition": {"type": "Custom", "param": {
+        "custom_recognition": "MaaRM_Advance",
+        "custom_recognition_param": {"words": ["继续"]}}}}}
+    assert ct.advance_blocklist_checks(ok) == []

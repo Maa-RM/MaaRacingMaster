@@ -209,13 +209,14 @@ def all_name_refs(node: dict) -> list[str]:
 
 
 def custom_recognitions(node: dict) -> list[tuple[str | None, dict]]:
-    """取节点声明的 (Custom 识别名, 参数表) 列表，**两种协议形态 + Or 分支全兼容**。
+    """取节点声明的 (Custom 识别名, 参数表) 列表，**两种协议形态 + 整棵组合树全兼容**。
 
     v1 平铺：节点顶层 `custom_recognition` + `custom_recognition_param`；
     v2 归一：`recognition: {type, param:{custom_recognition, custom_recognition_param}}`
     ——MPE 保存时统一按 v2 写回（框架两种都吃）。只认其中一种形态的读取方会在
     MPE 存盘后静默拿到空值（重复识别机检、模板契约断言都会假装通过）。
-    Or 分支（如起跑汇聚节点内联全 stage 信号）逐个展开。
+    `Or.any_of` / `And.all_of` 的内联子项逐个展开，且递归到任意深度——只走 any_of
+    会让 `And` 里包着的识别件整套逃过参数键检查。
     """
     out: list[tuple[str | None, dict]] = []
 
@@ -230,12 +231,20 @@ def custom_recognitions(node: dict) -> list[tuple[str | None, dict]]:
         if not isinstance(n, dict) or level(n):
             return
         reco = n.get("recognition")
-        if isinstance(reco, dict):
-            rp = reco.get("param") or {}
-            if level(rp):
-                return
-            for sub in rp.get("any_of") or []:   # Or 分支递归
+        if isinstance(reco, list):
+            for sub in reco:
                 walk(sub)
+            return
+        if isinstance(reco, dict) and level(reco.get("param") or {}):
+            return
+        for holder in (n, reco, (reco or {}).get("param") if isinstance(reco, dict) else None):
+            if not isinstance(holder, dict):
+                continue
+            for key in ("any_of", "all_of"):
+                lst = holder.get(key)
+                if isinstance(lst, list):
+                    for sub in lst:
+                        walk(sub)
 
     walk(node)
     return out
@@ -273,6 +282,32 @@ def action_type(node: dict) -> str | None:
     return None
 
 
+def custom_action(node: dict) -> tuple[str | None, dict]:
+    """取 Custom 动作的 (动作名, 参数表)，v1 字符串与 v2 对象两种形态都认。
+
+    v1：`action: "Custom"` + **节点顶层** `custom_action` / `custom_action_param`；
+    v2：`action: {type: "Custom", param: {custom_action, custom_action_param}}`。
+    只按 v2 读会在 v1 节点上拿到空参数（或直接对字符串取 `.get` 抛异常）。
+    """
+    a = node.get("action")
+    if isinstance(a, str):
+        if a != "Custom":
+            return None, {}
+        src: Any = node
+    elif isinstance(a, dict):
+        if a.get("type") != "Custom":
+            return None, {}
+        src = a.get("param")
+    else:
+        return None, {}
+    if not isinstance(src, dict):
+        return None, {}
+    name = src.get("custom_action")
+    param = src.get("custom_action_param")
+    return (name if isinstance(name, str) and name else None), \
+        (param if isinstance(param, dict) else {})
+
+
 def action_checks(full: dict) -> list[str]:
     """校验器第 8 条：真源里的 action 只能是 Custom（或无副作用的内置类型）。"""
     problems: list[str] = []
@@ -283,6 +318,102 @@ def action_checks(full: dict) -> list[str]:
                 f"{name}: action={t} 是框架内置输入动作，但 v4 的控制器输入接口全部"
                 f"占位返回成功（WgcapController）——节点会假成功而屏幕上什么都不发生"
                 f"→ 改用 MaaRM_Click（点识别框中心）或 MaaRM_Input（固定坐标/手柄按键）")
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# 第 11 条：桥参数键白名单（2026-11-30）
+#
+# 为什么需要：`custom_recognition_param` / `custom_action_param` 对框架是不透明 blob，
+# schema 只服务编辑器提示，CI 从不校验。键名拼错、用了旧键、把 `rect` 写成 `roi`，
+# 都会得到「校验全绿、真机静默失效」——本仓库最贵的一类故障。这里按**代码实际读取的
+# 键**列白名单，多写一个键就红；漏写必需的键不在本条范围（那是各识别器的运行期判据）。
+# ---------------------------------------------------------------------------
+
+RECOGNIZER_PARAM_KEYS: dict[str, set[str]] = {
+    "MaaRM_Template": {"mode", "rect", "templates", "threshold", "colorspace",
+                       "guard", "arbitration", "color_assert", "mask_cursor", "max_occlusion"},
+    "MaaRM_Ocr": {"expected", "roi", "min_score"},
+    "MaaRM_ColorMatch": {"rect", "lower", "upper", "method", "connected", "count"},
+    "MaaRM_Advance": {"words", "blocklist", "zone", "max_chars", "min_area", "min_score"},
+}
+
+ACTION_PARAM_KEYS: dict[str, set[str]] = {
+    "MaaRM_Click": {"wait_after_ms", "settle", "timeout_s", "gamepad_button", "duration"},
+    "MaaRM_Input": {"point", "button", "timeout_s", "duration", "wait_after_ms"},
+    "MaaRM_Probe": {"probe_id", "node"},
+}
+
+# 子对象（键 → 允许的子键）。子对象内部的未知键同样静默失效。
+NESTED_PARAM_KEYS: dict[tuple[str, str], set[str]] = {
+    ("MaaRM_Template", "guard"): {"rect", "templates", "threshold"},
+    ("MaaRM_Template", "arbitration"): {"template_thresholds"},
+    ("MaaRM_Template", "color_assert"): {"rect", "hue"},
+    ("MaaRM_Click", "settle"): {"templates", "rect", "threshold", "colorspace"},
+}
+
+
+def _unknown_keys(param: dict, allowed: set[str]) -> list[str]:
+    return sorted(k for k in param if k not in allowed)
+
+
+def param_key_checks(graph: dict) -> list[str]:
+    """校验器第 11 条：桥的参数键必须是代码实际读取的那些（拼错即静默失效）。"""
+    problems: list[str] = []
+    for name, node in graph.items():
+        if not isinstance(node, dict):
+            continue
+        for reco_name, param in custom_recognitions(node):
+            if not isinstance(reco_name, str) or not reco_name:
+                continue
+            allowed = RECOGNIZER_PARAM_KEYS.get(reco_name)
+            if allowed is None:
+                problems.append(
+                    f"{name}: 未注册的识别器 {reco_name!r}（已知："
+                    f"{'/'.join(sorted(RECOGNIZER_PARAM_KEYS))}）——键白名单无从校验")
+                continue
+            bad = _unknown_keys(param, allowed)
+            if bad:
+                problems.append(
+                    f"{name}: {reco_name} 不认识这些键 {bad}（允许 "
+                    f"{sorted(allowed)}）——框架原样吞掉，真机上表现为「改了没反应」")
+            for (owner, sub), sub_allowed in NESTED_PARAM_KEYS.items():
+                if owner != reco_name:
+                    continue
+                block = param.get(sub)
+                if isinstance(block, dict):
+                    bad_sub = _unknown_keys(block, sub_allowed)
+                    if bad_sub:
+                        problems.append(
+                            f"{name}: {reco_name}.{sub} 不认识这些键 {bad_sub}"
+                            f"（允许 {sorted(sub_allowed)}）")
+
+        if action_type(node) != "Custom":
+            continue
+        act_name, param = custom_action(node)
+        if act_name is None:
+            continue
+        allowed = ACTION_PARAM_KEYS.get(act_name)
+        if allowed is None:
+            problems.append(
+                f"{name}: 未注册的动作 {act_name!r}（已知："
+                f"{'/'.join(sorted(ACTION_PARAM_KEYS))}）——键白名单无从校验")
+            continue
+        bad = _unknown_keys(param, allowed)
+        if bad:
+            problems.append(
+                f"{name}: {act_name} 不认识这些键 {bad}（允许 {sorted(allowed)}）"
+                f"——框架原样吞掉，真机上表现为「改了没反应」")
+        for (owner, sub), sub_allowed in NESTED_PARAM_KEYS.items():
+            if owner != act_name:
+                continue
+            block = param.get(sub)
+            if isinstance(block, dict):
+                bad_sub = _unknown_keys(block, sub_allowed)
+                if bad_sub:
+                    problems.append(
+                        f"{name}: {act_name}.{sub} 不认识这些键 {bad_sub}"
+                        f"（允许 {sorted(sub_allowed)}）")
     return problems
 
 
@@ -715,6 +846,83 @@ def page_checks(policy: dict) -> list[str]:
     return problems
 
 
+def and_or_shape_checks(graph: dict) -> list[str]:
+    """校验器第 10 条：And/Or 子项的写法与参数有效性（2026-11-30 离线实测，maafw 5.12.3）。
+
+    两条都是「写了不报错、行为却不是你要的」那一类，只能在这里拦：
+
+    1. **内联子项必须写成节点形态**（含 `recognition` 键）。写成更自然的
+       `{"type": "Custom", "param": {...}}` 时框架不报错、不告警，把它当默认节点解析，
+       退化成 `DirectHit`——实测返回 `hit=True box=(0, 0, 1280, 720)`，即**全屏永远命中**。
+       名字拼错反而安全（框架报找不到节点、判不命中），所以这条比引用闭合更该硬拦。
+    2. **`Or` 上不要写 `box_index`**。Or 命中第一个子项即停，`sub_results` 里只有那一项，
+       实测 `box_index=0` 与 `1` 得到同一个框——参数不产生任何效果，只有 `And`
+       （全部子项都跑）才用它选输出框。
+    """
+    problems: list[str] = []
+
+    def check(where: str, holder: dict) -> None:
+        reco = holder.get("recognition")
+        if isinstance(reco, str):              # v1 平铺：子项与参数在节点顶层
+            rtype, param = reco, holder
+        elif isinstance(reco, dict):           # v2 归一
+            rtype, param = reco.get("type"), (reco.get("param") or {})
+        else:
+            return
+        if rtype not in ("Or", "And"):
+            return
+        key = "any_of" if rtype == "Or" else "all_of"
+        children = param.get(key) or []
+        if not isinstance(children, list):
+            problems.append(f"{where}: {rtype}.{key} 必须是数组")
+            return
+        for i, child in enumerate(children):
+            if isinstance(child, str):
+                continue
+            if not isinstance(child, dict):
+                problems.append(f"{where}: {rtype}.{key}[{i}] 既不是节点名也不是内联识别对象：{child!r}")
+                continue
+            if "recognition" not in child:
+                problems.append(
+                    f"{where}: {rtype}.{key}[{i}] 内联子项缺 `recognition` 键——框架会把它当默认节点"
+                    f"解析并退化成 DirectHit，实测返回全屏命中 (0,0,1280,720) 且不报错")
+                continue
+            # 嵌套的组合（如 And 内联的 Or）同样要过这两条：全屏 DirectHit 的风险
+            # 与在顶层完全一样，只是藏在更深一层。
+            check(f"{where}.{key}[{i}]", child)
+        if rtype == "Or" and "box_index" in param:
+            problems.append(
+                f"{where}: Or 上写了 box_index——Or 命中首个子项即停，该参数不改变结果框"
+                f"（实测 box_index=0/1 同框），要选输出框请用 And")
+
+    for name, node in graph.items():
+        if isinstance(node, dict):
+            check(name, node)
+    return problems
+
+
+def advance_blocklist_checks(graph: dict) -> list[str]:
+    """校验器第 12 条：`MaaRM_Advance` 节点不得自带 `blocklist`。
+
+    黑名单是误点防护里唯一「宁可流程过不去」的筛子，真源只有一处
+    （`core/advance.py` 的 `DEFAULT_BLOCKLIST`）。节点里写一份旧词表会**整体覆盖**
+    默认值：2026-11-30 的两个生产节点就带着扩容前的 12 词版本，把「续费 / 解锁 /
+    兑换」这类新增条目全部作废，而校验器当时全绿。需要更多词就补默认值（全局生效），
+    不要在节点里各自维护一份。
+    """
+    problems: list[str] = []
+    for name, node in graph.items():
+        if not isinstance(node, dict):
+            continue
+        for reco_name, param in custom_recognitions(node):
+            if reco_name == "MaaRM_Advance" and "blocklist" in param:
+                problems.append(
+                    f"{name}: MaaRM_Advance 自带 blocklist——它会覆盖 DEFAULT_BLOCKLIST，"
+                    f"新增的高风险词条全部失效。删掉这个键改用默认值；需要更多词就补 "
+                    f"core/advance.py 的 DEFAULT_BLOCKLIST")
+    return problems
+
+
 def main() -> int:
     graph, origin = load_graph()
     errors, warns = validate_graph(graph)
@@ -722,6 +930,9 @@ def main() -> int:
     errors += namespace_checks(graph, origin)
     errors += rect_checks(graph)    # 图侧几何全量（含无 policy 的模块）
     errors += template_fit_checks(graph, origin)  # 搜索区必须容纳模板（含 settle）
+    errors += and_or_shape_checks(graph)          # And/Or 子项形态与无效参数
+    errors += param_key_checks(graph)             # 桥参数键白名单（拼错即静默失效）
+    errors += advance_blocklist_checks(graph)     # 文字兜底黑名单只有一处真源
     for w in warns:
         print(f"[warn] {w}")
     for e in errors:
