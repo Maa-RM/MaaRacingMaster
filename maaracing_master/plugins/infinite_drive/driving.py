@@ -3,22 +3,20 @@
 
 from __future__ import annotations
 
+import json
 import math
 import time
+from pathlib import Path
 
 from maaracing_master.core.logger import logger
 from maaracing_master.core.template_match import load_template, match_template_cs
 from maaracing_master.core.trace_sink import get_trace_sink
-from . import IMAGE_DIR
+from . import DRIVE_SIGNALS_FILE, IMAGE_DIR
 from .lane_obs import lane_membership, lane_pos_nearest
 from .ranges import FAR_MAX_M, MID_MAX_M, NEAR_MAX_M
 from .world_model import BUMPER_CAM_H_M, GROUND_FOCAL_PX, load_calib
 from .yellow_line import ROAD_HALF_LANES
 
-_DRIVE_HUD = (
-    ("inf_drive_score_rate.png", (0.7539, 0.0333, 0.0672, 0.0458), 0.80),
-    ("inf_drive_gear.png", (0.0344, 0.0333, 0.0281, 0.0528), 0.72),
-)
 _MAX_HEADING_AGE_S = 0.22
 _FRAME_GAP_S = 0.8
 # 满杆脉宽按现有 20 Hz 控制拍取整。角速度标尺和等待时长取自历史杆响应，
@@ -48,15 +46,83 @@ _DISTANT_ROUTE_CONFIRMATIONS = 3      # 同一绕行目标须由独立检测帧�
 LOOKAHEAD_M = 12.0                   # 前视转向预瞄（米）
 
 
+# 一条驾驶页判据：(模板名, 搜索区 x1/y1/x2/y2, 阈值)
+DriveSignal = tuple[str, tuple[float, float, float, float], float]
+
+
+def load_drive_signals(
+    path: Path | str | None = None,
+) -> tuple[DriveSignal, ...]:
+    """读并校验驾驶页判据真源 → ``((模板名, (x1, y1, x2, y2), 阈值), ...)``。
+
+    屏幕事实落数据真源、代码只留「用哪份数据」：模板名、搜索区、阈值跟着游戏 UI 走，
+    版本一变就该改数据、不该改代码。校验口径与 ``tools/pipeline/truth.py`` 的
+    ``rect_checks()`` 同源（4 元数值、值域 [0,1]、x1<x2 且 y1<y2）；键集必须恰好是
+    template/rect/threshold——多写一个键（拼错）会被静默忽略、阈值退回默认，属于
+    「改了没反应」那一类。
+
+    非法即抛 ``ValueError``（fail loud）：驾驶页判定每拍都要用，带着错数据跑会持续
+    误判阶段，比当场停下车更难查。
+    """
+    src = Path(path) if path is not None else DRIVE_SIGNALS_FILE
+    try:
+        raw = json.loads(src.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 —— 读不到/解析不了都按"真源不可用"处理
+        raise ValueError(f"驾驶页判据真源读取失败 {src.name}: {exc!r}") from exc
+    if not isinstance(raw, list) or not raw:
+        raise ValueError(f"驾驶页判据真源必须是非空数组: {src.name}")
+
+    out: list[DriveSignal] = []
+    for i, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise ValueError(f"驾驶页判据[{i}] 必须是对象: {item!r}")
+        extra = sorted(set(item) - {"template", "rect", "threshold"})
+        if extra:
+            raise ValueError(
+                f"驾驶页判据[{i}] 有不认识的键 {extra}（只认 template/rect/threshold）")
+        name = item.get("template")
+        if not (isinstance(name, str) and name.endswith(".png")):
+            raise ValueError(f"驾驶页判据[{i}].template 必须是 .png 模板名: {name!r}")
+        rect = item.get("rect")
+        if not (isinstance(rect, list) and len(rect) == 4
+                and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in rect)):
+            raise ValueError(f"驾驶页判据[{i}].rect 必须是 4 元数值数组: {rect!r}")
+        # 长度已在上一步验过，这里显式装配四元组：len 检查对静态类型不构成收窄，
+        # 用生成式会留成「任意长度元组」，与 DriveSignal 的固定四元组对不上。
+        vals: tuple[float, float, float, float] = (
+            float(rect[0]), float(rect[1]), float(rect[2]), float(rect[3]))
+        if any(not 0.0 <= x <= 1.0 for x in vals):
+            raise ValueError(f"驾驶页判据[{i}].rect 值越出 [0,1]: {rect!r}")
+        if not (vals[0] < vals[2] and vals[1] < vals[3]):
+            raise ValueError(f"驾驶页判据[{i}].rect 必须满足 x1<x2 且 y1<y2: {rect!r}")
+        th = item.get("threshold")
+        if not (isinstance(th, (int, float)) and not isinstance(th, bool)
+                and 0.0 < float(th) <= 1.0):
+            raise ValueError(f"驾驶页判据[{i}].threshold 必须是 (0,1] 的数: {th!r}")
+        out.append((name, vals, float(th)))
+    return tuple(out)
+
+
+_drive_signals: tuple[DriveSignal, ...] | None = None
+
+
+def _hud_signals() -> tuple[DriveSignal, ...]:
+    """驾驶页判据（首次使用时加载并缓存：真源坏了在驾驶开始时 fail loud，不八字打开）。"""
+    global _drive_signals
+    if _drive_signals is None:
+        _drive_signals = load_drive_signals()
+    return _drive_signals
+
+
 def drive_hud_visible(frame) -> bool:
     """优先看深色底的计分条，倒计时等计分条尚未出现时用齿轮。"""
     height, width = frame.shape[:2]
-    for name, (x, y, w, h), threshold in _DRIVE_HUD:
+    for name, (x1, y1, x2, y2), threshold in _hud_signals():
         template = load_template(name, [IMAGE_DIR])
         if template is None:
             raise RuntimeError(f"驾驶页模板缺失：{name}")
-        rx, ry = round(width * x), round(height * y)
-        rw, rh = round(width * w), round(height * h)
+        rx, ry = round(width * x1), round(height * y1)
+        rw, rh = round(width * x2) - rx, round(height * y2) - ry
         # 先裁 ROI，避免 20Hz 的小图识别反复对整帧做灰度转换。
         box, _score = match_template_cs(frame[ry:ry + rh, rx:rx + rw], template,
                                         colorspace="gray", threshold=threshold)

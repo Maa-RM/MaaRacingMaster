@@ -9,7 +9,9 @@ registry 按 manifest.py 自动发现；整个目录拷走即卸载、放入即�
 
 **真源分立**：**游戏事实** = RULES.md（外部事实，人工复核制）；**几何标定** =
 calibration/gate0.json（唯一入口 ``world_model.load_calib``）。驾驶行为参数与消费代码同处。
-``resources/policy/hud_regions.json`` 是驾驶页区域集（v1 标定，v2 HUD 改版后需重验）。
+``resources/policy/hud_regions.json`` 是驾驶页区域集（v1 标定，v2 HUD 改版后需重验）；
+``resources/policy/drive_signals.json`` 是驾驶页判据集（模板名 + 搜索区 + 阈值）——
+屏幕事实一律落数据真源，代码只留「用哪份数据」。
 """
 
 from pathlib import Path
@@ -26,6 +28,8 @@ PIPELINE_DIR = RES_DIR / "pipeline"
 IMAGE_DIR = RES_DIR / "image"
 # 驾驶页 HUD 区域真源（归一化、x2/y2 排他）
 HUD_REGIONS_FILE = POLICY_DIR / "hud_regions.json"
+# 驾驶页判据真源（模板名 + 搜索区 + 阈值；控制环按拍直接匹配，见 driving.load_drive_signals）
+DRIVE_SIGNALS_FILE = POLICY_DIR / "drive_signals.json"
 # 几何标定真源（Gate-0 收杆产物；world_model.load_calib 唯一读法）
 GATE0_FILE = CALIB_DIR / "gate0.json"
 # 模型权重（发布包默认不带，由可选模型包提供；仓库内保留真源与校验值。
