@@ -32,7 +32,6 @@
             "param": {
                 "custom_recognition": "MaaRM_Template",
                 "custom_recognition_param": {
-                    "mode": "template",
                     "rect": [0.8914, 0.8222, 0.9656, 0.9083],
                     "templates": ["startup_hall_race_btn.png"],
                     "threshold": 0.9
@@ -118,7 +117,6 @@
             "param": {
                 "custom_recognition": "MaaRM_Template",
                 "custom_recognition_param": {
-                    "mode": "template",
                     "rect": [0.2516, 0.0111, 0.3023, 0.0958],
                     "templates": ["startup_hall_manager_icon.png"],
                     "threshold": 0.9
@@ -229,7 +227,6 @@
             "param": {
                 "custom_recognition": "MaaRM_Template",
                 "custom_recognition_param": {
-                    "mode": "template",
                     "rect": [0.0, 0.0, 1.0, 0.58],
                     "templates": ["common_popup_reward_title.png"],
                     "threshold": 0.85
@@ -260,7 +257,6 @@
             "param": {
                 "custom_recognition": "MaaRM_Template",
                 "custom_recognition_param": {
-                    "mode": "template",
                     "rect": [0.70, 0.02, 0.99, 0.42],
                     "templates": ["common_close_dark.png", "common_close_light.png"],
                     "threshold": 0.9,
@@ -311,7 +307,6 @@
             "param": {
                 "custom_recognition": "MaaRM_Template",
                 "custom_recognition_param": {
-                    "mode": "template",
                     "rect": [0.0, 0.0, 0.14, 0.1],
                     "templates": ["common_back.png"],
                     "threshold": 0.85
@@ -337,7 +332,6 @@
             "param": {
                 "custom_recognition": "MaaRM_Template",
                 "custom_recognition_param": {
-                    "mode": "template",
                     "rect": [0.0, 0.0, 0.14, 0.1],
                     "templates": ["common_home.png"],
                     "threshold": 0.85
@@ -382,14 +376,13 @@
     },
     "startup.login.engine_start": {
         "attach": {
-            "_label": "登录页「引擎启动」：手柄模式按 Y（焦点默认在按钮上，不做光标导航），鼠标模式点识别框"
+            "_label": "登录页「引擎启动」：点识别框中心（手柄模式由光标导航落到按钮再确认，不做按键替代）"
         },
         "recognition": {
             "type": "Custom",
             "param": {
                 "custom_recognition": "MaaRM_Template",
                 "custom_recognition_param": {
-                    "mode": "template",
                     "rect": [0.4547, 0.6944, 0.5437, 0.8472],
                     "templates": ["startup_login_engine_start.png"],
                     "threshold": 0.85
@@ -401,7 +394,6 @@
             "param": {
                 "custom_action": "MaaRM_Click",
                 "custom_action_param": {
-                    "gamepad_button": "Y",
                     "wait_after_ms": 1500
                 }
             }

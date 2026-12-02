@@ -163,11 +163,19 @@ def test_hall_anchor_threshold_leaves_room_over_popup_frames():
 
 
 @pytest.mark.skipif(not PIPELINE.is_file(), reason="启动链真源不存在")
-def test_login_uses_gamepad_confirm():
+def test_login_click_has_no_gamepad_override():
+    """登录「引擎启动」是普通点击，不带按键替代参数。
+
+    历史：这里曾写 `gamepad_button: "Y"`，但 MaaRM_Click 的实现从不读该键（永远走
+    光标导航 + timeout_s），参数被框架原样吞掉、真机上什么也没变。2026-12-02 删掉
+    这个死参，本条随之从「断言 Y」改为「断言不存在」——语义变化，不是为了让红变绿：
+    现在写回该键会被 truth.py 第 11 条判未知键。
+    """
     graph, _ = _graph()
     action = graph[LOGIN]["action"]["param"]
     assert action["custom_action"] == "MaaRM_Click"
-    assert action["custom_action_param"]["gamepad_button"] == "Y"
+    assert "gamepad_button" not in action["custom_action_param"]
+    assert "duration" not in action["custom_action_param"]
 
 
 @pytest.mark.skipif(not PIPELINE.is_file(), reason="启动链真源不存在")

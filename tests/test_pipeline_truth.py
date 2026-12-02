@@ -169,7 +169,7 @@ def test_unregistered_recognizer_is_error():
 
 def test_valid_node_passes_param_key_checks():
     """原本正常的节点不得被误报（回归锁：只测失败例不算修完）。"""
-    ok = _node({"mode": "template", "rect": [0.1, 0.1, 0.2, 0.2],
+    ok = _node({"rect": [0.1, 0.1, 0.2, 0.2],
                 "templates": ["a.png"], "threshold": 0.9, "colorspace": "gray",
                 "guard": {"templates": ["b.png"], "threshold": 0.8},
                 "arbitration": {"template_thresholds": {"a.png": 0.9}},

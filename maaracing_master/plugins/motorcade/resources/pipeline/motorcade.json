@@ -40,7 +40,6 @@
             "param": {
                 "custom_recognition": "MaaRM_Template",
                 "custom_recognition_param": {
-                    "mode": "template",
                     "rect": [
                         0.0,
                         0.0,
@@ -797,7 +796,6 @@
             "param": {
                 "custom_recognition": "MaaRM_Template",
                 "custom_recognition_param": {
-                    "mode": "template",
                     "rect": [
                         0.3641,
                         0.65,
@@ -1137,7 +1135,6 @@
             "param": {
                 "custom_recognition": "MaaRM_Template",
                 "custom_recognition_param": {
-                    "mode": "template",
                     "rect": [
                         0.0,
                         0.0,
