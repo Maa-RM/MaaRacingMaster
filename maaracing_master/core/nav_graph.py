@@ -207,20 +207,18 @@ def _parse(raw: str) -> dict:
 class TemplateRecognizer(CustomRecognition):
     """识别桥（v4 参数面）：MaaRM_Template 的引擎实现，编排 template_match 引擎件。
 
-    节点参数（迁移器产出，契约见 tools/pipeline/schema/custom.recognition.schema.json）：
-        mode           template | point（point 识别走 guard 模板，点击走 target）
+    节点参数（契约见 tools/pipeline/schema/custom.recognition.schema.json；改参数时同一步改它）：
         rect           [x0,y0,x1,y1] 归一化搜索区
-        templates      ["x.png"] 主模板（point 无此键）
+        templates      ["x.png"] 主模板
         threshold      匹配下限（缺省 0.75）
         arbitration    {"template_thresholds": {名: 阈}} 逐模板阈值（互斥模板族）
-        guard          {"templates","rect","threshold"?} 保险丝（主命中后守卫必须同帧命中）
+        guard          {"templates","rect","threshold"?} 保险丝（自包含：守卫模板命中才允许本节点命中）
         colorspace     rgb | gray（默认 rgb；gray = 双方转亮度单通道）
         color_assert   {"rect": 命中框内归一化子矩形, "hue": [lo,hi]} 色相校验
         mask_cursor    true 时启用光标遮挡过滤（P4c 起 cursor_pos_provider 已由
                        桥宿主接线：手柄导航器最近识别位；手柄未绑定/real 模式
                        返回 None 即按无光标处理。各节点是否开启按遮挡证据标定）
         max_occlusion  命中框被光标覆盖占比上限（默认 0.4）
-        critical/_park L2 驻留握手字段（P2b 接导航 ACK 通道，当前不激活）
 
     帧源：优先 argv.image（WgcapController 注入帧，BGR）；缺省回退
     graph.frame()（ctx.capture 直读）。
@@ -341,7 +339,7 @@ class OcrRecognizer(CustomRecognition):
     定位。OCR 本来就分块且每块带位置，所以只有一条路径：条带内 det 出所有文字块、
     按 expected 选中目标块、点击其框；rec-only（整条读串）形态不进桥。
 
-    节点参数（契约见 tools/pipeline/schema/custom.recognition.schema.json）：
+    节点参数（契约见 tools/pipeline/schema/custom.recognition.schema.json；改参数时同一步改它）：
         expected   ["经营"]     命中文案（块文本归一化后包含任一即命中，表序优先）
         roi        [x0,y0,x1,y1] 归一化搜索条带。**必须收紧到目标文字**：宽条带
                    会把相邻按钮串进同一块（实测「经营」条带稍宽即读成「色经」）
@@ -479,7 +477,7 @@ class ColorMatchRecognizer(CustomRecognition):
     进不了真源。本桥把归一化 rect 转像素后走同一套 inRange/连通域语义
     （见 `color_match_block`）。
 
-    节点参数（契约见 tools/pipeline/schema/custom.recognition.schema.json）：
+    节点参数（契约见 tools/pipeline/schema/custom.recognition.schema.json；改参数时同一步改它）：
         rect       [x0,y0,x1,y1] 归一化搜索区（收紧到目标色块）
         lower      [[h,s,v], ...] HSV 下限（多区间成对）
         upper      [[h,s,v], ...] HSV 上限
@@ -592,9 +590,9 @@ class ClickAction(CustomAction):
                                 到没到位仍由模块侧确认探针 + 步级重试窗口裁决。
                                 不给 settle = 旧的固定 sleep（startup / 归档真源照旧）。
         timeout_s        20.0   手柄导航到位的等待上限（超时算失败，走 on_error）
-        gamepad_button   —      手柄模式下改按这个键，不做光标导航。用于登录页这类
-                                「光标不可导航、某个键等于点它」的画面；real 模式忽略
-                                （鼠标照样点识别框中心），intent 模式不动作。
+
+    落点恒为识别命中框中心；要按固定点落点用 MaaRM_Input 的 point（节点级 target 也行），
+    不要往本参数里造键。历上有过 gamepad_button / duration 两个键，实现从不读取，已删。
     """
 
     def __init__(self, graph: "NavGraph"):
@@ -632,8 +630,6 @@ class ClickAction(CustomAction):
         ok = self._graph.click(
             cx, cy, box_norm,
             timeout_s=float(p.get("timeout_s", 20.0)),
-            gamepad_button=p.get("gamepad_button"),
-            duration=float(p.get("duration", 0.15)),
         )
         self._graph._publish_intent(argv.node_name, rx + rw / 2, ry + rh / 2,
                                     "ok" if ok else "failed")
@@ -1291,12 +1287,12 @@ class NavGraph:
             return None
         return (pos[0] / W, pos[1] / H)
 
-    def click(self, cx: float, cy: float, box_norm, timeout_s: float,
-              gamepad_button=None, duration: float = 0.15) -> bool:
+    def click(self, cx: float, cy: float, box_norm, timeout_s: float) -> bool:
         """执行一次点击并等到位。模式与意图每次同步（设置页可热切）。
 
-        gamepad_button：手柄模式下改按这个键（不做光标导航），real 模式忽略，
-        intent 模式不动作。用于登录页这类「光标不可导航、某个键等于点它」的画面。
+        只有一条通路：交给 Clicker 做光标导航点击并等结果（setting 页切后台/手柄模式
+        时由 Clicker 自己换实现）。按键替代点击改走 `press_gamepad_button` /
+        `MaaRM_Input` 的 button 分支——本方法不按键。
 
         失败原因写入 `last_click_error`，动作桥据此区分可重试（前台守卫、导航超时）
         与基础设施故障（手柄未绑定）——后者不能靠 on_error 重试掩盖。
@@ -1340,26 +1336,6 @@ class NavGraph:
         clicker.cancel()
         self._last_click_error = "navigate"
         return False
-
-    def _press_key(self, name: str, duration: float) -> bool:
-        """只按一个手柄键，不做光标导航（登录页的「确认」原语）。"""
-        key = name.upper()
-        attr = GAMEPAD_BUTTONS.get(key)
-        if attr is None:
-            self._last_click_error = "bad_button"
-            self._log(f"[v4] 未知的手柄按键 {name!r}（可选 {'/'.join(GAMEPAD_BUTTONS)}）", "ERROR")
-            return False
-        from maaracing_master.core.vgamepad_lazy import vg
-        try:
-            btn = getattr(vg.XUSB_BUTTON, attr)  # 懒代理：无驱动机器在这里抛
-        except Exception as exc:  # noqa: BLE001 —— 驱动缺失是基础设施故障
-            self._last_click_error = "gamepad_unbound"
-            self._log(f"[v4] 按 {key} 失败：虚拟手柄不可用（{exc}）→ 需安装 ViGEmBus 驱动",
-                      "ERROR")
-            return False
-        ok = self.press_gamepad_button(btn, duration=duration)
-        self._last_click_error = "" if ok else "gamepad_unbound"
-        return ok
 
     def _ensure_clicker(self) -> Clicker:
         if self._clicker is None:

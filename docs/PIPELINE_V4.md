@@ -81,8 +81,6 @@ MaaFramework 生态已经给出标准答案：**pipeline 节点即真源**，且
         }
       }},
       "action": {"type": "Custom", "param": {"custom_action": "MaaRM_Click"}},
-      "_park": [0.5, 0.05],                       // L2 驻留点（字段保留，当前不激活）
-      "critical": true,
       "next": ["treasure.hall"],
       "on_error": "hall.recover",
       "rate_limit": 400,
@@ -172,7 +170,6 @@ v3 的 `anchors / stages / transitions / routes / policies` 五段、`<id>_asset
 | --- | --- | --- |
 | 图侧模板识别 | `MaaRM_Template` 的 `mask_cursor` 遮挡拒绝（`gamepad_cursor_pos` 提供光标真值，命中框被遮占比超 `max_occlusion` 即拒） | 现役 |
 | OCR 读数 / 决策段内联匹配 | 反应式避让 `Clicker.auto_shoo`（异步 `submit_move` 不点击）+ 消费侧遮挡剔除 / 锚点防抖兜底 | 现役 |
-| L2 驻留握手（`critical` / `_park`） | 节点标 `critical` → 请求导航线程停到 `_park` 点 → 收到 ACK 再识别 | 字段保留，当前不激活 |
 
 - `mask_cursor` 只装在图内节点上，OCR 通路无遮挡处理会被读脏——故 OCR / 内联匹配必须走 `auto_shoo`，两者不可互相替代（曾以 `mask_cursor` 替代全部避让，实机读脏后重接，见 §0.3）。
 

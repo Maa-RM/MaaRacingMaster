@@ -324,14 +324,18 @@ def action_checks(full: dict) -> list[str]:
 # ---------------------------------------------------------------------------
 # 第 11 条：桥参数键白名单（2026-11-30）
 #
-# 为什么需要：`custom_recognition_param` / `custom_action_param` 对框架是不透明 blob，
-# schema 只服务编辑器提示，CI 从不校验。键名拼错、用了旧键、把 `rect` 写成 `roi`，
-# 都会得到「校验全绿、真机静默失效」——本仓库最贵的一类故障。这里按**代码实际读取的
-# 键**列白名单，多写一个键就红；漏写必需的键不在本条范围（那是各识别器的运行期判据）。
+# 为什么需要：`custom_recognition_param` / `custom_action_param` 对框架是不透明 blob
+# （官方定义为 jsonDefaultObject，框架不解析内部键，契约由注册方自负），键名拼错、
+# 用了旧键、把 `rect` 写成 `roi`，都会得到「校验全绿、真机静默失效」——本仓库最贵的
+# 一类故障。这里按**代码实际读取的键**列白名单，多写一个键就红；漏写必需的键不在本条范围
+# （那是各识别器的运行期判据）。
+#
+# 三张表是手写的，与 tools/pipeline/schema/custom.*.schema.json 人工同步；改桥参数时
+# 两处一起改（谁漏改，本闸或编辑器提示就会对不上）。
 # ---------------------------------------------------------------------------
 
 RECOGNIZER_PARAM_KEYS: dict[str, set[str]] = {
-    "MaaRM_Template": {"mode", "rect", "templates", "threshold", "colorspace",
+    "MaaRM_Template": {"rect", "templates", "threshold", "colorspace",
                        "guard", "arbitration", "color_assert", "mask_cursor", "max_occlusion"},
     "MaaRM_Ocr": {"expected", "roi", "min_score", "on_tie"},
     "MaaRM_ColorMatch": {"rect", "lower", "upper", "method", "connected", "count"},
@@ -339,7 +343,7 @@ RECOGNIZER_PARAM_KEYS: dict[str, set[str]] = {
 }
 
 ACTION_PARAM_KEYS: dict[str, set[str]] = {
-    "MaaRM_Click": {"wait_after_ms", "settle", "timeout_s", "gamepad_button", "duration"},
+    "MaaRM_Click": {"wait_after_ms", "settle", "timeout_s"},
     "MaaRM_Input": {"point", "button", "timeout_s", "duration", "wait_after_ms"},
     "MaaRM_Probe": {"probe_id", "node"},
 }

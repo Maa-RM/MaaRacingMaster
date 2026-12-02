@@ -539,13 +539,19 @@ def test_cross_truth_gates_pass(truth):
         "hall_peak_appraise_card", "hall_session_cards", "hall_chat_left"}
 
 
-def test_schema_files_present_and_valid():
+def test_schema_files_present_and_policy_absent():
+    """schema 片段在、`MaaRM_Policy` 不在。
+
+    2026-12-02：`MaaRM_Policy` 段随宿主退役被删。登记表只该描述**现役宿主真能执行**的
+    东西——鉴宝宿主 NavKitV4 的 Policy 桥从未进现役注册表，留着它的 schema 段等于把刚
+    删掉的病种放回去。故本条从「断言存在」改为「断言不存在」：谁把该段加回来，这里先红。
+    """
     pipeline = json.loads((SCHEMA_DIR / "pipeline.schema.json").read_text(encoding="utf-8"))
     reco = json.loads((SCHEMA_DIR / "custom.recognition.schema.json").read_text(encoding="utf-8"))
     action = json.loads((SCHEMA_DIR / "custom.action.schema.json").read_text(encoding="utf-8"))
     assert pipeline["$defs"]["CustomRecognitionSchema"]["$ref"] == "./custom.recognition.schema.json"
     assert "MaaRM_Template" in json.dumps(reco, ensure_ascii=False)
-    assert "MaaRM_Policy" in json.dumps(action, ensure_ascii=False)
+    assert "MaaRM_Policy" not in json.dumps(action, ensure_ascii=False)
 
 
 def test_mra_template_nodes_match_schema_contract(truth):

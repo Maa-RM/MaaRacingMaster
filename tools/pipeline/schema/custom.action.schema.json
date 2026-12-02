@@ -1,50 +1,32 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$comment": "手写维护：桥参数键以 core/nav_graph.py / core/advance.py 实际读取的键为准，改参数时同步本文件与 tools/pipeline/truth.py 的白名单。",
     "title": "MaaRM Custom Action Schema",
     "description": "MaaRacingMaster 自定义动作参数契约（官方 pipeline.schema.json 的 custom 扩展槽，同目录引用）。",
     "type": "object",
     "allOf": [
         {
             "if": {
-                "properties": { "custom_action": { "const": "MaaRM_Policy" } },
-                "required": ["custom_action"]
-            },
-            "then": {
                 "properties": {
-                    "custom_action_param": {
-                        "type": "object",
-                        "properties": {
-                            "table": {
-                                "title": "策略表引用",
-                                "description": "<module>.policy.json#<段名> 形式",
-                                "type": "string",
-                                "pattern": "^.+\\.policy\\.json(#[\\w./-]+)?$"
-                            }
-                        },
-                        "required": ["table"]
+                    "custom_action": {
+                        "const": "MaaRM_Click"
                     }
-                }
-            }
-        },
-        {
-            "if": {
-                "properties": { "custom_action": { "const": "MaaRM_Click" } },
-                "required": ["custom_action"]
+                },
+                "required": [
+                    "custom_action"
+                ]
             },
             "then": {
                 "properties": {
                     "custom_action_param": {
+                        "title": "MaaRM_Click 参数",
+                        "description": "手柄光标点击：落点恒为识别命中框中心（见 core/nav_graph.py 的 ClickAction），没有固定点参数——要按固定点落点请用节点级 target，不要往参数里造键",
                         "type": "object",
-                        "description": "手柄光标点击（目标默认取命中框；point 模式取识别参数 rect 中心）",
                         "properties": {
-                            "target": {
-                                "description": "归一化固定点 [x, y]（可选，缺省按识别结果）",
-                                "type": "array",
-                                "items": false,
-                                "prefixItems": [
-                                    { "type": "number", "minimum": 0, "maximum": 1 },
-                                    { "type": "number", "minimum": 0, "maximum": 1 }
-                                ]
+                            "timeout_s": {
+                                "description": "手柄光标导航到位等待上限（秒，缺省 20.0）；超时即点击失败并走 on_error",
+                                "type": "number",
+                                "minimum": 0
                             },
                             "wait_after_ms": {
                                 "description": "点击后停顿上限（毫秒，缺省 800）。给了 settle 时只作为兜底上限，画面切走即提前返回",
@@ -59,22 +41,183 @@
                                         "description": "归一化搜索区 [x0,y0,x1,y1]",
                                         "type": "array",
                                         "prefixItems": [
-                                            { "type": "number" }, { "type": "number" },
-                                            { "type": "number" }, { "type": "number" }
+                                            {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                            },
+                                            {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                            },
+                                            {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                            },
+                                            {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                            }
                                         ],
                                         "items": false
                                     },
                                     "templates": {
                                         "description": "源按钮模板名列表",
                                         "type": "array",
-                                        "items": { "type": "string" }
+                                        "items": {
+                                            "type": "string"
+                                        }
                                     },
-                                    "threshold": { "type": "number" },
-                                    "colorspace": { "type": "string" }
+                                    "threshold": {
+                                        "type": "number"
+                                    },
+                                    "colorspace": {
+                                        "type": "string"
+                                    }
                                 },
-                                "required": ["rect", "templates", "threshold"]
+                                "required": [
+                                    "rect",
+                                    "templates",
+                                    "threshold"
+                                ]
                             }
                         }
+                    }
+                }
+            }
+        },
+        {
+            "if": {
+                "properties": {
+                    "custom_action": {
+                        "const": "MaaRM_Input"
+                    }
+                },
+                "required": [
+                    "custom_action"
+                ]
+            },
+            "then": {
+                "properties": {
+                    "custom_action_param": {
+                        "title": "MaaRM_Input 参数",
+                        "description": "输入原语：归一化固定坐标点（point）或手柄按键（button），二者必须且只能给一个。实现会再判一次并记 ERROR；schema 这边用 oneOf 两分支提前拦住（point 通路只认 timeout_s、button 通路只认 duration，wait_after_ms 共用）",
+                        "type": "object",
+                        "properties": {
+                            "point": {
+                                "description": "归一化坐标 [x, y]，各分量 ∈ [0,1]",
+                                "type": "array",
+                                "prefixItems": [
+                                    {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1
+                                    },
+                                    {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1
+                                    }
+                                ],
+                                "items": false
+                            },
+                            "button": {
+                                "description": "手柄按键名，取值以 core/nav_graph.py 的 GAMEPAD_BUTTONS 为准（生成 schema 时从该表现取枚举，不另抄一份）。扳机 LT/RT 是模拟量，不在表内",
+                                "enum": [
+                                    "A",
+                                    "B",
+                                    "X",
+                                    "Y",
+                                    "LB",
+                                    "RB",
+                                    "START",
+                                    "BACK",
+                                    "LS",
+                                    "RS",
+                                    "UP",
+                                    "DOWN",
+                                    "LEFT",
+                                    "RIGHT"
+                                ]
+                            },
+                            "timeout_s": {
+                                "description": "point 通路的导航到位等待上限（秒，缺省 20.0）；button 通路不读",
+                                "type": "number",
+                                "minimum": 0
+                            },
+                            "duration": {
+                                "description": "button 通路的按住时长（秒，缺省 0.15）；point 通路不读",
+                                "type": "number",
+                                "minimum": 0
+                            },
+                            "wait_after_ms": {
+                                "description": "输入后固定停顿（毫秒，缺省 800），两种通路共用",
+                                "type": "number",
+                                "minimum": 0
+                            }
+                        },
+                        "oneOf": [
+                            {
+                                "title": "point 通路（固定坐标，光标导航点击）",
+                                "required": [
+                                    "point"
+                                ],
+                                "properties": {
+                                    "button": false,
+                                    "duration": false
+                                }
+                            },
+                            {
+                                "title": "button 通路（按手柄键，不做光标导航）",
+                                "required": [
+                                    "button"
+                                ],
+                                "properties": {
+                                    "point": false,
+                                    "timeout_s": false
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        },
+        {
+            "if": {
+                "properties": {
+                    "custom_action": {
+                        "const": "MaaRM_Probe"
+                    }
+                },
+                "required": [
+                    "custom_action"
+                ]
+            },
+            "then": {
+                "properties": {
+                    "custom_action_param": {
+                        "title": "MaaRM_Probe 参数",
+                        "description": "只读探针：跑一次 node 的识别并按 probe_id 记下结果，不改图状态。缺键不抛异常（只记 WARNING 并返回成功），所以两者由 schema 标必填",
+                        "type": "object",
+                        "properties": {
+                            "probe_id": {
+                                "description": "结果索引键",
+                                "type": "string",
+                                "minLength": 1
+                            },
+                            "node": {
+                                "description": "要识别的真源节点名（带命名空间）",
+                                "type": "string",
+                                "minLength": 1
+                            }
+                        },
+                        "required": [
+                            "probe_id",
+                            "node"
+                        ]
                     }
                 }
             }
