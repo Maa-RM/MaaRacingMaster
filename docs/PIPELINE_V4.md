@@ -103,7 +103,7 @@ MaaFramework 生态已经给出标准答案：**pipeline 节点即真源**，且
 
 - **编辑器产物跳过**：`$__mpe_config_*` 伪节点与节点内 `$__mpe_code`（内嵌方案的布局字段）加载器必须容忍并跳过；MaaFW 官方 schema 的根节点正则为 `^(?!\$).*`（`$` 开头 root field 官方不解析，schema 层背书），运行时同样行为。
 
-- **Schema 工具链**：`tools/pipeline/schema/pipeline.schema.json`（官方快照）+ `custom.recognition.schema.json` / `custom.action.schema.json`（MaaRM\_\* 参数契约，官方扩展槽格式）。编辑器侧按 MaaFW 官方"连同 custom.\* 一起复制"姿势挂接；CI 机检由 `tools/pipeline/truth.py` 承担（不引 jsonschema/Node 依赖），round-trip 自动机检归 P3 薄壳。
+- **Schema 工具链**：`tools/pipeline/schema/pipeline.schema.json` 是**上游官方原文快照**（内部无 `$id`、无版本字段，来历与版本锚见该目录 `PROVENANCE.md`）；`custom.recognition.schema.json` / `custom.action.schema.json` 是**生成物**，由 `tools/pipeline/gen_schema.py` 从 `maaracing_master/core/bridge_contract.py`（桥参数契约表）渲染——桥参数的键、类型、必填、文案只在那一处声明，schema 与 `truth.py` 的参数键白名单都从它派生。文件名与同目录相对 `$ref` 是契约的一部分（官方快照按 `./custom.*.schema.json` 挂载），改名即断链。编辑器侧按 MaaFW 官方"连同 custom.\* 一起复制"姿势挂接；机检三道：`tools/pipeline/truth.py`（真源节点多写键即红）、`gen_schema.py --check`（生成物与声明表一致）、`tests/test_bridge_contract.py`（AST 扫实现做双向比对，另校验 schema 即生成物）。不引 jsonschema/Node 依赖，round-trip 自动机检归 P3 薄壳。
 
 关键语义：
 
@@ -288,8 +288,6 @@ CI 闸门 = `tools/pipeline/truth.py`（纯标准库），主入口四组硬约�
        命中判成遮挡拒绝 → **必须与下面第 2 件同批验证**，单改形状不调阈值会让节点变哑。
 
   2. `max_occlusion` 阈值用录屏回放调一轮（逐节点标定，与第 1 件互为因果）。
-
-  3. 各页面 `_park` 驻留点标定（Studio 画布可视化标点）。
 
   - 验收：录屏回放对拍"改前/改后"逐节点命中差异清单（谁从放行变拒绝、拒绝得对不对）；
     `truth` 与 `pytest` 全绿；差异清单归档 `tools/experiments/`。

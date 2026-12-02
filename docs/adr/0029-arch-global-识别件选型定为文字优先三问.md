@@ -41,5 +41,5 @@
 ## 证据
 
 - **实证**：`tests/fixtures/motorcade_race_1129_notrun.png` / `motorcade_race_1129_done.png` / `motorcade_map_1129_s*.png` 与用户 2026-11-29 流程录像帧——8 个文字目标（地图铭牌「赛事中心」、面板标题、「一键派遣」、「确认」、「签约」、「下一个」、「替换」、「车队经理模式」）全部命中，紧 ROI det 21~49ms、引擎首载 ~0.9s；「剩余刷新次数」跨行拆块 → 改块内短语后命中。
-- **机检**：`tests/test_core_ocr.py`（`recognize_blocks_in` 裁剪/映射/退化语义）、`tests/test_nav_ocr.py`（`pick_expected_block` 判定与桥降级语义）、`tools/pipeline/schema/custom.recognition.schema.json`（`MaaRM_OcrParam` 契约）。
+- **机检**：`tests/test_core_ocr.py`（`recognize_blocks_in` 裁剪/映射/退化语义）、`tests/test_nav_ocr.py`（`pick_expected_block` 判定与桥降级语义）、[`maaracing_master/core/bridge_contract.py`](../../maaracing_master/core/bridge_contract.py) 的 `MaaRM_Ocr` 声明（参数契约唯一真源，`tools/pipeline/schema/custom.recognition.schema.json` 由它渲染，`tests/test_bridge_contract.py` 用 AST 双向比对实现）。
 - **一手核查**：[`docs/MAAFW_GUIDE.md`](../MAAFW_GUIDE.md) §5.3 决策表（原文「找按钮/图标 → TemplateMatch 默认」，本 ADR 对文字按钮收窄该默认，决策表已同步）；[`maaracing_master/core/ocr.py`](../../maaracing_master/core/ocr.py) `BLOCK_DET_*` 注释（det 成本实测谱系：整帧 0.7s → 下半屏 0.5s → 紧 ROI 数十 ms）。

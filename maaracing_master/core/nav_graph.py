@@ -207,7 +207,7 @@ def _parse(raw: str) -> dict:
 class TemplateRecognizer(CustomRecognition):
     """识别桥（v4 参数面）：MaaRM_Template 的引擎实现，编排 template_match 引擎件。
 
-    节点参数（契约见 tools/pipeline/schema/custom.recognition.schema.json；改参数时同一步改它）：
+    节点参数（契约见 core/bridge_contract.py 的 MaaRM_Template 声明；编辑器 schema 由它生成）：
         rect           [x0,y0,x1,y1] 归一化搜索区
         templates      ["x.png"] 主模板
         threshold      匹配下限（缺省 0.75）
@@ -339,7 +339,7 @@ class OcrRecognizer(CustomRecognition):
     定位。OCR 本来就分块且每块带位置，所以只有一条路径：条带内 det 出所有文字块、
     按 expected 选中目标块、点击其框；rec-only（整条读串）形态不进桥。
 
-    节点参数（契约见 tools/pipeline/schema/custom.recognition.schema.json；改参数时同一步改它）：
+    节点参数（契约见 core/bridge_contract.py 的 MaaRM_Ocr 声明；编辑器 schema 由它生成）：
         expected   ["经营"]     命中文案（块文本归一化后包含任一即命中，表序优先）
         roi        [x0,y0,x1,y1] 归一化搜索条带。**必须收紧到目标文字**：宽条带
                    会把相邻按钮串进同一块（实测「经营」条带稍宽即读成「色经」）
@@ -477,7 +477,7 @@ class ColorMatchRecognizer(CustomRecognition):
     进不了真源。本桥把归一化 rect 转像素后走同一套 inRange/连通域语义
     （见 `color_match_block`）。
 
-    节点参数（契约见 tools/pipeline/schema/custom.recognition.schema.json；改参数时同一步改它）：
+    节点参数（契约见 core/bridge_contract.py 的 MaaRM_ColorMatch 声明；编辑器 schema 由它生成）：
         rect       [x0,y0,x1,y1] 归一化搜索区（收紧到目标色块）
         lower      [[h,s,v], ...] HSV 下限（多区间成对）
         upper      [[h,s,v], ...] HSV 上限

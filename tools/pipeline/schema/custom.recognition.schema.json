@@ -1,85 +1,37 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$comment": "手写维护：桥参数键以 core/nav_graph.py / core/advance.py 实际读取的键为准，改参数时同步本文件与 tools/pipeline/truth.py 的白名单。",
+    "$comment": "由 tools/pipeline/gen_schema.py 从 maaracing_master/core/bridge_contract.py 生成；请勿手改——改键请改声明表后重跑该脚本（--check 只校验不写盘）。",
     "title": "MaaRM Custom Recognition Schema",
-    "description": "MaaRacingMaster 自定义识别参数契约（官方 pipeline.schema.json 的 custom 扩展槽，同目录引用）。",
+    "description": "MaaRacingMaster 自定义识别参数契约（官方 pipeline.schema.json 的 custom 扩展槽，同目录引用）。本文件是生成物，勿手改。",
     "type": "object",
     "allOf": [
         {
             "if": {
-                "properties": {
-                    "custom_recognition": {
-                        "const": "MaaRM_Template"
-                    }
-                },
-                "required": [
-                    "custom_recognition"
-                ]
+                "properties": { "custom_recognition": { "const": "MaaRM_Template" } },
+                "required": ["custom_recognition"]
             },
-            "then": {
-                "properties": {
-                    "custom_recognition_param": {
-                        "$ref": "#/$defs/MaaRM_TemplateParam"
-                    }
-                }
-            }
+            "then": { "properties": { "custom_recognition_param": { "$ref": "#/$defs/MaaRM_TemplateParam" } } }
         },
         {
             "if": {
-                "properties": {
-                    "custom_recognition": {
-                        "const": "MaaRM_Ocr"
-                    }
-                },
-                "required": [
-                    "custom_recognition"
-                ]
+                "properties": { "custom_recognition": { "const": "MaaRM_Ocr" } },
+                "required": ["custom_recognition"]
             },
-            "then": {
-                "properties": {
-                    "custom_recognition_param": {
-                        "$ref": "#/$defs/MaaRM_OcrParam"
-                    }
-                }
-            }
+            "then": { "properties": { "custom_recognition_param": { "$ref": "#/$defs/MaaRM_OcrParam" } } }
         },
         {
             "if": {
-                "properties": {
-                    "custom_recognition": {
-                        "const": "MaaRM_ColorMatch"
-                    }
-                },
-                "required": [
-                    "custom_recognition"
-                ]
+                "properties": { "custom_recognition": { "const": "MaaRM_ColorMatch" } },
+                "required": ["custom_recognition"]
             },
-            "then": {
-                "properties": {
-                    "custom_recognition_param": {
-                        "$ref": "#/$defs/MaaRM_ColorMatchParam"
-                    }
-                }
-            }
+            "then": { "properties": { "custom_recognition_param": { "$ref": "#/$defs/MaaRM_ColorMatchParam" } } }
         },
         {
             "if": {
-                "properties": {
-                    "custom_recognition": {
-                        "const": "MaaRM_Advance"
-                    }
-                },
-                "required": [
-                    "custom_recognition"
-                ]
+                "properties": { "custom_recognition": { "const": "MaaRM_Advance" } },
+                "required": ["custom_recognition"]
             },
-            "then": {
-                "properties": {
-                    "custom_recognition_param": {
-                        "$ref": "#/$defs/MaaRM_AdvanceParam"
-                    }
-                }
-            }
+            "then": { "properties": { "custom_recognition_param": { "$ref": "#/$defs/MaaRM_AdvanceParam" } } }
         }
     ],
     "$defs": {
@@ -89,26 +41,10 @@
             "type": "array",
             "items": false,
             "prefixItems": [
-                {
-                    "type": "number",
-                    "minimum": 0,
-                    "maximum": 1
-                },
-                {
-                    "type": "number",
-                    "minimum": 0,
-                    "maximum": 1
-                },
-                {
-                    "type": "number",
-                    "minimum": 0,
-                    "maximum": 1
-                },
-                {
-                    "type": "number",
-                    "minimum": 0,
-                    "maximum": 1
-                }
+                { "type": "number", "minimum": 0, "maximum": 1 },
+                { "type": "number", "minimum": 0, "maximum": 1 },
+                { "type": "number", "minimum": 0, "maximum": 1 },
+                { "type": "number", "minimum": 0, "maximum": 1 }
             ]
         },
         "MaaRM_TemplateParam": {
@@ -116,22 +52,13 @@
             "description": "彩色/遮挡感知模板匹配（template_match 唯一引擎的图桥）",
             "type": "object",
             "properties": {
-                "rect": {
-                    "$ref": "#/$defs/NormalizedRect"
-                },
+                "rect": { "$ref": "#/$defs/NormalizedRect" },
                 "templates": {
                     "title": "模板图列表",
                     "type": "array",
-                    "items": {
-                        "type": "string",
-                        "pattern": "^.+\\.(png|jpg)$"
-                    }
+                    "items": { "type": "string", "pattern": "^.+\\.(png|jpg)$" }
                 },
-                "threshold": {
-                    "type": "number",
-                    "minimum": 0,
-                    "maximum": 1
-                },
+                "threshold": { "type": "number", "minimum": 0, "maximum": 1 },
                 "arbitration": {
                     "title": "多模板仲裁",
                     "type": "object",
@@ -139,11 +66,7 @@
                         "template_thresholds": {
                             "description": "逐模板独立阈值；现役桥只认这一个子键。归档鉴宝真源里的 margin / round_from_template 属退役检测器私有，写进现役节点会被 truth.py 判未知键，不要照抄",
                             "type": "object",
-                            "additionalProperties": {
-                                "type": "number",
-                                "minimum": 0,
-                                "maximum": 1
-                            }
+                            "additionalProperties": { "type": "number", "minimum": 0, "maximum": 1 }
                         }
                     }
                 },
@@ -152,73 +75,33 @@
                     "description": "内联保险丝：守卫模板命中才允许本节点命中，守卫模板/阈值/区域随节点自带，桥不做跨节点查询。只写 guard.templates 而不写 templates 即「固定点」形态——识别对象是守卫模板、搜索区取 guard.rect（见 core/nav_graph.py 的 TemplateRecognizer）",
                     "type": "object",
                     "properties": {
-                        "templates": {
-                            "type": "array",
-                            "items": {
-                                "type": "string",
-                                "pattern": "^.+\\.(png|jpg)$"
-                            }
-                        },
-                        "rect": {
-                            "$ref": "#/$defs/NormalizedRect"
-                        },
-                        "threshold": {
-                            "type": "number",
-                            "minimum": 0,
-                            "maximum": 1
-                        }
+                        "templates": { "type": "array", "items": { "type": "string", "pattern": "^.+\\.(png|jpg)$" } },
+                        "rect": { "$ref": "#/$defs/NormalizedRect" },
+                        "threshold": { "type": "number", "minimum": 0, "maximum": 1 }
                     },
-                    "required": [
-                        "templates",
-                        "rect"
-                    ]
+                    "required": ["templates", "rect"]
                 },
-                "colorspace": {
-                    "enum": [
-                        "gray",
-                        "rgb"
-                    ]
-                },
+                "colorspace": { "enum": ["gray", "rgb"] },
                 "color_assert": {
                     "title": "色相断言",
                     "type": "object",
                     "properties": {
-                        "rect": {
-                            "$ref": "#/$defs/NormalizedRect"
-                        },
+                        "rect": { "$ref": "#/$defs/NormalizedRect" },
                         "hue": {
                             "description": "OpenCV H（0–180，不做 360° 换算）：均值落 [lo,hi] 即通过；lo>hi 表示跨 180 环绕（如 [170,10]）",
                             "type": "array",
                             "prefixItems": [
-                                {
-                                    "type": "number",
-                                    "minimum": 0,
-                                    "maximum": 180
-                                },
-                                {
-                                    "type": "number",
-                                    "minimum": 0,
-                                    "maximum": 180
-                                }
+                                { "type": "number", "minimum": 0, "maximum": 180 },
+                                { "type": "number", "minimum": 0, "maximum": 180 }
                             ],
                             "items": false
                         }
                     }
                 },
-                "mask_cursor": {
-                    "description": "L1 光标掩膜评分",
-                    "type": "boolean"
-                },
-                "max_occlusion": {
-                    "description": "L3 挪开重拍阈值",
-                    "type": "number",
-                    "minimum": 0,
-                    "maximum": 1
-                }
+                "mask_cursor": { "description": "L1 光标掩膜评分", "type": "boolean" },
+                "max_occlusion": { "description": "L3 挪开重拍阈值", "type": "number", "minimum": 0, "maximum": 1 }
             },
-            "required": [
-                "rect"
-            ]
+            "required": ["rect"]
         },
         "MaaRM_OcrParam": {
             "title": "MaaRM_Ocr 参数",
@@ -229,52 +112,32 @@
                     "title": "命中文案",
                     "description": "块文本归一化后包含任一即命中，表序优先",
                     "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    },
+                    "items": { "type": "string", "minLength": 1 },
                     "minItems": 1
                 },
-                "roi": {
-                    "$ref": "#/$defs/NormalizedRect"
-                },
-                "min_score": {
-                    "type": "number",
-                    "minimum": 0,
-                    "maximum": 1
-                },
+                "roi": { "$ref": "#/$defs/NormalizedRect" },
+                "min_score": { "type": "number", "minimum": 0, "maximum": 1 },
                 "on_tie": {
                     "title": "并列策略",
                     "description": "同序（白名单序）上有多个不同文案同时命中时怎么办。biggest = 取面积更大的一块（默认；紧 roi 下并列通常只是同一元素的重复检测）；abstain = 弃权不命中（高风险按钮用：宁可这一步过不去也不猜着点，月卡事故就是按面积取大正好点中付费按钮）",
-                    "enum": [
-                        "biggest",
-                        "abstain"
-                    ]
+                    "enum": ["biggest", "abstain"]
                 }
             },
-            "required": [
-                "expected"
-            ]
+            "required": ["expected"]
         },
         "MaaRM_ColorMatchParam": {
             "title": "MaaRM_ColorMatch 参数",
             "description": "颜色取块桥：HSV 区间内按连通/总数取块（颜色/连通形态语义）。rect 收紧到目标色块，前景像素数 ≥ count 才命中；多区间成对，掩码取并集",
             "type": "object",
             "properties": {
-                "rect": {
-                    "$ref": "#/$defs/NormalizedRect"
-                },
+                "rect": { "$ref": "#/$defs/NormalizedRect" },
                 "lower": {
                     "title": "HSV 下限",
                     "description": "[h,s,v]（method 40 = OpenCV BGR2HSV，H 0-179）；多区间给出多行",
                     "type": "array",
                     "items": {
                         "type": "array",
-                        "items": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": 255
-                        },
+                        "items": { "type": "integer", "minimum": 0, "maximum": 255 },
                         "minItems": 3,
                         "maxItems": 4
                     },
@@ -286,11 +149,7 @@
                     "type": "array",
                     "items": {
                         "type": "array",
-                        "items": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": 255
-                        },
+                        "items": { "type": "integer", "minimum": 0, "maximum": 255 },
                         "minItems": 3,
                         "maxItems": 4
                     },
@@ -314,11 +173,7 @@
                     "minimum": 1
                 }
             },
-            "required": [
-                "rect",
-                "lower",
-                "upper"
-            ]
+            "required": ["rect", "lower", "upper"]
         },
         "MaaRM_AdvanceParam": {
             "title": "MaaRM_Advance 参数",
@@ -329,31 +184,18 @@
                     "title": "推进词表",
                     "description": "归一化后包含任一即命中；缺省用 advance.DEFAULT_WORDS",
                     "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    },
+                    "items": { "type": "string", "minLength": 1 },
                     "minItems": 1
                 },
                 "blocklist": {
                     "title": "屏蔽词表（节点层禁写）",
                     "description": "实现会读（缺省 DEFAULT_BLOCKLIST），但节点自带该键会整体覆盖默认黑名单、把新增高风险词条全部失效——truth.py 另有专属闸，节点里见到即红。此处仅为契约完整，不要写进节点；要加屏蔽词请改 core/advance.py 的默认表",
                     "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    },
+                    "items": { "type": "string", "minLength": 1 },
                     "minItems": 1
                 },
-                "zone": {
-                    "$ref": "#/$defs/NormalizedRect"
-                },
-                "max_chars": {
-                    "title": "文案长度上限",
-                    "description": "超过该长度的文字块不参与匹配；缺省 8",
-                    "type": "integer",
-                    "minimum": 1
-                },
+                "zone": { "$ref": "#/$defs/NormalizedRect" },
+                "max_chars": { "title": "文案长度上限", "description": "超过该长度的文字块不参与匹配；缺省 8", "type": "integer", "minimum": 1 },
                 "min_area": {
                     "title": "文字块面积下限",
                     "description": "归一化面积（占整帧）；缺省 0.0008",
@@ -361,13 +203,7 @@
                     "minimum": 0,
                     "maximum": 1
                 },
-                "min_score": {
-                    "title": "OCR 置信度下限",
-                    "description": "缺省 0.5",
-                    "type": "number",
-                    "minimum": 0,
-                    "maximum": 1
-                }
+                "min_score": { "title": "OCR 置信度下限", "description": "缺省 0.5", "type": "number", "minimum": 0, "maximum": 1 }
             }
         }
     }

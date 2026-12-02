@@ -20,6 +20,7 @@ stage_face_checks / page_checks）保留给离线工具做历史数据核对，�
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -327,34 +328,32 @@ def action_checks(full: dict) -> list[str]:
 # 为什么需要：`custom_recognition_param` / `custom_action_param` 对框架是不透明 blob
 # （官方定义为 jsonDefaultObject，框架不解析内部键，契约由注册方自负），键名拼错、
 # 用了旧键、把 `rect` 写成 `roi`，都会得到「校验全绿、真机静默失效」——本仓库最贵的
-# 一类故障。这里按**代码实际读取的键**列白名单，多写一个键就红；漏写必需的键不在本条范围
+# 一类故障。这里按**代码实际读取的键**拦真源多写的键；漏写必需的键不在本条范围
 # （那是各识别器的运行期判据）。
 #
-# 三张表是手写的，与 tools/pipeline/schema/custom.*.schema.json 人工同步；改桥参数时
-# 两处一起改（谁漏改，本闸或编辑器提示就会对不上）。
+# 白名单不再手写，真源是 maaracing_master/core/bridge_contract.py（桥参数契约表）：
+# 同一份声明表既派生这里的白名单，又渲染 tools/pipeline/schema/*.schema.json，
+# tests/test_bridge_contract.py 再用 AST 扫实现代码，三方（代码/声明/生成物）任一漂移即红。
+# 声明表放 core 而非 tools：运行期可读、生产进程不依赖仓库工具目录。
 # ---------------------------------------------------------------------------
 
-RECOGNIZER_PARAM_KEYS: dict[str, set[str]] = {
-    "MaaRM_Template": {"rect", "templates", "threshold", "colorspace",
-                       "guard", "arbitration", "color_assert", "mask_cursor", "max_occlusion"},
-    "MaaRM_Ocr": {"expected", "roi", "min_score", "on_tie"},
-    "MaaRM_ColorMatch": {"rect", "lower", "upper", "method", "connected", "count"},
-    "MaaRM_Advance": {"words", "blocklist", "zone", "max_chars", "min_area", "min_score"},
-}
+def _load_bridge_contract():
+    """按路径加载声明表：纯标准库、不 import 项目包（CI 零依赖直接跑）。"""
+    path = PACK / "core" / "bridge_contract.py"
+    spec = importlib.util.spec_from_file_location("maaracing_bridge_contract", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"无法加载桥参数声明表：{path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-ACTION_PARAM_KEYS: dict[str, set[str]] = {
-    "MaaRM_Click": {"wait_after_ms", "settle", "timeout_s"},
-    "MaaRM_Input": {"point", "button", "timeout_s", "duration", "wait_after_ms"},
-    "MaaRM_Probe": {"probe_id", "node"},
-}
 
-# 子对象（键 → 允许的子键）。子对象内部的未知键同样静默失效。
-NESTED_PARAM_KEYS: dict[tuple[str, str], set[str]] = {
-    ("MaaRM_Template", "guard"): {"rect", "templates", "threshold"},
-    ("MaaRM_Template", "arbitration"): {"template_thresholds"},
-    ("MaaRM_Template", "color_assert"): {"rect", "hue"},
-    ("MaaRM_Click", "settle"): {"templates", "rect", "threshold", "colorspace"},
-}
+_BRIDGE_CONTRACT = _load_bridge_contract()
+
+# 三张表沿用旧名与旧形状：本模块下游与测试都按这些名字取用。
+RECOGNIZER_PARAM_KEYS: dict[str, set[str]] = _BRIDGE_CONTRACT.recognizer_param_keys()
+ACTION_PARAM_KEYS: dict[str, set[str]] = _BRIDGE_CONTRACT.action_param_keys()
+NESTED_PARAM_KEYS: dict[tuple[str, str], set[str]] = _BRIDGE_CONTRACT.nested_param_keys()
 
 
 def _unknown_keys(param: dict, allowed: set[str]) -> list[str]:
