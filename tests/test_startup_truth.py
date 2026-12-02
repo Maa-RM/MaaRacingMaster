@@ -124,6 +124,35 @@ def test_end_node_is_referenced_and_marked():
 
 
 @pytest.mark.skipif(not PIPELINE.is_file(), reason="启动链真源不存在")
+def test_restart_prompt_beats_text_fallback():
+    """补丁日的重启提示必须先于文字兜底被认出来。
+
+    历史（2026-12-02）：这条提示落进 `startup.advance`——它的白名单里有「确认」，
+    于是提示被当普通推进按钮点掉，进程退出后判基础设施故障。所以这里锁四件事：
+    位置在兜底之前、判据取整句而不是「确认」、点完不停顿、终点是独立终结点。
+    """
+    graph, _ = _graph()
+    nxt = graph["startup.boot"]["next"]
+    assert nxt.index("startup.restart.notice") < nxt.index("startup.advance.gate")
+
+    assert graph["startup.restart.notice"]["next"] == ["startup.restart.confirm"]
+    assert graph["startup.restart.confirm"]["next"] == ["startup.restart.end"]
+    end = graph["startup.restart.end"]
+    assert end["attach"]["_end"] is True
+    assert not end.get("next") and not end.get("on_error")
+
+    notice = graph["startup.restart.notice"]["recognition"]["param"][
+        "custom_recognition_param"]
+    assert "本次更新需要重启" in notice["expected"]
+    assert all(w not in ("确认", "确定") for w in notice["expected"]), \
+        "提示判据用「确认」会把任意弹窗都算进来，认错的后果是关掉正在跑的游戏"
+    assert notice.get("on_tie") == "abstain"
+
+    click = graph["startup.restart.confirm"]["action"]["param"]["custom_action_param"]
+    assert click["wait_after_ms"] == 0, "点击后进程 1~2s 就退出，不能带停顿"
+
+
+@pytest.mark.skipif(not PIPELINE.is_file(), reason="启动链真源不存在")
 def test_every_node_declares_timing_explicitly():
     """默认值（timeout 20s / delay 200ms / rate_limit 1s）会让链路慢一个数量级，
     所以每个节点都显式写全，防止后续编辑悄悄回落到默认。"""
