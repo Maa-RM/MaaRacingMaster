@@ -45,12 +45,13 @@ tools/pipeline/
 ├── studio.cmd           # 完整工作台入口（mpelb + Studio 均隐藏窗口；必须 ASCII+CRLF）
 ├── mpe.cmd              # MPE 入口（必须 ASCII+CRLF，见文件头 NOTE）
 ├── truth.py             # 真源自洽校验（图闭合/分层红线/几何；CI 同款）
+├── gen_schema.py        # 由 core/bridge_contract.py 渲染两份 custom schema（--check 只校验不写盘）
 ├── studio/
 │   ├── server.py        # 单端口两页服务（回放 + ROI，端口 26530）
 │   ├── replay.py        # v5 会话清单/帧索引读取器
 │   ├── nodes.py         # 节点矩形索引与文本替换写盘 + 校验回滚
 │   └── static/          # 壳页与两个标签（index.html / app.js / style.css）
-├── schema/              # pipeline / custom action / custom recognition JSON Schema 三件套
+├── schema/              # pipeline.schema.json（上游原文快照）+ custom.* 两份生成物；来源与版本锚见该目录 PROVENANCE.md
 ├── guides/              # agent 操作规范（mpe-pipeline-edit.md）
 ├── mpelb_update.py      # 按官方 release 清单安装/更新 dev/mpelb.exe（--check / --update）
 ├── mpelb_update.cmd     # 更新入口（优先 .venv，缺省回退系统 Python 3）
@@ -68,7 +69,7 @@ tools/pipeline/
 
 > **纯锚点形态**：`attach._anchor_only` 的节点必须被引用或声明模块直驱；节点名全城唯一、无命名空间，core/plugin 的分离靠引用方向单向守住。
 >
-> **参数是黑盒，所以键名要机检**：`custom_recognition_param` / `custom_action_param` 对框架不透明，schema 只服务编辑器提示。校验器按「代码实际读取的键」列白名单，多写一个键（拼错、用旧键、把 `rect` 写成 `roi`）就红；未注册的识别器/动作名同样红。`And`/`Or` 的内联子项只认节点形态 `{"recognition": {...}}`——写成 `{"type": ..., "param": ...}` 会被框架当默认节点解析成 `DirectHit` 全屏命中，且不报错。两道检查都走**整棵组合树**（`any_of` 与 `all_of`、任意嵌套深度），v1 平铺形态（`action: "Custom"` + 参数在节点顶层）同样覆盖。另有一道专属闸：`MaaRM_Advance` 节点不许自带 `blocklist`——黑名单真源只有 `core/advance.py` 一处，节点里的旧词表会整体覆盖默认值。
+> **参数是黑盒，所以键名只声明一处、三边机检**：`custom_recognition_param` / `custom_action_param` 对框架不透明（官方把这两个字段定义为 `jsonDefaultObject`，框架原样透传、不解析内部键），参数契约只能由注册方自负。桥参数现在只在 `maaracing_master/core/bridge_contract.py`（桥参数契约表）声明一次：两份 `schema/custom.*.schema.json` 由 `gen_schema.py` 渲染、`truth.py` 的三张参数键白名单由它派生，`tests/test_bridge_contract.py` 再 AST 扫实现类体做**双向**比对（声明了没人读 = 幽灵键、读了没声明 = 漏登记，两边都红），并校验入库 schema 与声明表一致。真源侧仍由校验器按白名单拦「拼错、用旧键、把 `rect` 写成 `roi`」，未注册的识别器/动作名同样红。**别手改 schema**：改键请改声明表后跑 `gen_schema.py`（`--check` 只校验）。`And`/`Or` 的内联子项只认节点形态 `{"recognition": {...}}`——写成 `{"type": ..., "param": ...}` 会被框架当默认节点解析成 `DirectHit` 全屏命中，且不报错。两道检查都走**整棵组合树**（`any_of` 与 `all_of`、任意嵌套深度），v1 平铺形态（`action: "Custom"` + 参数在节点顶层）同样覆盖。另有一道专属闸：`MaaRM_Advance` 节点不许自带 `blocklist`——黑名单真源只有 `core/advance.py` 一处，节点里的旧词表会整体覆盖默认值。
 
 ## 模板件准入登记
 

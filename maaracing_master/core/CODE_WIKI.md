@@ -24,6 +24,7 @@
 | 安全传输（主机白名单、跳转校验、进度/取消/残片清理） | [`core/download.py`](./download.py)（纯搬字节，不含安装/解压语义） |
 | 崩溃层退路（退出类控件回溯到大厅） | [`core/hall_return.py`](./hall_return.py)（§1.24） |
 | 文字块选择（筛序、并列策略） | [`core/text_blocks.py`](./text_blocks.py)：未知页兜底与已知文案定位共用的一份判据，差别只有并列策略（弃权 / 取大框） |
+| 桥参数契约（`custom_*_param` 内部键；schema 与校验器白名单的共同真源） | [`core/bridge_contract.py`](./bridge_contract.py)（§1.26） |
 | MaaFW 对象签名与红线 | [docs/MAAFW_GUIDE.md](../../docs/MAAFW_GUIDE.md) |
 
 ***
@@ -294,7 +295,7 @@
 
 > 归属由命名空间前缀表达、引用方向红线、"引用"的完整口径与协议为何没有命名空间——权威版见 [MAAFW_GUIDE §5.6](../../docs/MAAFW_GUIDE.md#56-真源组织与分层协议没有命名空间分离只能靠引用方向)；决策与状态见 [ADR-0001](../../docs/adr/0001-arch-global-分层靠引用方向不靠目录.md)。
 
-**回归护栏（校验器）与编辑入口**：见 [tools/pipeline/README.md](../../tools/pipeline/README.md)。
+**回归护栏（校验器）与编辑入口**：见 [tools/pipeline/README.md](../../tools/pipeline/README.md)。桥参数的键集合不写在本文件、也不在各 `schema/custom.*.schema.json` 里，唯一真源是 [`bridge_contract.py`](./bridge_contract.py)（§1.26）；本节各桥 docstring 的「节点参数」列表只是导读，与声明表冲突时以声明表为准。
 
 ***
 
@@ -627,6 +628,28 @@ core 自带一份 `resources/achievements.json`，`mod_id` 固定为 `core`（�
 
 **已知边界（脚手架范围，非缺陷）**：多行分页的截断行卡片（无白色标签条）不识别；几何比例（卡顶 = 条顶 − 4.1×条高、计数带 = 条顶以上 30% 图区高）由三张金样标定，`tests/test_core_reward_popup.py` 锁行为——换皮肤导致标签条形态变化时按同口径重标。
 - 引擎会保留插件移除后残留的 `global_id` 进度（**不清洗**）：插件临时不可用与真删除没法区分，清掉就等于误伤。
+
+***
+
+### 1.26 [bridge_contract.py](./bridge_contract.py) — 桥参数契约表（单一声明表）
+
+**项目术语**：这里的「桥」= 我们在 MaaFramework 注册的自定义识别器（`MaaRM_Template` / `MaaRM_Ocr` / `MaaRM_ColorMatch` / `MaaRM_Advance`）与自定义动作（`MaaRM_Click` / `MaaRM_Input` / `MaaRM_Probe`）；「契约表」= 每个桥的参数键集合、类型、必填与文案的**唯一**声明处。
+
+**为什么要有一张表**：`custom_recognition_param` / `custom_action_param` 对框架是不透明 blob——官方 schema 把这两个字段定义成 `jsonDefaultObject`（任意 JSON、无类型约束），框架原样透传、不解析内部键，官方也不提供 custom 片段生成器（只有空槽文件与一份手写示例）。所以「参数里能写哪些键」只能由注册方自负；它一旦与实现漂移，表现就是**校验全绿、真机静默失效**（键被吞掉、日志不报错、屏幕上什么都不发生，issue #99 与 `mode` 幽灵键都是这一类）。
+
+**派生关系（改一处，其余自动跟着变）**：
+
+- `tools/pipeline/gen_schema.py` → 两份编辑器用 `schema/custom.*.schema.json`（`--check` 只校验，不入库手改）；
+- `tools/pipeline/truth.py` 的三张白名单（`RECOGNIZER_PARAM_KEYS` / `ACTION_PARAM_KEYS` / `NESTED_PARAM_KEYS`）——真源节点多写键在 CI 变红；
+- `tests/test_bridge_contract.py` → G1 用 AST 扫 7 个桥类体实际读取的字面量键，与声明表**双向**比对（多读=漏登记、多写=幽灵键，两边都红）；G2 校验入库 schema 就是渲染结果；另有墓碑断言（`mode` / `target` / `guarded_by` 重新出现即红）。
+
+**为什么住 core 而不是 tools**：运行期可读、生产进程不依赖仓库工具目录；本模块**零依赖**（只 `typing`，不 import `maa`/`numpy`/`cv2`、顶层不做 IO），所以 CI 与校验器都能按路径直接加载。注意它只管**契约**，不参与运行期的参数解析或校验——桥类仍各自读参数，本模块不改变任何识别/动作行为。
+
+**改桥参数的流程**：改实现 → 改本表的键（类型/默认/必填/文案）→ 跑 `gen_schema.py` 重生成 → 跑 `truth.py` 与 `tests/test_bridge_contract.py`。
+
+**未做（有意留白）**：运行期参数诊断（对未知键在运行时告警）不在本次范围——它是行为变化，需单独评估噪声契约（整会话去重、DEBUG 级、`MAARM_APP_PARAM_GUARD` 提升级别），不要顺手往桥里加。
+
+**已退役片段的处置（别照抄）**：归档鉴宝宿主 `_archive/treasure/core/nav_kit_v4.py` 的 `MaaRM_Policy` 桥**从未进现役注册表**（现役 7 个桥见上），它的 schema 段已随宿主退场一起删掉——登记表只描述现役宿主真能执行的东西，留着等于把病种放回来。退役用例 `test_navkit_truth.py::test_schema_files_present_and_policy_absent` 由「断言存在」改为「断言不存在」，谁加回来谁先红。归档真源里另有 5 处 `arbitration.margin` / `round_from_template`（退役检测器私有），**未动**，作为独立验收项另做。
 
 ## 2. 模块依赖与持有关系
 
