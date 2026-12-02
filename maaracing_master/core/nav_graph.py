@@ -1600,8 +1600,9 @@ class NavGraph:
                 # 与 deadline 是两种诊断：这条说明「画面冻住且认不出东西」，
                 # 而不是「慢但一直在动」。日志里带秒数，便于对补丁日/长装载判断。
                 self._outcome = "stalled"
+                window = f" {float(stall_s):.0f}s" if stall_s is not None else ""
                 self._log(f"[跳转图] 无进展 {stall_age:.0f}s"
-                          f"（画面未更新且无节点命中，窗口 {float(stall_s):.0f}s），"
+                          f"（画面未更新且无节点命中，窗口{window}），"
                           "停止导航", "ERROR")
                 return False
             ok = bool(job.succeeded)
