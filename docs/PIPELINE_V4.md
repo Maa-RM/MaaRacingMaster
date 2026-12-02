@@ -289,8 +289,6 @@ CI 闸门 = `tools/pipeline/truth.py`（纯标准库），主入口四组硬约�
 
   2. `max_occlusion` 阈值用录屏回放调一轮（逐节点标定，与第 1 件互为因果）。
 
-  3. 各页面 `_park` 驻留点标定（Studio 画布可视化标点）。
-
   - 验收：录屏回放对拍"改前/改后"逐节点命中差异清单（谁从放行变拒绝、拒绝得对不对）；
     `truth` 与 `pytest` 全绿；差异清单归档 `tools/experiments/`。
 
