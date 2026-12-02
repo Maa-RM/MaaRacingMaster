@@ -14,6 +14,7 @@
 | [PIPELINE_V4.md](./PIPELINE_V4.md) | §1 = L1；§0、§9–§12 = L4 | 版本宪法（最高规则）+ v4 规格 + 迁移史 |
 | [SELF_CHECK.md](./SELF_CHECK.md) | L3 | 环境与启动的分步验收清单 |
 | [adr/](./adr/README.md) | L1 | 架构决策与状态（准入条件、状态机见其 README） |
+| [review/](./review/README.md) | L4 | 评审意见与复算证据台账（一轮一份，只作过程依据，不作技术事实） |
 | [announcement.md](./announcement.md) | L1 | 公告通知卡规范 |
 | [latest_release.json](./latest_release.json) | L0 | 版本标记投放数据（客户端更新源之一；顶层是「最新发布」，`channels` 按稳定/预发布分发；字段口径见 `core/remote_meta.py` `parse_release`） |
 | [update_log.md](./update_log.md) | L4 | 面向玩家的更新说明（Release 正文由此抽取） |

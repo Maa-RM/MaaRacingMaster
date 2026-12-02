@@ -40,8 +40,11 @@ def test_startup_advance_is_gated() -> None:
     assert "startup.advance" not in nxt, "未知页 OCR 不能直接挂在汇聚节点每轮候选里"
     gate = graph["startup.advance.gate"]
     # 兜底未命中必须能回到汇聚节点：只写 advance 一条会让门等超时后把整张图带死。
-    # 返回箭头排在文字识别之后：OCR 认不出图形，但文字按钮更精准，先试它不让既有兜底降级。
-    assert gate["next"] == ["startup.advance", "startup.popup.exit", "startup.boot"]
+    # 重启提示排第一：它可能正是在门那 1.2 秒延时里才弹出来，先查 advance 就会被
+    # 「确认」白名单点掉，进程退出后无人重拉。返回箭头排在文字识别之后：OCR 认不出
+    # 图形，但文字按钮更精准，先试它不让既有兜底降级。
+    assert gate["next"] == [
+        "startup.restart.confirm", "startup.advance", "startup.popup.exit", "startup.boot"]
     assert gate["on_error"] == ["startup.boot"]
 
 

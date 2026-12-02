@@ -13,7 +13,7 @@
             "startup.popup.continue",
             "startup.popup.close_x",
             "startup.login.engine_start",
-            "startup.restart.notice",
+            "startup.restart.confirm",
             "startup.hall.confirm.1",
             "startup.hall.idle",
             "startup.advance.gate"
@@ -426,7 +426,7 @@
             "startup.popup.continue",
             "startup.popup.close_x",
             "startup.login.engine_start",
-            "startup.restart.notice",
+            "startup.restart.confirm",
             "startup.hall.confirm.2"
         ],
         "on_error": ["startup.boot"],
@@ -497,7 +497,7 @@
         },
         "recognition": {"type": "DirectHit", "param": {}},
         "action": {"type": "DoNothing", "param": {}},
-        "next": ["startup.advance", "startup.popup.exit", "startup.boot"],
+        "next": ["startup.restart.confirm", "startup.advance", "startup.popup.exit", "startup.boot"],
         "on_error": ["startup.boot"],
         "pre_delay": 0,
         "post_delay": 1200,
@@ -535,9 +535,10 @@
         "timeout": 2500,
         "rate_limit": 0
     },
-    "startup.restart.notice": {
+    "startup.spec.restart_text": {
         "attach": {
-            "_label": "补丁日的计划内重启提示（真机一帧）：客户端合并完补丁包后弹「本次更新需要重启游戏，请重新启动。」，点「确认」等于结束进程。必须先于文字兜底认出它——兜底会把「确认」当普通推进按钮点掉，进程退出后 1s 采集中断、2s 被判基础设施故障。判据用整句（不是「确认」），安全阀是「认错就会关掉正在跑的游戏」"
+            "_anchor_only": true,
+            "_label": "重启提示正文规格（唯一真源）：整句「本次更新需要重启」，不是「确认」——认错会把正在跑的游戏关掉。对话框贴右边缘、右侧常被裁，ROI 按真机读数收紧"
         },
         "recognition": {
             "type": "Custom",
@@ -551,16 +552,15 @@
             }
         },
         "action": {"type": "DoNothing", "param": {}},
-        "next": ["startup.restart.confirm"],
-        "on_error": ["startup.boot"],
         "pre_delay": 0,
         "post_delay": 0,
-        "timeout": 500,
+        "timeout": 200,
         "rate_limit": 0
     },
-    "startup.restart.confirm": {
+    "startup.spec.restart_button": {
         "attach": {
-            "_label": "重启提示的「确认」：判据只看紧贴提示下方那一带。上一节点刚命中同一屏（间隔为 0），所以「确认」不会认成任意弹窗的确认；点击后不等任何停顿（wait_after_ms=0），点完立刻收图"
+            "_anchor_only": true,
+            "_label": "重启提示按钮规格（唯一真源）：提示下方那一条里的「确认」。只判不点，由确认节点按名引用并取它的框落点"
         },
         "recognition": {
             "type": "Custom",
@@ -573,6 +573,24 @@
                 }
             }
         },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "startup.restart.confirm": {
+        "attach": {
+            "_end": true,
+            "_label": "补丁日的计划内重启：同一帧同时认到正文与按钮才点「确认」，box_index=1 取按钮框。点完本节点即图的终点（没有 next、不设 post_delay）——框架点完不再取帧，进程 1~2s 内退出不会被判成采集断开；run 按 terminals 把它映射成 restart_pending，由启动步骤衔接重拉"
+        },
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["startup.spec.restart_text", "startup.spec.restart_button"],
+                "box_index": 1
+            }
+        },
         "action": {
             "type": "Custom",
             "param": {
@@ -580,23 +598,9 @@
                 "custom_action_param": {"wait_after_ms": 0}
             }
         },
-        "next": ["startup.restart.end"],
-        "on_error": ["startup.boot"],
         "pre_delay": 0,
         "post_delay": 0,
         "timeout": 500,
-        "rate_limit": 0
-    },
-    "startup.restart.end": {
-        "attach": {
-            "_end": true,
-            "_label": "计划内重启的终点：点完「确认」图在这里正常结束（run 按 terminals 映射成 restart_pending，由启动步骤衔接重拉，不是「到大厅」）。刻意不设 post_delay——进程 1s 内就退出，多停一步反而撞上采集断开"
-        },
-        "recognition": {"type": "DirectHit", "param": {}},
-        "action": {"type": "DoNothing", "param": {}},
-        "pre_delay": 0,
-        "post_delay": 0,
-        "timeout": 0,
         "rate_limit": 0
     },
     "startup.done": {

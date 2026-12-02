@@ -85,7 +85,24 @@ def test_unsettled_graph_blocks_replacement(fake_graphs):
     assert app._teardown_quarantine == [g1]
 
 
-def test_relink_stops_dead_capture_then_reconnects():
+def test_unsettled_swap_keeps_host_resources_and_locks_session(fake_graphs):
+    """换图收不干净时，会话必须锁死：既不再建图，也不把宿主资源还给控制器。
+
+    历史上 `_retire_graph` 摘掉引用后只把旧图塞进隔离区；`close()` 见 `_graph`
+    为空就以为干净，照样 release——原生 worker 还在跑，随后销毁句柄会崩。
+    """
+    app = _App()
+    session = ctl.StepSession(app, {"game_link", "wgc_capture"})
+    assert session.start() is True
+    g1 = session.graph("pipeline.json", "image")
+    g1.settled = False
+    with pytest.raises(RuntimeError, match="未收摊"):
+        session.graph("pipeline.json", "image")
+    assert session.close() is False, "旧图没退，这次会话就不能算收尾完成"
+    assert "release" not in app.events, "worker 还活着时不许还宿主资源"
+    assert session.close() is False, "幂等也不能把失败改口成成功"
+    with pytest.raises(RuntimeError, match="未收摊"):
+        session.graph("pipeline.json", "image")  # 锁死后不能再建第二张图
     app = _App()
     session = ctl.StepSession(app, {"game_link", "wgc_capture"})
     assert session.relink() is True

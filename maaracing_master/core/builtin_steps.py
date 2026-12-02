@@ -35,9 +35,9 @@ STARTUP_PIPELINE = _CORE_RES_DIR / "startup" / "pipeline.json"
 STARTUP_IMAGE_DIR = _CORE_RES_DIR / "startup" / "image"
 STARTUP_ENTRY = "startup.boot"
 STARTUP_DONE = "startup.done"
-# 补丁日首启的「计划内重启」终点：点掉重启提示后图收在这里，由步骤接续重拉，
-# 不是「到大厅」的终点（图上仍标 _end，含义是「本图就这么正常结束」）。
-STARTUP_RESTART = "startup.restart.end"
+# 补丁日首启的「计划内重启」终点：认出提示并点「确认」的节点自己就是图的终点，
+# 由步骤接续重拉，不是「到大厅」的终点（图上标 _end，含义是「本图就这么正常结束」）。
+STARTUP_RESTART = "startup.restart.confirm"
 
 
 class BuiltinStep:
@@ -325,36 +325,61 @@ class LaunchGameStep(BuiltinStep):
         return "check_failed"
 
     def _launch_and_wait(self, cfg: dict, exe: Path, timeout_s: float,
-                         stop_event, log) -> int:
+                         stop_event, log, deadline_at: float | None = None) -> int:
         """直启主程序并等窗口；超时改走官方启动器再等一轮。返回 hwnd（0 = 没拿到）。
 
         启动器已在运行时不再拉第二份（单实例，新进程不写日志也不出主窗口）：
         提示玩家在其中点「启动游戏」，本步骤继续等窗口。
+
+        `deadline_at`：本段可用的绝对截止时间（补丁日第二程传整轮预算）。直启与
+        启动器回退**共用这一份**，每次动作前先看停止信号与剩余预算——否则两段各
+        等满 timeout_s，补丁日的硬上限会被这一段悄悄翻倍突破。
         """
+        if deadline_at is None:
+            deadline_at = time.monotonic() + max(1.0, float(timeout_s))
+
+        def _remaining() -> float:
+            return max(0.0, deadline_at - time.monotonic())
+
+        if stop_event is not None and stop_event.is_set():
+            log("已停止，不再拉起游戏", "WARNING")
+            return 0
+        if _remaining() <= 0:
+            log("预算已用尽，不再拉起游戏（本轮按失败收）", "ERROR")
+            return 0
         args = _split_args(str(cfg.get("args") or ""))
         try:
             proc = game_process.spawn(exe, args)
         except OSError as exc:
             log(f"启动失败: {exc}", "ERROR")
             return 0
-        log(f"已拉起 {exe.name} (pid={proc.pid})，等待游戏窗口（最长 {timeout_s:.0f}s）…")
+        wait_s = min(float(timeout_s), _remaining())
+        log(f"已拉起 {exe.name} (pid={proc.pid})，等待游戏窗口（最长 {wait_s:.0f}s）…")
 
-        hwnd = game_process.wait_for_window(exe.name, timeout_s, stop_event)
-        if not hwnd:
-            # 直启失败重试一跳：启动器要求管理员权限，裸 Popen 会 740（实测），
-            # 走 spawn_launcher 的提权路径；闸门已经查过更新时这里多半只是兜底
-            launcher = game_process.detect_launcher_exe()
-            if launcher is None:
-                log("未找到官方启动器，无法回退", "WARNING")
+        hwnd = game_process.wait_for_window(exe.name, wait_s, stop_event)
+        if hwnd:
+            return hwnd
+        if stop_event is not None and stop_event.is_set():
+            log("已停止，不再回退到启动器", "WARNING")
+            return 0
+        if _remaining() <= 0:
+            log("等窗口用尽本轮预算，不再回退到启动器", "ERROR")
+            return 0
+        # 直启失败重试一跳：启动器要求管理员权限，裸 Popen 会 740（实测），
+        # 走 spawn_launcher 的提权路径；闸门已经查过更新时这里多半只是兜底
+        launcher = game_process.detect_launcher_exe()
+        if launcher is None:
+            log("未找到官方启动器，无法回退", "WARNING")
+        else:
+            if game_process.game_running(launcher.name):
+                log("官方启动器已在运行，不再拉第二份：请在其中点「启动游戏」，"
+                    "本步骤继续等窗口", "WARNING")
             else:
-                if game_process.game_running(launcher.name):
-                    log("官方启动器已在运行，不再拉第二份：请在其中点「启动游戏」，"
-                        "本步骤继续等窗口", "WARNING")
-                else:
-                    log(f"等窗口超时，改走官方启动器（会先做版本校验与更新）: {launcher}")
-                    if not game_process.spawn_launcher(launcher):
-                        log("启动器拉起失败（管理员授权被拒？）", "ERROR")
-                hwnd = game_process.wait_for_window(exe.name, timeout_s, stop_event)
+                log(f"等窗口超时，改走官方启动器（会先做版本校验与更新）: {launcher}")
+                if not game_process.spawn_launcher(launcher):
+                    log("启动器拉起失败（管理员授权被拒？）", "ERROR")
+            wait_s = min(float(timeout_s), _remaining())
+            hwnd = game_process.wait_for_window(exe.name, wait_s, stop_event)
         return hwnd
 
     def _enter_hall(self, session, timeout_s: float, stop_event, log, *,
@@ -451,30 +476,39 @@ class LaunchGameStep(BuiltinStep):
                 "ERROR")
             self.last_outcome = "failed"
             return False
-        deadline = time.monotonic() + self._RESTART_EXIT_WAIT_S
+        if stop_event is not None and stop_event.is_set():
+            log("已停止：不再衔接重启", "WARNING")
+            self.last_outcome = "stopped"
+            return False
+        if time.monotonic() >= deadline_at:
+            log("本轮预算已用尽，不再衔接重启；请手动启动游戏后重跑", "ERROR")
+            self.last_outcome = "failed"
+            return False
+        # 等旧进程退出也吃同一份预算：它不能把整轮截止时间往后推。
+        exit_deadline = min(time.monotonic() + self._RESTART_EXIT_WAIT_S, deadline_at)
         while game_process.game_running(exe.name):
             if stop_event is not None and stop_event.is_set():
                 log("已停止：放弃重启衔接，游戏留给它自己退出", "WARNING")
                 self.last_outcome = "stopped"
                 return False
-            if time.monotonic() >= deadline:
-                log(f"{self._RESTART_EXIT_WAIT_S:.0f}s 内旧进程未退出，放弃自动衔接；"
-                    "请手动启动游戏后重跑", "ERROR")
+            if time.monotonic() >= exit_deadline:
+                log(f"等旧进程退出用尽时限（{self._RESTART_EXIT_WAIT_S:.0f}s 或本轮预算），"
+                    "放弃自动衔接；请手动启动游戏后重跑", "ERROR")
                 self.last_outcome = "failed"
                 return False
             time.sleep(0.5)
         log("旧进程已退出，重新拉起游戏…")
         # 旧句柄随进程一起失效：不清掉，连接层会拿它做「句柄仍有效」的短路判断。
         self.app.forget_window()
-        # 重拉也要落在同一份预算里：否则补丁日的硬上限会被「等窗口」这一段突破。
-        wait_s = max(1.0, min(timeout_s, deadline_at - time.monotonic()))
-        hwnd = self._launch_and_wait(cfg, exe, wait_s, stop_event, log)
+        # 重拉与启动器回退共用同一份预算（见 _launch_and_wait）。
+        hwnd = self._launch_and_wait(cfg, exe, timeout_s, stop_event, log,
+                                     deadline_at=deadline_at)
         if stop_event is not None and stop_event.is_set():
             log("已停止，放弃等待重启后的游戏窗口", "WARNING")
             self.last_outcome = "stopped"
             return False
         if not hwnd:
-            log(f"{wait_s:.0f}s 内未等到重启后的游戏窗口；{_diagnose(exe)}", "ERROR")
+            log(f"未等到重启后的游戏窗口；{_diagnose(exe)}", "ERROR")
             self.last_outcome = "failed"
             return False
         self.app.adopt_window(hwnd)

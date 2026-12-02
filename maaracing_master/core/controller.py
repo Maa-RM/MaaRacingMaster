@@ -92,6 +92,7 @@ class StepSession:
         self.needs = frozenset(needs)
         self._grp = grp
         self._graph = None
+        self._graph_unsettled = False  # 换图/收尾一旦收不干净就锁死：不再建图、不还宿主资源
         self._touched = False  # 是否动过宿主资源（含半初始化）
         self._closed = False
 
@@ -143,6 +144,8 @@ class StepSession:
         """
         from maaracing_master.core.nav_graph import NavGraph
 
+        if self._graph_unsettled:
+            raise RuntimeError("上一张导航图未收摊，拒绝在同一会话里再建一张")
         if self._graph is not None and not self._retire_graph():
             raise RuntimeError("上一张导航图未收摊，拒绝在同一会话里再建一张")
         g = NavGraph(self._app.ctx)
@@ -152,7 +155,9 @@ class StepSession:
         return g
 
     def _retire_graph(self) -> bool:
-        """把当前图收摊并摘掉引用；返回 False = 未收摊（已塞进隔离区）。"""
+        """把当前图收摊并摘掉引用；返回 False = 未收摊（已塞进隔离区并锁死会话）。"""
+        if self._graph_unsettled:
+            return False
         graph, self._graph = self._graph, None
         if graph is None:
             return True
@@ -162,14 +167,18 @@ class StepSession:
             _clog(self._grp, f"导航图收尾异常，按未收摊处理: {exc!r}", "ERROR")
             settled = False
         if not settled:
-            # 未收摊的图隔离持有到进程结束：丢引用 = 交给 GC 不定时析构原生句柄
+            # 未收摊的图隔离持有到进程结束：丢引用 = 交给 GC 不定时析构原生句柄。
+            # 同时锁死会话：换图时已摘掉引用，若只隔离不记状态，`close()` 会以为
+            # 没有图、照常还掉宿主资源——原生 worker 还活着就销毁句柄会崩。
+            self._graph_unsettled = True
             self._app._teardown_quarantine.append(graph)
         return settled
 
     def close(self) -> bool:
         """回收（幂等、不抛）。返回 False = 框架未收摊：此时既不复用也不释放宿主资源。"""
         if self._closed:
-            return True
+            # 收尾失败过的会话不许在第二次调用时假装成功：状态锁在 `_graph_unsettled`。
+            return not self._graph_unsettled
         self._closed = True
         if not self._retire_graph():
             return False

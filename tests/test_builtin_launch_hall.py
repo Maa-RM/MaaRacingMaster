@@ -367,22 +367,94 @@ def test_restart_relaunch_waits_within_same_budget(monkeypatch):
 
     否则硬上限会被这一段悄悄突破，900s 只是纸面数字。
     """
+    clock = [100.0]
+    monkeypatch.setattr(bs.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(bs.game_process, "game_running", lambda name: False)
+    monkeypatch.setattr(bs.game_process, "spawn",
+                        lambda exe, args: types.SimpleNamespace(pid=1))
     waits: list = []
-    monkeypatch.setattr(bs.LaunchGameStep, "_launch_and_wait",
-                        lambda self, cfg, exe, timeout_s, stop, log:
-                        waits.append(timeout_s) or 2222)
+
+    def _wait(name, timeout, stop):
+        waits.append(timeout)
+        return 2222
+
+    monkeypatch.setattr(bs.game_process, "wait_for_window", _wait)
     app = _App()
     step = bs.LaunchGameStep(app)
     session = _ScriptedSession([(True, "reached")])
     logs: list = []
     ok = step._restart_and_reenter(
         session, 300.0, None, lambda m, lv="INFO": logs.append((lv, m)),
-        cfg={}, exe=Path("g112-Win64-Shipping.exe"),
-        deadline_at=time.monotonic() + 5.0)
+        cfg={}, exe=Path("g112-Win64-Shipping.exe"), deadline_at=105.0)
     assert ok is True and step.last_outcome == "completed"
-    assert waits and waits[0] <= 5.0
+    assert waits == [5.0], "等窗口要按剩余预算截断，不能拿整段 300s"
     assert app.adopted == [2222] and session.relinked == 1
+
+
+def test_relaunch_fallback_shares_one_deadline(monkeypatch):
+    """剩 5s 时直启等 5s 就用完了：不许再拉启动器、也不许再等第二个 5s。"""
+    clock = [100.0]
+    monkeypatch.setattr(bs.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(bs.game_process, "spawn",
+                        lambda exe, args: types.SimpleNamespace(pid=1))
+    waits: list = []
+
+    def _wait(name, timeout, stop):
+        waits.append(timeout)
+        clock[0] += timeout   # 等满就用掉预算
+        return 0
+
+    monkeypatch.setattr(bs.game_process, "wait_for_window", _wait)
+    spawned_launcher: list = []
+    monkeypatch.setattr(bs.game_process, "detect_launcher_exe", lambda: Path("Launcher.exe"))
+    monkeypatch.setattr(bs.game_process, "game_running", lambda name: False)
+    monkeypatch.setattr(bs.game_process, "spawn_launcher",
+                        lambda exe: spawned_launcher.append(exe.name) or True)
+
+    step = bs.LaunchGameStep(_App())
+    hwnd = step._launch_and_wait({}, Path("g112-Win64-Shipping.exe"), 300, None,
+                                 lambda m, lv="INFO": None, deadline_at=105.0)
+    assert hwnd == 0
+    assert waits == [5.0], "回退那一段没有预算了，不该再等"
+    assert spawned_launcher == [], "预算用尽后不许再产生拉起动作"
+
+
+def test_stop_signal_prevents_spawn(monkeypatch):
+    """停止已置位：一个拉起动作都不许发生（重启衔接里这条最容易被漏掉）。"""
+    spawned: list = []
+    monkeypatch.setattr(bs.game_process, "spawn",
+                        lambda exe, args: spawned.append(exe.name) or types.SimpleNamespace(pid=1))
+    stop = threading.Event()
+    stop.set()
+    step = bs.LaunchGameStep(_App())
+    hwnd = step._launch_and_wait({}, Path("g112-Win64-Shipping.exe"), 5, stop,
+                                 lambda m, lv="INFO": None)
+    assert hwnd == 0 and spawned == []
+
+
+def test_restart_before_relaunch_respects_budget_and_stop(monkeypatch):
+    """衔接还没开始就超预算/被叫停：不拉起、不接续，直接按对应结局收。"""
+    spawned: list = []
+    monkeypatch.setattr(bs.game_process, "game_running", lambda name: False)
+    monkeypatch.setattr(bs.game_process, "spawn",
+                        lambda exe, args: spawned.append(1) or types.SimpleNamespace(pid=1))
+    step = bs.LaunchGameStep(_App())
+    session = _ScriptedSession([(True, "reached")])
+    log = lambda m, lv="INFO": None  # noqa: E731
+
+    ok = step._restart_and_reenter(session, 300.0, None, log, cfg={},
+                                   exe=Path("g112-Win64-Shipping.exe"),
+                                   deadline_at=time.monotonic() - 1.0)
+    assert ok is False and step.last_outcome == "failed"
+    assert spawned == [], "预算已过，不许再拉起"
+
+    stop = threading.Event()
+    stop.set()
+    ok = step._restart_and_reenter(session, 300.0, stop, log, cfg={},
+                                   exe=Path("g112-Win64-Shipping.exe"),
+                                   deadline_at=time.monotonic() + 30.0)
+    assert ok is False and step.last_outcome == "stopped"
+    assert spawned == []
 
 
 def test_second_restart_request_is_refused(monkeypatch):
