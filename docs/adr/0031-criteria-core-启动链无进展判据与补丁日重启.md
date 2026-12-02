@@ -54,5 +54,6 @@
   - 节点无 `next` 时任务在该节点动作后结束 —— 同上「流程」一节
   - 锁版 Win32 的 `StartApp`/`StopApp` 仍是空实现，进程与采集生命周期只能留在宿主 —— <https://github.com/MaaXYZ/MaaFramework/blob/v5.12.3/source/MaaWin32ControlUnit/Manager/Win32ControlUnitMgr.cpp>
 - **真机时间线（补丁日 12:08 轮，`MaaRM_*.log` 与游戏侧日志）**：找到窗口 → 客户端合并补丁（705 帧、169 秒）→ 弹重启提示 → 被 `startup.advance` 点掉 → 1 秒后「WGC 捕获窗口已关闭」→ 判基础设施故障；首段自等窗起 265 秒，剩 33 秒。同日人工把启动器更新到 1.0.53 后重跑，进大厅 91 秒。
+- **平常日真机冒烟（同日 21:33 轮，改动后）**：拉起启动器到进大厅 69 秒（等窗 23 秒、进厅 45 秒），无 `stalled`、无 `restart_pending`、无 `window_closed`；跑图期间帧龄告警峰值为 2.0 秒，远低于 30 秒窗口。同轮车队经营模块随后照常收菜。一条既有告警：启动器关闭因权限不足失败，窗口留在桌面上（与本决策无关，历史行为）。
 - **提示判据真机读数**（1280×720，生产识别路径）：整句与「确认」在紧/宽两种 ROI 下均完整读出，同帧可读；对话框贴右边缘、右侧被裁，**仅一帧样本**，换分辨率/DPI 需重新量 ROI。
 - **机检**：`tests/test_startup_truth.py`（同帧判据、兜底门前置、点击即终点）、`tests/test_builtin_launch_hall.py`（重启衔接、三段预算、二次重启拒绝、意外关闭、预算内回退）、`tests/test_nav_graph_fatal.py`（多终点 / stalled / 心跳）、`tests/test_step_session_restart_link.py`（换图收摊与资源锁定）、`tests/test_launcher_check_judgement.py`（拉起前游标）。
