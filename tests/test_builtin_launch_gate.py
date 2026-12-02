@@ -8,6 +8,8 @@
   已在运行 → 先关再重拉刷新日志，版本检查照常做；
   无需更新 → 关启动器、直启；
   需要更新 + 开关关 → 不拉游戏、留启动器页面，结局 needs_update；
+  启动器自身过旧 → 不拉游戏、留页面，结局 launcher_update（重试没用，只能更新启动器）；
+  补丁清单取不到（网络/服务端）→ 留页面，按失败收，提示稍后重试；
   需要更新 + 开关开 → 出窗后代点、等装好、关启动器、直启；
   启动器自行拉起游戏（updated_game）→ 接管现有窗口，不起第二份；
   检查超时 / 代点失败 / 补丁超时 → 留启动器页面，按失败收（壳侧发通知）。
@@ -223,6 +225,36 @@ def test_check_timeout_is_failure_not_clean_stop(gate_on, monkeypatch):
     assert ok is False and step.last_outcome == "failed"
     assert gate_on["closed"] == 0                  # 启动器可能正出窗，不硬关
     assert any(lv == "ERROR" and "版本检查未按期出结果" in m for lv, m in logs)
+
+
+def test_launcher_self_update_is_its_own_outcome(gate_on, monkeypatch):
+    """启动器自身版本过旧：它根本不会产出补丁清单，等多久都没用。
+
+    这不是「检查超时」，也不是「游戏需要更新」——动作是点启动器自己的更新按钮，
+    所以留页面、不直启过期版本、结局单独一条（壳侧据此给不同文案）。
+    """
+    monkeypatch.setattr(gp, "wait_launcher_check",
+                        lambda stop_event, timeout_s: {
+                            "kind": "launcher_self_update",
+                            "remote": "1.0.53", "local": "1.0.52"})
+    ok, step, logs, _app = _run()
+    assert ok is False and step.last_outcome == "launcher_update"
+    assert gate_on["launcher_pids"] == ["Launcher.exe"]
+    assert gate_on["game_pids"] == []          # 不直启过期版本
+    assert gate_on["closed"] == 0              # 启动器页面留给人工
+    assert gate_on["clicked"] == []
+    assert any(lv == "WARNING" and "启动器自身需要更新" in m for lv, m in logs)
+    assert any("1.0.52 → 1.0.53" in m for _lv, m in logs)
+
+
+def test_patch_list_unavailable_is_failure_with_network_text(gate_on, monkeypatch):
+    """补丁清单取不到（网络/服务端）与「启动器过旧」必须给不同文案：这条可重试。"""
+    monkeypatch.setattr(gp, "wait_launcher_check",
+                        lambda stop_event, timeout_s: {"kind": "patch_list_failed"})
+    ok, step, logs, _app = _run()
+    assert ok is False and step.last_outcome == "failed"
+    assert any(lv == "ERROR" and "补丁清单取不到" in m for lv, m in logs)
+    assert not any("启动器自身需要更新" in m for _lv, m in logs)
 
 
 def test_patch_timeout_is_failure(gate_on):

@@ -20,6 +20,7 @@ import ctypes
 import ctypes.wintypes as wt
 import hashlib
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -291,6 +292,15 @@ _WM_LBUTTONDOWN = 0x0201
 _WM_LBUTTONUP = 0x0202
 _MK_LBUTTON = 0x0001
 _FINAL_CONFIG_MARK = "Final download config"
+# 启动器版本检查的三种结论行（互斥，只有日志能区分；窗口外观不足以判断）：
+#   正常/待更新 → `Final download config:` 的下一行 JSON（update_list 空=可直启）
+#   启动器自身过旧 → `Launcher version, remote: R, local: L`（R≠L）后紧跟
+#                    `set launcher state: LaunchStateEnum.UpdateLauncher`
+#   清单取不到   → `get patch list exception`（网络/服务端）
+_LAUNCHER_VERSION_MARK = "Launcher version, remote:"
+_SELF_UPDATE_STATE_MARK = "LaunchStateEnum.UpdateLauncher"
+_PATCH_LIST_EXCEPTION_MARK = "get patch list exception"
+_VERSION_RE = re.compile(r"remote:\s*([0-9][0-9.]*)\s*,\s*local:\s*([0-9][0-9.]*)")
 
 
 def launcher_log_path() -> Path:
@@ -480,24 +490,49 @@ def _parse_final_download_config(lines: list[str]) -> dict | None:
 
 
 def wait_launcher_check(stop_event=None, timeout_s: float = 20.0) -> dict | None:
-    """跟随启动器日志等版本比对结论落地。
+    """跟随启动器日志等版本检查结论落地，并按**结论种类**分开返回。
 
-    返回 {'update_needed': bool, 'size': int, 'files': int}；超时或被停止返回
-    None（调用方用 stop_event 区分两者）。只采本轮会话的日志行。
+    三种结论互斥，且只有启动器日志能区分（截图、窗口标题、按钮外观都不够）：
+      {"kind": "patch_list", "update_needed": bool, "size": int, "files": int}
+          —— 拿到补丁清单（`Final download config:` 的下一行 JSON）
+      {"kind": "launcher_self_update", "remote": str, "local": str}
+          —— 启动器**自身**版本过旧（进了 `LaunchStateEnum.UpdateLauncher`）：
+             这条路径不会产出补丁清单，等再久也没有结论，必须让人点启动器
+             自己的更新按钮
+      {"kind": "patch_list_failed"}
+          —— 补丁清单取不到（`get patch list exception`，网络/服务端）：等满窗口
+             仍无清单才收；期间清单补上仍按 patch_list 正常返回
+
+    超时或被停止返回 None（调用方用 stop_event 区分两者）。只采本轮会话的日志行。
     """
     tail = _LauncherLogTail()
     deadline = time.monotonic() + max(1.0, float(timeout_s))
     captured: list[str] = []
+    versions: tuple[str, str] = ("", "")
+    list_failed = False
     while time.monotonic() < deadline:
         if stop_event is not None and stop_event.is_set():
             return None
-        captured.extend(tail.poll())
+        for line in tail.poll():
+            captured.append(line)
+            if _LAUNCHER_VERSION_MARK in line:
+                m = _VERSION_RE.search(line)
+                if m:
+                    versions = (m.group(1), m.group(2))
+            elif _SELF_UPDATE_STATE_MARK in line:
+                # 已进自更新状态：本窗口内不会再产出补丁清单，早退交人工
+                return {"kind": "launcher_self_update",
+                        "remote": versions[0], "local": versions[1]}
+            elif _PATCH_LIST_EXCEPTION_MARK in line:
+                list_failed = True
         config = _parse_final_download_config(captured)
         if config is not None:
             files = list(config.get("update_list") or [])
-            return {"update_needed": bool(files),
+            return {"kind": "patch_list", "update_needed": bool(files),
                     "size": int(config.get("size") or 0), "files": len(files)}
         time.sleep(0.25)
+    if list_failed:
+        return {"kind": "patch_list_failed"}
     return None
 
 
