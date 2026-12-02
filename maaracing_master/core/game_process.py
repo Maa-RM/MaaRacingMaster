@@ -489,7 +489,17 @@ def _parse_final_download_config(lines: list[str]) -> dict | None:
     return None
 
 
-def wait_launcher_check(stop_event=None, timeout_s: float = 20.0) -> dict | None:
+def launcher_log_cursor() -> _LauncherLogTail:
+    """在**拉起启动器之前**取日志游标：只采这之后写下的行。
+
+    启动器可能在 `spawn_launcher` 返回前就写完了版本行与状态行（自更新路径尤其快）。
+    游标晚建立就会把这些行当旧日志丢掉，检查只能白等到窗口结束。
+    """
+    return _LauncherLogTail()
+
+
+def wait_launcher_check(stop_event=None, timeout_s: float = 20.0,
+                        cursor: _LauncherLogTail | None = None) -> dict | None:
     """跟随启动器日志等版本检查结论落地，并按**结论种类**分开返回。
 
     三种结论互斥，且只有启动器日志能区分（截图、窗口标题、按钮外观都不够）：
@@ -503,9 +513,11 @@ def wait_launcher_check(stop_event=None, timeout_s: float = 20.0) -> dict | None
           —— 补丁清单取不到（`get patch list exception`，网络/服务端）：等满窗口
              仍无清单才收；期间清单补上仍按 patch_list 正常返回
 
-    超时或被停止返回 None（调用方用 stop_event 区分两者）。只采本轮会话的日志行。
+    超时或被停止返回 None（调用方用 stop_event 区分两者）。只采本轮会话的日志行：
+    `cursor` 由调用方在拉起启动器前取（见 `launcher_log_cursor`），不传则在调用时刻
+    取——那样会漏掉拉起函数返回前写下的行。
     """
-    tail = _LauncherLogTail()
+    tail = cursor if cursor is not None else _LauncherLogTail()
     deadline = time.monotonic() + max(1.0, float(timeout_s))
     captured: list[str] = []
     versions: tuple[str, str] = ("", "")

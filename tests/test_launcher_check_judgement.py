@@ -106,6 +106,29 @@ def test_exception_then_config_is_still_normal(monkeypatch, tmp_path):
     assert result["kind"] == "patch_list" and result["files"] == 0
 
 
+def test_cursor_taken_before_spawn_catches_early_lines(monkeypatch, tmp_path):
+    """启动器在拉起函数返回前就写完结论，也必须算本轮的。
+
+    游标在拉起之后才建立的话，这几行会被当成旧日志丢掉，检查只能白等满窗口——
+    #112 的「自更新仍报超时」正是这个时序缺口。
+    """
+    path = tmp_path / "Log.txt"
+    path.write_text(_SEED, encoding="utf-8")
+    monkeypatch.setattr(gp, "launcher_log_path", lambda: path)
+
+    cursor = gp.launcher_log_cursor()  # 拉起之前取游标
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write("[2026-12-02 11:32:33]: Launcher version, remote: 1.0.53, local: 1.0.52\n"
+                 "[2026-12-02 11:32:35]: set launcher state: LaunchStateEnum.UpdateLauncher\n")
+
+    t0 = time.monotonic()
+    result = gp.wait_launcher_check(None, timeout_s=1.0, cursor=cursor)
+    elapsed = time.monotonic() - t0
+    assert result == {"kind": "launcher_self_update",
+                      "remote": "1.0.53", "local": "1.0.52"}
+    assert elapsed < 0.6, "结论已在拉起期间写完，不该再等满窗口"
+
+
 def test_only_lines_written_after_spawn_count(monkeypatch, tmp_path):
     """上一场会话留下的「自更新」与「清单」都不参与本轮判定。
 

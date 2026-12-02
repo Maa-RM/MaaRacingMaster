@@ -90,7 +90,9 @@ def gate_on(monkeypatch, tmp_path, no_ambient_game_window):
     monkeypatch.setattr(gp, "close_launcher", lambda: state.__setitem__(
         "closed", state["closed"] + 1) or "closed")
     monkeypatch.setattr(gp, "wait_launcher_check",
-                        lambda stop_event, timeout_s: dict(state["check"]))
+                        lambda stop_event, timeout_s, cursor=None: dict(state["check"]))
+    # 游标只用来对齐真机时序，闸门用例里由假检查器直接给结论，无需读真日志。
+    monkeypatch.setattr(gp, "launcher_log_cursor", lambda: object())
     monkeypatch.setattr(gp, "click_launcher_update_button",
                         lambda hwnd: state["clicked"].append(hwnd) or True)
     monkeypatch.setattr(gp, "wait_launcher_ready",
@@ -220,7 +222,7 @@ def test_launcher_already_running_unclosable_skips_check(gate_on, monkeypatch):
 def test_check_timeout_is_failure_not_clean_stop(gate_on, monkeypatch):
     """检查时限内没拿到结论：留启动器页面，但按失败收（壳侧据此发通知）。"""
     monkeypatch.setattr(gp, "wait_launcher_check",
-                        lambda stop_event, timeout_s: None)
+                        lambda stop_event, timeout_s, cursor=None: None)
     ok, step, logs, _app = _run()
     assert ok is False and step.last_outcome == "failed"
     assert gate_on["closed"] == 0                  # 启动器可能正出窗，不硬关
@@ -234,7 +236,7 @@ def test_launcher_self_update_is_its_own_outcome(gate_on, monkeypatch):
     所以留页面、不直启过期版本、结局单独一条（壳侧据此给不同文案）。
     """
     monkeypatch.setattr(gp, "wait_launcher_check",
-                        lambda stop_event, timeout_s: {
+                        lambda stop_event, timeout_s, cursor=None: {
                             "kind": "launcher_self_update",
                             "remote": "1.0.53", "local": "1.0.52"})
     ok, step, logs, _app = _run()
@@ -250,7 +252,7 @@ def test_launcher_self_update_is_its_own_outcome(gate_on, monkeypatch):
 def test_patch_list_unavailable_is_failure_with_network_text(gate_on, monkeypatch):
     """补丁清单取不到（网络/服务端）与「启动器过旧」必须给不同文案：这条可重试。"""
     monkeypatch.setattr(gp, "wait_launcher_check",
-                        lambda stop_event, timeout_s: {"kind": "patch_list_failed"})
+                        lambda stop_event, timeout_s, cursor=None: {"kind": "patch_list_failed"})
     ok, step, logs, _app = _run()
     assert ok is False and step.last_outcome == "failed"
     assert any(lv == "ERROR" and "补丁清单取不到" in m for lv, m in logs)

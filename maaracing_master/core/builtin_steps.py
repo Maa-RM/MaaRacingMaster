@@ -234,10 +234,14 @@ class LaunchGameStep(BuiltinStep):
             if stop_event is not None and stop_event.is_set():
                 return "stopped"
         log("拉起官方启动器做版本检查（无更新时会在它出窗前静默关闭）…")
+        # 游标必须在拉起之前取：启动器可能在拉起函数返回前就写完版本行与自更新
+        # 状态行（实测自更新路径 <1.5s 出结论），晚取就被当成旧日志，白等满窗口。
+        cursor = game_process.launcher_log_cursor()
         if not game_process.spawn_launcher(launcher):
             log("启动器拉起失败（管理员授权被拒？），跳过检查沿用直启", "WARNING")
             return "unavailable"
-        result = game_process.wait_launcher_check(stop_event, timeout_s=self._CHECK_WAIT_S)
+        result = game_process.wait_launcher_check(
+            stop_event, timeout_s=self._CHECK_WAIT_S, cursor=cursor)
         if stop_event is not None and stop_event.is_set():
             game_process.close_launcher()
             return "stopped"
