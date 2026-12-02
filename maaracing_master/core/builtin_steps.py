@@ -121,8 +121,8 @@ class LaunchGameStep(BuiltinStep):
         timeout_s = float(cfg.get("timeout_s") or 120)
 
         if not self._ensure_window(cfg, exe, timeout_s, stop_event, log):
-            # 结局已被具体路径写明（needs_update / stopped）时不再兜底改写
-            if self.last_outcome not in ("needs_update", "stopped"):
+            # 结局已被具体路径写明（needs_update / launcher_update / stopped）时不再兜底改写
+            if self.last_outcome not in ("needs_update", "launcher_update", "stopped"):
                 self.last_outcome = "failed"
             return False
 
@@ -165,6 +165,10 @@ class LaunchGameStep(BuiltinStep):
             if verdict == "needs_update":
                 self.last_outcome = "needs_update"
                 return False
+            if verdict == "launcher_self_update":
+                # 启动器自身要更新：同样留页面交人工，但文案与动作不同（重试没用）
+                self.last_outcome = "launcher_update"
+                return False
             if verdict == "check_failed":
                 # 检查没得出结论不是「按设计收停」：按失败收，壳侧才会发通知
                 self.last_outcome = "failed"
@@ -206,6 +210,8 @@ class LaunchGameStep(BuiltinStep):
         启动器零 UAC，检查每次启动都做、不做缓存。返回 fresh=可直启 /
         updated=补丁刚装好 / updated_game=启动器已代拉游戏 /
         needs_update=发现更新但未开自动更新，留启动器页面待人工（本轮干净收停）/
+        launcher_self_update=启动器自身版本过旧，它不会产出补丁清单（留启动器页面
+        待人工点「启动器更新」，本轮按需人工处理收）/
         check_failed=检查没得出结论或代点更新失败，留启动器页面待人工（按失败收）/
         unavailable=检查不可用（跳过，不影响直启）/ stopped=被停止。
         """
@@ -228,10 +234,14 @@ class LaunchGameStep(BuiltinStep):
             if stop_event is not None and stop_event.is_set():
                 return "stopped"
         log("拉起官方启动器做版本检查（无更新时会在它出窗前静默关闭）…")
+        # 游标必须在拉起之前取：启动器可能在拉起函数返回前就写完版本行与自更新
+        # 状态行（实测自更新路径 <1.5s 出结论），晚取就被当成旧日志，白等满窗口。
+        cursor = game_process.launcher_log_cursor()
         if not game_process.spawn_launcher(launcher):
             log("启动器拉起失败（管理员授权被拒？），跳过检查沿用直启", "WARNING")
             return "unavailable"
-        result = game_process.wait_launcher_check(stop_event, timeout_s=self._CHECK_WAIT_S)
+        result = game_process.wait_launcher_check(
+            stop_event, timeout_s=self._CHECK_WAIT_S, cursor=cursor)
         if stop_event is not None and stop_event.is_set():
             game_process.close_launcher()
             return "stopped"
@@ -239,6 +249,20 @@ class LaunchGameStep(BuiltinStep):
             # 结论没按期落地：窗口可能已经在路上，不硬关，留给人处理。
             # 检查本身没完成不是「按设计收停」，按失败收（壳侧会发通知）
             log("版本检查未按期出结果，保留启动器页面交人工处理", "ERROR")
+            return "check_failed"
+        kind = result.get("kind") or "patch_list"
+        if kind == "launcher_self_update":
+            remote = result.get("remote") or "?"
+            local = result.get("local") or "?"
+            # 这不是我们等得不够久：启动器进了自更新状态就不会产出补丁清单。
+            # 只在启动器里点它自己的更新按钮才算往前走，所以留页面并说清楚动作。
+            log(f"启动器自身需要更新（{local} → {remote}）：本轮不会产出补丁清单。"
+                "启动器页面已保留，请点右下角「启动器更新」，按向导装完后再运行本任务",
+                "WARNING")
+            return "launcher_self_update"
+        if kind == "patch_list_failed":
+            log("补丁清单取不到（网络或服务端拒绝连接）：启动器页面已保留，稍后重试；"
+                "本轮按失败收", "ERROR")
             return "check_failed"
         if not result["update_needed"]:
             if game_process.close_launcher() == "left_running":

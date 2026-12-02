@@ -525,12 +525,29 @@ def _step_display_name(step_id: str) -> str:
         return step_id
 
 
-def _round_ended_payload(results: dict[str, str], needs_action: str | None = None) -> dict:
-    """把本轮结局归约为壳侧可直接展示的通知文案（失败 > 需更新 > 停止 > 完成）。
+# 步骤主动收停、需要玩家动手时，按步骤结局给标题与正文（文案不共用一条笼统的
+# 「进入大厅失败」：重试能解决的和重试解决不了的，动作完全不同）。
+_NEEDS_ACTION_COPY = {
+    "needs_update": (
+        "需要更新游戏",
+        "「{name}」发现游戏需要更新：启动器已打开，更新完成后重新运行",
+    ),
+    "launcher_update": (
+        "启动器需要更新",
+        "「{name}」检测到启动器自身版本过旧，补丁清单不可能产出。"
+        "启动器已打开：请点右下角「启动器更新」，按向导装完后再运行",
+    ),
+}
 
-    「需更新」在队列里记「已停止」，但它不是用户本轮点停止——玩家可能早就忘了
+
+def _round_ended_payload(results: dict[str, str], needs_action: str | None = None,
+                         needs_action_outcome: str | None = None) -> dict:
+    """把本轮结局归约为壳侧可直接展示的通知文案（失败 > 需人工 > 停止 > 完成）。
+
+    「需人工」在队列里记「已停止」，但它不是用户本轮点停止——玩家可能早就忘了
     自己关过自动更新，这条必须提示；只有用户主动按停止（stopped 且无 needs_action）
-    才不弹。
+    才不弹。`needs_action_outcome` 是步骤自己的结局名，决定提示的是哪一件事
+    （更新游戏 / 更新启动器）。
     """
     failed = next((sid for sid, state in results.items() if state == "fail"), None)
     if failed is not None:
@@ -539,9 +556,11 @@ def _round_ended_payload(results: dict[str, str], needs_action: str | None = Non
                 "title": "运行失败", "body": f"「{name}」执行失败"}
     if needs_action is not None:
         name = _step_display_name(needs_action)
+        title, body = _NEEDS_ACTION_COPY.get(
+            needs_action_outcome or "",
+            ("需要人工处理", "「{name}」需要人工处理后再运行"))
         return {"outcome": "needs_action", "step": needs_action,
-                "title": "需要更新游戏",
-                "body": f"「{name}」发现游戏需要更新：启动器已打开，更新完成后重新运行"}
+                "title": title, "body": body.format(name=name)}
     stopped = next((sid for sid, state in results.items() if state == "stopped"), None)
     if stopped is not None:
         name = _step_display_name(stopped)
@@ -1614,8 +1633,9 @@ class SidecarService:
         判定表（每一项结束后）：
           - 抛异常 / 自然完成不成立 → 该项 fail，中止（报错退出）；
           - manual_stop=True → 该项 stopped，中止（用户停止）；
-          - 内置步骤 needs_update → 该项 stopped，中止（非点击收停：轮次结局报
-            needs_action，壳侧照样发通知）；
+          - 内置步骤发现需要人工（needs_update / launcher_update）→ 该项 stopped，
+            中止（非点击收停：轮次结局报 needs_action，壳侧照样发通知，文案按
+            步骤结局分开——游戏要更新与启动器要更新是两种动作）；
           - 步骤请求退出本程序（「关闭游戏」里的选项）→ 该项 ok，剩余项 skip；
           - 其余（自然跑完，含模块到限自动停止）→ ok，继续下一个。
         注意不能在启动下一项**之后**才查停止信号——启动入口会清 stop_event，
@@ -1624,7 +1644,8 @@ class SidecarService:
         """
         results: dict[str, str] = {}
         all_natural = True
-        needs_action_step: str | None = None  # 步骤要求人工处理（如发现更新待手动更新）
+        needs_action_step: str | None = None  # 步骤要求人工处理（更新游戏 / 更新启动器）
+        needs_action_outcome: str | None = None  # 步骤自己的结局名，决定通知文案
         total = len(plan)
         # 运行边界：清手动停止/退出请求/停止信号，并获取运行级全局性质（静音）
         try:
@@ -1676,13 +1697,15 @@ class SidecarService:
                     results[step_id] = "stopped"
                     all_natural = False
                     break
-                # 步骤按自己的判据主动收停（启动游戏发现需要更新且未开自动更新，
-                # 留下启动器页面）：检查按设计工作，不是失败，也不是手动停止。
+                # 步骤按自己的判据主动收停并等待人工（发现游戏更新 / 启动器过旧，
+                # 启动器页面留着）：检查按设计工作，不是失败，也不是手动停止。
                 # 同样要先于 last_run_natural 判定，否则会被显示成「失败」。
+                step_outcome = self._controller.last_step_outcome
                 if (item["kind"] == "builtin"
-                        and self._controller.last_step_outcome == "needs_update"):
+                        and step_outcome in ("needs_update", "launcher_update")):
                     results[step_id] = "stopped"
                     needs_action_step = step_id
+                    needs_action_outcome = step_outcome
                     all_natural = False
                     break
                 if not self._controller.last_run_natural:
@@ -1709,7 +1732,8 @@ class SidecarService:
                 self._queue_run = None
                 self._round_result = results
             # 轮次结束先于自动退出：壳侧拿到结局后再进入关窗，避免通知被关窗流程吞掉。
-            ended = _round_ended_payload(results, needs_action_step)
+            ended = _round_ended_payload(results, needs_action_step,
+                                         needs_action_outcome)
             ended.update({"run_id": run_id, "ts_wall_ns": time.time_ns(),
                           "ts_mono_ns": time.monotonic_ns()})
             self._send_event_best_effort({

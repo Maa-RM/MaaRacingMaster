@@ -82,6 +82,10 @@ class _FakeController:
             # natural 不成立，靠 last_step_outcome 与失败区分开
             self.last_step_outcome = "needs_update"
             return False
+        if outcome == "launcher_update":
+            # 启动器自身过旧：同样是「等人工做一步」，但动作与文案不同
+            self.last_step_outcome = "launcher_update"
+            return False
         self.last_step_outcome = "skipped" if outcome == "skipped" else "completed"
         self.last_run_natural = True
         if outcome == "exit":
@@ -379,6 +383,25 @@ def test_step_needs_update_stops_round_and_notifies():
     assert sent[1]["data"]["step"] == "launch_game"
     assert "更新" in sent[1]["data"]["title"]
     assert "启动游戏" in sent[1]["data"]["body"]
+
+
+def test_step_launcher_update_notifies_launcher_action():
+    """启动器自身过旧：同样是「不点停止的收停」，但提示必须指向启动器自己的更新按钮。
+
+    与「游戏需要更新」共用一条笼统文案，玩家会去等补丁下载——那条路永远不会走完。
+    """
+    controller = _FakeController({"launch_game": "launcher_update"})
+    svc, sent = _svc(controller)
+    t = _spawn(svc, [
+        {"kind": "builtin", "id": "launch_game", "start_from": None, "config": None},
+        {"kind": "module", "id": "a", "start_from": None, "config": None},
+    ])
+    _wait(t)
+    assert svc._round_result == {"launch_game": "stopped", "a": "skip"}
+    assert sent[1]["data"]["outcome"] == "needs_action"
+    assert "启动器" in sent[1]["data"]["title"]
+    assert "启动器更新" in sent[1]["data"]["body"]
+    assert "更新完成后重新运行" not in sent[1]["data"]["body"]  # 游戏补丁那套文案不串场
 
 
 def test_step_skipped_continues_round_and_is_not_reported_ok():

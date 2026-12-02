@@ -96,7 +96,8 @@ def test_check_reads_conclusion_from_log_created_after_spawn(log_path) -> None:
         result = gp.wait_launcher_check(None, timeout_s=5.0)
     finally:
         thread.join()
-    assert result == {"update_needed": True, "size": 2048, "files": 2}
+    assert result == {"kind": "patch_list", "update_needed": True,
+                      "size": 2048, "files": 2}
 
 
 def test_ready_reads_state_appended_to_same_log(log_path) -> None:
@@ -120,7 +121,7 @@ def test_check_takes_new_conclusion_when_session_rewrites_log(log_path) -> None:
     try:
         # 旧结论（需要更新）被新会话整体替换后，结果只反映新结论
         assert gp.wait_launcher_check(None, timeout_s=5.0) == {
-            "update_needed": False, "size": 0, "files": 0}
+            "kind": "patch_list", "update_needed": False, "size": 0, "files": 0}
     finally:
         thread.join()
 
