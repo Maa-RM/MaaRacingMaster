@@ -86,6 +86,10 @@ class _FakeController:
             # 启动器自身过旧：同样是「等人工做一步」，但动作与文案不同
             self.last_step_outcome = "launcher_update"
             return False
+        if outcome == "stalled":
+            # 步骤按无进展判据收停（画面冻住且认不出）：与撞时限的失败要分开说
+            self.last_step_outcome = "stalled"
+            return False
         self.last_step_outcome = "skipped" if outcome == "skipped" else "completed"
         self.last_run_natural = True
         if outcome == "exit":
@@ -402,6 +406,26 @@ def test_step_launcher_update_notifies_launcher_action():
     assert "启动器" in sent[1]["data"]["title"]
     assert "启动器更新" in sent[1]["data"]["body"]
     assert "更新完成后重新运行" not in sent[1]["data"]["body"]  # 游戏补丁那套文案不串场
+
+
+def test_step_stalled_is_reported_as_no_progress_not_generic_failure():
+    """无进展判死：队列仍是失败，但通知要让玩家看出「冻住了」而不是「跑失败了」。
+
+    笼统一条「运行失败」会把人引向重跑；而这条的真实原因往往是停在未识别的
+    弹窗或客户端假死，重跑一次大概率还是红。
+    """
+    controller = _FakeController({"launch_game": "stalled"})
+    svc, sent = _svc(controller)
+    t = _spawn(svc, [
+        {"kind": "builtin", "id": "launch_game", "start_from": None, "config": None},
+        {"kind": "module", "id": "a", "start_from": None, "config": None},
+    ])
+    _wait(t)
+    assert svc._round_result == {"launch_game": "fail", "a": "skip"}
+    assert sent[1]["data"]["outcome"] == "failed"
+    assert "没有进展" in sent[1]["data"]["title"]
+    assert "画面" in sent[1]["data"]["body"]
+    assert "执行失败" not in sent[1]["data"]["body"]
 
 
 def test_step_skipped_continues_round_and_is_not_reported_ok():

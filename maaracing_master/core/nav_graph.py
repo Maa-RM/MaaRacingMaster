@@ -1014,6 +1014,12 @@ class NavGraph:
         # 配合 last_click_landed 区分「点了但按钮没在预算内消失」与「按钮已不在、根本没点」。
         self.last_click_sent: bool = False
         self._last_static_warn = 0.0  # 画面静止告警节流（不是故障）
+        # 无进展判据的心跳（只在 run 传了 stall_s 时参与判定）：WGC 只在画面变化时
+        # 出帧，所以「帧号变了」是画面在动的证据；节点命中是「认出了东西」的证据。
+        # 二者任一前进都算有进展——装载慢不判死，画面冻住且认不出才判死。
+        self._last_frame_id = 0
+        self._last_frame_at = 0.0
+        self._last_hit_at = 0.0
         # 调试流：导航段的状态快照（节点/模板/分数/框/意图），由 core 自己的
         # 执行器提供给调试流；模块不需要为导航绘制写任何代码。
         self._nav_state: dict = {}
@@ -1032,9 +1038,11 @@ class NavGraph:
 
     @property
     def last_outcome(self) -> str | None:
-        """上次 run 的结局：reached / stopped / deadline / task_failed / load_failed。
+        """上次 run 的结局：reached / stopped / deadline / stalled / task_failed /
+        load_failed，或调用方在 `run(terminals=...)` 里声明的终点标签。
 
-        `skipped` 不在这里——它是步骤层的业务判定，导航图根本没参与。
+        `stalled` 只有显式启用无进展判据时才会出现（见 run）。`skipped` 不在这里
+        ——它是步骤层的业务判定，导航图根本没参与。
         """
         return self._outcome
 
@@ -1056,11 +1064,12 @@ class NavGraph:
             self._fatal = reason
 
     def _check_frame_health(self) -> None:
-        """截图链路健康度：只有「完全没有帧」才算基础设施故障。
+        """截图链路健康度：`frame=None`（采集器已停/未启动）才算基础设施故障。
 
         WGC 按画面变化出帧：加载页/后台暂停时画面可以长时间不变，帧龄持续增长
-        但缓存里仍有最后一帧——这不是采集坏了，继续用最后一帧识别，由步骤总时限
-        兜底。只有 frame=None（采集器已停/未启动）才判故障。
+        但缓存里仍有最后一帧——这不是采集坏了，继续用最后一帧识别。**「静止多久
+        算死」由调用方声明**：导航图自身不判死静止画面（模块沿用总时限兜底），
+        启动链通过 run(stall_s=...) 用帧号心跳另行判「无进展」，见 run 的 docstring。
         """
         cap = getattr(self.ctx, "capture", None)
         if cap is None:
@@ -1072,10 +1081,14 @@ class NavGraph:
         if not isinstance(res, tuple) or not res:
             return
         frame = res[0]
+        fid = res[1] if len(res) >= 2 else None
         age = res[3] if len(res) >= 4 else None
         if frame is None:
             self.report_fatal("截图链路中断：无可用帧（采集已停）")
             return
+        if isinstance(fid, int) and fid != self._last_frame_id:
+            self._last_frame_id = fid
+            self._last_frame_at = time.monotonic()
         if isinstance(age, (int, float)) and age > FRAME_STATIC_WARN_MS:
             now = time.monotonic()
             if now - self._last_static_warn >= 10.0:
@@ -1087,6 +1100,9 @@ class NavGraph:
 
     def _publish_nav(self, node: str, *, phase: str, template=None,
                      score=None, box=None) -> None:
+        # 命中才是进展：未命中只说明当前这帧不是这个节点，不构成心跳。
+        if phase == "hit":
+            self._last_hit_at = time.monotonic()
         with self._nav_lock:
             self._nav_state["nav"] = {
                 "node": str(node or ""), "phase": phase,
@@ -1447,7 +1463,9 @@ class NavGraph:
         return ProbeOutcome.NOT_READY
 
     def run(self, entry: str, reached: str | None = None, *,
-            deadline_s: float | None = None, save: str | None = None) -> bool:
+            deadline_s: float | None = None, save: str | None = None,
+            terminals: dict[str, str] | None = None,
+            stall_s: float | None = None) -> bool:
         """跑一条以 entry 为起点的图，阻塞到图结束、失败、停止或超时。
 
         reached：终点确认节点名。图"跑完"不等于"跑对"——中间节点超时后框架
@@ -1460,13 +1478,25 @@ class NavGraph:
         栈底 scope 的模块声明**；显式传才覆盖。用途是让模块做到「UI 导航要图、
         驾驶不要图」——驾驶侧走 `probe()`（不开段，天然无图），UI 侧在这里声明。
 
+        terminals：**多个终点**的「节点名 → 结局标签」。一条图不一定只有一种正常
+        收尾：例如启动链里「点掉重启提示」也是按设计结束，但语义不是「到大厅」。
+        命中某终点（且 job 成功）时记该标签、返回 False——调用方据此接续，不必
+        再从日志或画面反推。判定先于 reached：两者同时完成时以终点标签为准。
+
+        stall_s：无进展判据（秒）。**默认不启用**：模块沿用总时限兜底，只有显式
+        传入的调用方（启动链）才用短得多的窗口判死。心跳取「WGC 帧号变化」与
+        「节点命中」二者较晚者——装载慢但画面在动、或画面冻住但还能认出页面，
+        都不算无进展；只有画面冻住且认不出东西才判 stalled。
+
         结局写入 `last_outcome`，判定顺序（确定性，不依赖线程调度）：
           1. 已记录 fatal            → task_failed（job 的成功状态不能覆盖它）
           2. 图加载失败               → load_failed
           3. 先观测到用户停止         → stopped
           4. 先观测到总时限到期       → deadline
-          5. 任务成功且终点节点完成   → reached
-          6. 其余                     → task_failed
+          5. 先观测到无进展（仅启用时）→ stalled
+          6. 任务成功且命中声明过的终点 → 该终点的标签
+          7. 任务成功且终点节点完成   → reached
+          8. 其余                     → task_failed
         停止与时限在同一轮轮询里同时成立时取 stopped（用户显式动作优先于计时器）。
         轮询可能输给 `job.done`（停止请求受理后句柄先变 done，循环带着
         interrupted=None 退出）：退出后补判一次 `lifecycle.running`，已停即按
@@ -1494,8 +1524,13 @@ class NavGraph:
         deadline_at = None
         if deadline_s is not None:
             deadline_at = time.perf_counter() + max(0.0, float(deadline_s))
-        interrupted: str | None = None  # fatal / stopped / deadline
+        interrupted: str | None = None  # fatal / stopped / deadline / stalled
         last_health = 0.0
+        # 心跳从起跑时刻算起：起跑本身是进展，别让上一段跑图的旧时间戳误判无进展。
+        self._last_frame_at = time.monotonic()
+        self._last_hit_at = self._last_frame_at
+        progress_at = self._last_frame_at
+        stall_age = 0.0
         # 手柄租约只在跑图期间持有：结束立刻归还，模块外层的 reset_device()
         # （销毁手柄复位）才不会被「有活跃租约禁止断开设备」这条不变量挡住。
         with ExitStack() as stack:
@@ -1510,7 +1545,11 @@ class NavGraph:
             delay = RUN_POLL_MIN_S
             while not job.status.done:
                 now = time.perf_counter()
-                if now - last_health >= 0.5:
+                # 无进展判据要心跳比窗口细：否则「窗口 0.25s、心跳 0.5s」这种组合会
+                # 把一直在动的画面误判成静止。启用时按 0.1s 取帧号（读的是缓存，
+                # 成本可忽略）；未启用时沿用 0.5s 只做健康度告警。
+                health_gap = 0.1 if stall_s is not None else 0.5
+                if now - last_health >= health_gap:
                     last_health = now
                     self._check_frame_health()
                 if self._fatal is not None:
@@ -1523,6 +1562,13 @@ class NavGraph:
                 if deadline_at is not None and now >= deadline_at:
                     interrupted = "deadline"
                     break
+                if stall_s is not None:
+                    # 心跳 = 「画面在动」与「认出了东西」取较晚者，见 run 的 docstring
+                    progress_at = max(self._last_frame_at, self._last_hit_at)
+                    stall_age = time.monotonic() - progress_at
+                    if stall_age >= float(stall_s):
+                        interrupted = "stalled"
+                        break
                 time.sleep(delay)
                 delay = min(delay * 2, RUN_POLL_MAX_S)
             if interrupted is None and not self.ctx.lifecycle.running:
@@ -1550,7 +1596,26 @@ class NavGraph:
                 lim = f" {float(deadline_s):.0f}s" if deadline_s is not None else ""
                 self._log(f"[跳转图] 超过总时限{lim}，停止导航", "ERROR")
                 return False
+            if interrupted == "stalled":
+                # 与 deadline 是两种诊断：这条说明「画面冻住且认不出东西」，
+                # 而不是「慢但一直在动」。日志里带秒数，便于对补丁日/长装载判断。
+                self._outcome = "stalled"
+                window = f" {float(stall_s):.0f}s" if stall_s is not None else ""
+                self._log(f"[跳转图] 无进展 {stall_age:.0f}s"
+                          f"（画面未更新且无节点命中，窗口{window}），"
+                          "停止导航", "ERROR")
+                return False
             ok = bool(job.succeeded)
+            if ok and terminals:
+                for name, label in terminals.items():
+                    node = self._tasker.get_latest_node(name)
+                    if node and node.completed:
+                        # 按设计收在另一个终点：job 成功，但语义不是「到大厅」。
+                        # 返回 False 让调用方走它自己的接续路径（重启衔接）。
+                        self._outcome = label
+                        self._log(f"[跳转图] 按计划收在「{name}」（结局 {label}），"
+                                  "交由调用方接续", "INFO")
+                        return False
             if ok and reached:
                 node = self._tasker.get_latest_node(reached)
                 ok = bool(node and node.completed)

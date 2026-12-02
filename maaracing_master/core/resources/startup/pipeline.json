@@ -13,6 +13,7 @@
             "startup.popup.continue",
             "startup.popup.close_x",
             "startup.login.engine_start",
+            "startup.restart.confirm",
             "startup.hall.confirm.1",
             "startup.hall.idle",
             "startup.advance.gate"
@@ -425,6 +426,7 @@
             "startup.popup.continue",
             "startup.popup.close_x",
             "startup.login.engine_start",
+            "startup.restart.confirm",
             "startup.hall.confirm.2"
         ],
         "on_error": ["startup.boot"],
@@ -495,7 +497,7 @@
         },
         "recognition": {"type": "DirectHit", "param": {}},
         "action": {"type": "DoNothing", "param": {}},
-        "next": ["startup.advance", "startup.popup.exit", "startup.boot"],
+        "next": ["startup.restart.confirm", "startup.advance", "startup.popup.exit", "startup.boot"],
         "on_error": ["startup.boot"],
         "pre_delay": 0,
         "post_delay": 1200,
@@ -531,6 +533,74 @@
         "pre_delay": 0,
         "post_delay": 0,
         "timeout": 2500,
+        "rate_limit": 0
+    },
+    "startup.spec.restart_text": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "重启提示正文规格（唯一真源）：整句「本次更新需要重启」，不是「确认」——认错会把正在跑的游戏关掉。对话框贴右边缘、右侧常被裁，ROI 按真机读数收紧"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["本次更新需要重启"],
+                    "roi": [0.51, 0.35, 0.92, 0.44],
+                    "on_tie": "abstain"
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "startup.spec.restart_button": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "重启提示按钮规格（唯一真源）：提示下方那一条里的「确认」。只判不点，由确认节点按名引用并取它的框落点"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["确认"],
+                    "roi": [0.64, 0.59, 0.92, 0.73],
+                    "on_tie": "abstain"
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "startup.restart.confirm": {
+        "attach": {
+            "_end": true,
+            "_label": "补丁日的计划内重启：同一帧同时认到正文与按钮才点「确认」，box_index=1 取按钮框。点完本节点即图的终点（没有 next、不设 post_delay）——框架点完不再取帧，进程 1~2s 内退出不会被判成采集断开；run 按 terminals 把它映射成 restart_pending，由启动步骤衔接重拉"
+        },
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["startup.spec.restart_text", "startup.spec.restart_button"],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {"wait_after_ms": 0}
+            }
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 500,
         "rate_limit": 0
     },
     "startup.done": {

@@ -35,6 +35,9 @@ STARTUP_PIPELINE = _CORE_RES_DIR / "startup" / "pipeline.json"
 STARTUP_IMAGE_DIR = _CORE_RES_DIR / "startup" / "image"
 STARTUP_ENTRY = "startup.boot"
 STARTUP_DONE = "startup.done"
+# 补丁日首启的「计划内重启」终点：认出提示并点「确认」的节点自己就是图的终点，
+# 由步骤接续重拉，不是「到大厅」的终点（图上标 _end，含义是「本图就这么正常结束」）。
+STARTUP_RESTART = "startup.restart.confirm"
 
 
 class BuiltinStep:
@@ -106,6 +109,8 @@ class LaunchGameStep(BuiltinStep):
         exe = game_process.detect_game_exe()
         return exe
 
+    _patch_day = False  # 本轮闸门是否真的装过补丁（run() 每轮重置；直接调 _enter_hall 时按平常日）
+
     def _hall_enabled(self) -> bool:
         """本次是否要执行大厅链路。资源声明与结果判定共用这一个判据，防两处漂移。"""
         return not self.app.intent_mode
@@ -119,6 +124,7 @@ class LaunchGameStep(BuiltinStep):
         cfg = {**self.DEFAULT_CONFIG, **(config or {})}
         exe = self._resolve_exe(cfg, log)
         timeout_s = float(cfg.get("timeout_s") or 120)
+        self._patch_day = False  # 本轮闸门是否真的装过补丁（决定大厅预算，见 _enter_hall）
 
         if not self._ensure_window(cfg, exe, timeout_s, stop_event, log):
             # 结局已被具体路径写明（needs_update / launcher_update / stopped）时不再兜底改写
@@ -132,7 +138,7 @@ class LaunchGameStep(BuiltinStep):
             return True
 
         return self._enter_hall(session, float(cfg.get("hall_timeout_s") or 300),
-                                stop_event, log)
+                                stop_event, log, cfg=cfg, exe=exe)
 
     def _ensure_window(self, cfg: dict, exe: Path | None, timeout_s: float,
                        stop_event, log) -> bool:
@@ -162,6 +168,9 @@ class LaunchGameStep(BuiltinStep):
             return False
         else:
             verdict = self._launcher_gate(cfg, exe, stop_event, log)
+            # 闸门真装过补丁 = 客户端合并完会弹「本次更新需要重启」，那一轮要多跑
+            # 一整段启动（首启装载 + 重启 + 二次启动），大厅预算按补丁日放大。
+            self._patch_day = verdict in ("updated", "updated_game")
             if verdict == "needs_update":
                 self.last_outcome = "needs_update"
                 return False
@@ -202,6 +211,16 @@ class LaunchGameStep(BuiltinStep):
     _CHECK_WAIT_S = 20.0             # 比对结论落地时限（实测 5-6.4s，留余量）
     _LAUNCHER_WINDOW_WAIT_S = 25.0   # 代点前等启动器主窗口（实测 ~9s 出窗）
     _PATCH_TIMEOUT_S = 1800.0        # 补丁下载+安装的总时限
+    # 无进展窗口（启动链专用）：画面不更新且认不出任何已知页面超过这个时长就判死。
+    # 依据 2026-12-02 补丁日实测：正常装载/合并期间画面一直在动（最长静止 2.5s），
+    # 冻住是少数情形；30s 留了一个数量级余量，慢装载不会被误杀。
+    _STALL_WINDOW_S = 30.0
+    # 补丁日硬上限：实测首段（等窗→装载→重启提示）已用 265s，300s 只剩 33s；
+    # 补丁日还要再跑「重启 + 二次启动」，所以按三段合并给预算，平常日不变。
+    _PATCH_DAY_BUDGET_S = 900.0
+    # 点掉重启提示后等旧进程退出：实测 RequestExit 后 ~2s 采集就断开，
+    # 60s 是给「退出慢/残留进程」的余量，不是正常耗时。
+    _RESTART_EXIT_WAIT_S = 60.0
 
     def _launcher_gate(self, cfg: dict, exe: Path, stop_event, log) -> str:
         """启动前置：拉官方启动器做版本检查，按结论分流。
@@ -306,46 +325,92 @@ class LaunchGameStep(BuiltinStep):
         return "check_failed"
 
     def _launch_and_wait(self, cfg: dict, exe: Path, timeout_s: float,
-                         stop_event, log) -> int:
+                         stop_event, log, deadline_at: float | None = None) -> int:
         """直启主程序并等窗口；超时改走官方启动器再等一轮。返回 hwnd（0 = 没拿到）。
 
         启动器已在运行时不再拉第二份（单实例，新进程不写日志也不出主窗口）：
         提示玩家在其中点「启动游戏」，本步骤继续等窗口。
+
+        `deadline_at`：本段可用的绝对截止时间（补丁日第二程传整轮预算）。直启与
+        启动器回退**共用这一份**，每次动作前先看停止信号与剩余预算——否则两段各
+        等满 timeout_s，补丁日的硬上限会被这一段悄悄翻倍突破。
         """
+        if deadline_at is None:
+            deadline_at = time.monotonic() + max(1.0, float(timeout_s))
+
+        def _remaining() -> float:
+            return max(0.0, deadline_at - time.monotonic())
+
+        if stop_event is not None and stop_event.is_set():
+            log("已停止，不再拉起游戏", "WARNING")
+            return 0
+        if _remaining() <= 0:
+            log("预算已用尽，不再拉起游戏（本轮按失败收）", "ERROR")
+            return 0
         args = _split_args(str(cfg.get("args") or ""))
         try:
             proc = game_process.spawn(exe, args)
         except OSError as exc:
             log(f"启动失败: {exc}", "ERROR")
             return 0
-        log(f"已拉起 {exe.name} (pid={proc.pid})，等待游戏窗口（最长 {timeout_s:.0f}s）…")
+        wait_s = min(float(timeout_s), _remaining())
+        log(f"已拉起 {exe.name} (pid={proc.pid})，等待游戏窗口（最长 {wait_s:.0f}s）…")
 
-        hwnd = game_process.wait_for_window(exe.name, timeout_s, stop_event)
-        if not hwnd:
-            # 直启失败重试一跳：启动器要求管理员权限，裸 Popen 会 740（实测），
-            # 走 spawn_launcher 的提权路径；闸门已经查过更新时这里多半只是兜底
-            launcher = game_process.detect_launcher_exe()
-            if launcher is None:
-                log("未找到官方启动器，无法回退", "WARNING")
+        hwnd = game_process.wait_for_window(exe.name, wait_s, stop_event)
+        if hwnd:
+            return hwnd
+        if stop_event is not None and stop_event.is_set():
+            log("已停止，不再回退到启动器", "WARNING")
+            return 0
+        if _remaining() <= 0:
+            log("等窗口用尽本轮预算，不再回退到启动器", "ERROR")
+            return 0
+        # 直启失败重试一跳：启动器要求管理员权限，裸 Popen 会 740（实测），
+        # 走 spawn_launcher 的提权路径；闸门已经查过更新时这里多半只是兜底
+        launcher = game_process.detect_launcher_exe()
+        if launcher is None:
+            log("未找到官方启动器，无法回退", "WARNING")
+        else:
+            if game_process.game_running(launcher.name):
+                log("官方启动器已在运行，不再拉第二份：请在其中点「启动游戏」，"
+                    "本步骤继续等窗口", "WARNING")
             else:
-                if game_process.game_running(launcher.name):
-                    log("官方启动器已在运行，不再拉第二份：请在其中点「启动游戏」，"
-                        "本步骤继续等窗口", "WARNING")
-                else:
-                    log(f"等窗口超时，改走官方启动器（会先做版本校验与更新）: {launcher}")
-                    if not game_process.spawn_launcher(launcher):
-                        log("启动器拉起失败（管理员授权被拒？）", "ERROR")
-                hwnd = game_process.wait_for_window(exe.name, timeout_s, stop_event)
+                log(f"等窗口超时，改走官方启动器（会先做版本校验与更新）: {launcher}")
+                if not game_process.spawn_launcher(launcher):
+                    log("启动器拉起失败（管理员授权被拒？）", "ERROR")
+            wait_s = min(float(timeout_s), _remaining())
+            hwnd = game_process.wait_for_window(exe.name, wait_s, stop_event)
         return hwnd
 
-    def _enter_hall(self, session, timeout_s: float, stop_event, log) -> bool:
-        """跑启动链到终点。结局映射见 ADR-0018「结果分层」。"""
+    def _enter_hall(self, session, timeout_s: float, stop_event, log, *,
+                    cfg: dict, exe: Path | None = None,
+                    deadline_at: float | None = None,
+                    allow_restart: bool = True) -> bool:
+        """跑启动链到终点；补丁日的「计划内重启」在这里衔接第二次启动。
+
+        结局映射见 ADR-0018「结果分层」。重启不是失败：客户端合并完补丁包后会弹
+        「本次更新需要重启游戏」，点掉它进程就退出——所以重启提示必须由专用终点
+        收尾（点完立刻结束图），晚一步采集就断、会被判成基础设施故障（实测
+        2026-12-02：点击后 1s 断采集、2s 判故障）。
+
+        硬上限：平常日仍用面板上的 `hall_timeout_s`；补丁日（闸门真装过补丁）用
+        `_PATCH_DAY_BUDGET_S` 覆盖首启装载 + 重启 + 二次启动三段。无进展判据
+        另行按 `_STALL_WINDOW_S` 判「画面冻住且认不出」，与「慢」区分开。
+        """
         if stop_event is not None and stop_event.is_set():
             log("已停止，不再进入大厅", "WARNING")
             self.last_outcome = "stopped"
             return False
         t0 = time.monotonic()
-        log(f"开始进入游戏大厅（最多 {timeout_s:.0f}s）")
+        budget = self._PATCH_DAY_BUDGET_S if self._patch_day else timeout_s
+        if deadline_at is None:
+            deadline_at = t0 + budget
+            remaining = budget
+            extra = "（补丁日，含重启衔接）" if self._patch_day else ""
+            log(f"开始进入游戏大厅（最多 {budget:.0f}s{extra}）")
+        else:
+            remaining = max(1.0, deadline_at - t0)
+            log(f"重启后继续进入游戏大厅（剩余 {remaining:.0f}s）")
         if not session.start():
             # 具体原因（窗口连接失败 / 采集没起来）已由会话逐条记过，这里补一条
             # 能一眼看出"本步骤为什么没往下走"的总括行。
@@ -353,7 +418,10 @@ class LaunchGameStep(BuiltinStep):
             self.last_outcome = "failed"
             return False
         graph = session.graph(STARTUP_PIPELINE, STARTUP_IMAGE_DIR)
-        ok = graph.run(STARTUP_ENTRY, reached=STARTUP_DONE, deadline_s=timeout_s)
+        ok = graph.run(STARTUP_ENTRY, reached=STARTUP_DONE,
+                       deadline_s=remaining,
+                       terminals={STARTUP_RESTART: "restart_pending"},
+                       stall_s=self._STALL_WINDOW_S)
         outcome = graph.last_outcome or "task_failed"
         elapsed = time.monotonic() - t0
 
@@ -361,12 +429,34 @@ class LaunchGameStep(BuiltinStep):
             log(f"已进入游戏大厅（用时 {elapsed:.0f}s）")
             self.last_outcome = "completed"
             return True
+        if outcome == "restart_pending":
+            if not allow_restart:
+                log("客户端再次要求重启（本轮只接一次）：请手动启动一次游戏后再运行",
+                    "ERROR")
+                self.last_outcome = "failed"
+                return False
+            return self._restart_and_reenter(session, timeout_s, stop_event, log,
+                                             cfg=cfg, exe=exe, deadline_at=deadline_at)
         if outcome == "stopped":
             log("已停止：未完成进入大厅", "WARNING")
             self.last_outcome = "stopped"
             return False
+        if outcome == "stalled":
+            log(f"画面已 {self._STALL_WINDOW_S:.0f}s 无变化、也没识别到任何已知页面："
+                "可能停在未识别的弹窗、对局中，或客户端假死。界面改版导致这里过不去"
+                "时，临时把本步骤移出任务列表——手动把游戏点进大厅后，后续模块照常"
+                "从大厅起跑", "ERROR")
+            self.last_outcome = "stalled"
+            return False
+        if outcome == "task_failed" and exe is not None \
+                and not game_process.game_running(exe.name):
+            # 进程消失但没走重启终点：意外关闭（崩溃/被杀/玩家手动关），
+            # 与「更新后的计划内重启」分开报，诊断时才不会互相误导。
+            log("游戏进程在流程中途消失（不是更新后的计划内重启），按意外关闭收", "ERROR")
+            self.last_outcome = "window_closed"
+            return False
         if outcome == "deadline":
-            log(f"{timeout_s:.0f}s 内未进入游戏大厅：可能停在登录页、未识别的弹窗或"
+            log(f"{budget:.0f}s 内未进入游戏大厅：可能停在登录页、未识别的弹窗或"
                 "对局中。界面改版导致这里过不去时，临时把本步骤移出任务列表——手动把"
                 "游戏点进大厅后，后续模块照常从大厅起跑", "ERROR")
         elif outcome == "load_failed":
@@ -375,6 +465,60 @@ class LaunchGameStep(BuiltinStep):
             log(f"进入大厅失败：{outcome}", "ERROR")
         self.last_outcome = "failed"
         return False
+
+    def _restart_and_reenter(self, session, timeout_s: float, stop_event, log, *,
+                             cfg: dict, exe: Path | None, deadline_at: float) -> bool:
+        """计划内重启的衔接：等旧进程退出 → 重拉 → 重接链路 → 再跑一遍启动图。"""
+        log("客户端要求重启（本次更新已合并进客户端）：按计划内重启衔接，"
+            "这一步不算失败")
+        if exe is None:
+            log("未能定位游戏主程序，无法在重启后自动拉起；请手动启动游戏后重跑",
+                "ERROR")
+            self.last_outcome = "failed"
+            return False
+        if stop_event is not None and stop_event.is_set():
+            log("已停止：不再衔接重启", "WARNING")
+            self.last_outcome = "stopped"
+            return False
+        if time.monotonic() >= deadline_at:
+            log("本轮预算已用尽，不再衔接重启；请手动启动游戏后重跑", "ERROR")
+            self.last_outcome = "failed"
+            return False
+        # 等旧进程退出也吃同一份预算：它不能把整轮截止时间往后推。
+        exit_deadline = min(time.monotonic() + self._RESTART_EXIT_WAIT_S, deadline_at)
+        while game_process.game_running(exe.name):
+            if stop_event is not None and stop_event.is_set():
+                log("已停止：放弃重启衔接，游戏留给它自己退出", "WARNING")
+                self.last_outcome = "stopped"
+                return False
+            if time.monotonic() >= exit_deadline:
+                log(f"等旧进程退出用尽时限（{self._RESTART_EXIT_WAIT_S:.0f}s 或本轮预算），"
+                    "放弃自动衔接；请手动启动游戏后重跑", "ERROR")
+                self.last_outcome = "failed"
+                return False
+            time.sleep(0.5)
+        log("旧进程已退出，重新拉起游戏…")
+        # 旧句柄随进程一起失效：不清掉，连接层会拿它做「句柄仍有效」的短路判断。
+        self.app.forget_window()
+        # 重拉与启动器回退共用同一份预算（见 _launch_and_wait）。
+        hwnd = self._launch_and_wait(cfg, exe, timeout_s, stop_event, log,
+                                     deadline_at=deadline_at)
+        if stop_event is not None and stop_event.is_set():
+            log("已停止，放弃等待重启后的游戏窗口", "WARNING")
+            self.last_outcome = "stopped"
+            return False
+        if not hwnd:
+            log(f"未等到重启后的游戏窗口；{_diagnose(exe)}", "ERROR")
+            self.last_outcome = "failed"
+            return False
+        self.app.adopt_window(hwnd)
+        log(f"重启后已找到游戏窗口 (hWnd={hwnd})")
+        if not session.relink():
+            log("重启后重接游戏链路失败，无法完成进入大厅", "ERROR")
+            self.last_outcome = "failed"
+            return False
+        return self._enter_hall(session, timeout_s, stop_event, log, cfg=cfg, exe=exe,
+                                deadline_at=deadline_at, allow_restart=False)
 
 
 class CloseGameStep(BuiltinStep):

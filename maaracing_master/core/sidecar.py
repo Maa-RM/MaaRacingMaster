@@ -540,20 +540,39 @@ _NEEDS_ACTION_COPY = {
 }
 
 
+# 失败也分两种：撞时限与「画面冻住/进程消失」的诊断完全不同，笼统一条
+# 「运行失败」会让玩家按错方向排查（重跑一次往往解决不了后者）。
+_FAILED_COPY = {
+    "stalled": (
+        "启动没有进展",
+        "「{name}」画面长时间没有变化、也没识别到任何已知页面，已停止："
+        "可能停在未识别的弹窗、对局中，或客户端假死",
+    ),
+    "window_closed": (
+        "游戏意外关闭",
+        "「{name}」流程中游戏进程消失了。这次不是更新后的计划内重启，"
+        "可能是崩溃、被手动关闭或被其他程序结束",
+    ),
+}
+
+
 def _round_ended_payload(results: dict[str, str], needs_action: str | None = None,
-                         needs_action_outcome: str | None = None) -> dict:
+                         needs_action_outcome: str | None = None,
+                         failed_outcome: str | None = None) -> dict:
     """把本轮结局归约为壳侧可直接展示的通知文案（失败 > 需人工 > 停止 > 完成）。
 
     「需人工」在队列里记「已停止」，但它不是用户本轮点停止——玩家可能早就忘了
     自己关过自动更新，这条必须提示；只有用户主动按停止（stopped 且无 needs_action）
     才不弹。`needs_action_outcome` 是步骤自己的结局名，决定提示的是哪一件事
-    （更新游戏 / 更新启动器）。
+    （更新游戏 / 更新启动器）；`failed_outcome` 同理，区分「卡住」与「被关掉」。
     """
     failed = next((sid for sid, state in results.items() if state == "fail"), None)
     if failed is not None:
         name = _step_display_name(failed)
+        title, body = _FAILED_COPY.get(
+            failed_outcome or "", ("运行失败", "「{name}」执行失败"))
         return {"outcome": "failed", "step": failed,
-                "title": "运行失败", "body": f"「{name}」执行失败"}
+                "title": title, "body": body.format(name=name)}
     if needs_action is not None:
         name = _step_display_name(needs_action)
         title, body = _NEEDS_ACTION_COPY.get(
@@ -1646,6 +1665,7 @@ class SidecarService:
         all_natural = True
         needs_action_step: str | None = None  # 步骤要求人工处理（更新游戏 / 更新启动器）
         needs_action_outcome: str | None = None  # 步骤自己的结局名，决定通知文案
+        failed_outcome: str | None = None  # 失败步骤的结局名（stalled / window_closed）
         total = len(plan)
         # 运行边界：清手动停止/退出请求/停止信号，并获取运行级全局性质（静音）
         try:
@@ -1711,6 +1731,8 @@ class SidecarService:
                 if not self._controller.last_run_natural:
                     # 内部吞掉的执行异常（已记 ERROR 日志）：自然完成不成立
                     results[step_id] = "fail"
+                    if item["kind"] == "builtin":
+                        failed_outcome = self._controller.last_step_outcome
                     all_natural = False
                     break
                 # 步骤按运行模式主动跳过（如仅显示意图时不进大厅）：日志已经写了
@@ -1733,7 +1755,7 @@ class SidecarService:
                 self._round_result = results
             # 轮次结束先于自动退出：壳侧拿到结局后再进入关窗，避免通知被关窗流程吞掉。
             ended = _round_ended_payload(results, needs_action_step,
-                                         needs_action_outcome)
+                                         needs_action_outcome, failed_outcome)
             ended.update({"run_id": run_id, "ts_wall_ns": time.time_ns(),
                           "ts_mono_ns": time.monotonic_ns()})
             self._send_event_best_effort({

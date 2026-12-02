@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import threading
+import time
 import types
 from pathlib import Path
 
@@ -43,19 +44,22 @@ class _FakeGraph:
         self.last_outcome = outcome
         self._sink = sink
 
-    def run(self, entry, reached=None, *, deadline_s=None):
+    def run(self, entry, reached=None, *, deadline_s=None,
+            terminals=None, stall_s=None):
         self._sink["run_args"] = (entry, reached, deadline_s)
+        self._sink["run_extra"] = {"terminals": terminals, "stall_s": stall_s}
         return self._run_ok
 
 
 class _Session:
     def __init__(self, start_ok: bool = True, run_ok: bool = True,
-                 outcome: str = "reached"):
+                 outcome: str = "reached", outcomes=None):
         self.needs = frozenset({"game_link"})
         self.start_ok = start_ok
-        self.run_ok = run_ok
-        self.outcome = outcome
+        # 重启衔接要跑第二张图：按调用序回放各自的结局
+        self.outcomes = list(outcomes or [(run_ok, outcome)])
         self.started = False
+        self.relinked = 0
         self.graph_calls = 0
         self.seen: dict = {}
 
@@ -63,11 +67,17 @@ class _Session:
         self.started = True
         return self.start_ok
 
+    def relink(self):
+        self.relinked += 1
+        return True
+
     def graph(self, pipeline, image_dir):
+        idx = min(self.graph_calls, len(self.outcomes) - 1)
+        run_ok, outcome = self.outcomes[idx]
         self.graph_calls += 1
         self.seen["pipeline"] = Path(pipeline)
         self.seen["image"] = Path(image_dir)
-        return _FakeGraph(self.run_ok, self.outcome, self.seen)
+        return _FakeGraph(run_ok, outcome, self.seen)
 
 
 @pytest.fixture()
@@ -263,3 +273,225 @@ def test_required_resources_follow_click_mode():
     assert bs.LaunchGameStep(_App(mode="real")).required_resources({}) == frozenset(
         {"game_link", "wgc_capture"})
     assert bs.LaunchGameStep(_App(intent=True)).required_resources({}) == frozenset()
+
+
+class _ScriptedSession:
+    """重启衔接专用：按调用序回放两张图的结局，并记录每次 run 的判据参数。"""
+
+    needs = frozenset({"game_link"})
+
+    def __init__(self, outcomes):
+        self._outcomes = list(outcomes)
+        self.graph_calls = 0
+        self.relinked = 0
+        self.deadlines: list = []
+        self.terminals: list = []
+
+    def start(self):
+        return True
+
+    def relink(self):
+        self.relinked += 1
+        return True
+
+    def graph(self, pipeline, image_dir):
+        idx = min(self.graph_calls, len(self._outcomes) - 1)
+        ok, outcome = self._outcomes[idx]
+        self.graph_calls += 1
+        return _ScriptedGraph(ok, outcome, self)
+
+
+class _ScriptedGraph:
+    def __init__(self, ok: bool, outcome: str, sink: _ScriptedSession):
+        self._ok = ok
+        self.last_outcome = outcome
+        self._sink = sink
+
+    def run(self, entry, reached=None, *, deadline_s=None,
+            terminals=None, stall_s=None):
+        self._sink.deadlines.append(deadline_s)
+        self._sink.terminals.append(terminals)
+        return self._ok
+
+
+def test_patch_restart_is_handed_over_not_failed(monkeypatch):
+    """补丁日「本次更新需要重启」：点掉后进程退出，是计划内一步，不是失败。
+
+    判据：图按专用终点收（terminals 里带 restart_pending）、清掉失效句柄、
+    重拉后重接链路再跑第二张图，最后照常进大厅。
+    """
+    windows = [1111, 2222]
+    spawned: list = []
+    monkeypatch.setattr(bs.game_process, "detect_game_exe",
+                        lambda: Path("g112-Win64-Shipping.exe"))
+    monkeypatch.setattr(bs.game_process, "game_running", lambda name: False)
+    monkeypatch.setattr(bs.game_process, "spawn",
+                        lambda exe, args: spawned.append(exe.name) or types.SimpleNamespace(pid=1))
+    monkeypatch.setattr(bs.game_process, "wait_for_window",
+                        lambda name, timeout, stop: windows.pop(0))
+    app = _App()
+    session = _ScriptedSession([(False, "restart_pending"), (True, "reached")])
+    ok, step, _s, logs = _run({"hall_timeout_s": 300}, app=app, session=session)
+
+    assert ok is True and step.last_outcome == "completed"
+    assert session.graph_calls == 2 and session.relinked == 1
+    assert session.terminals[0] == {bs.STARTUP_RESTART: "restart_pending"}
+    assert session.deadlines[0] == 300.0
+    assert session.deadlines[1] <= 300.0        # 第二程共用同一份预算，不是再给一份
+    assert spawned == ["g112-Win64-Shipping.exe", "g112-Win64-Shipping.exe"]
+    assert app.adopted == [1111, 2222]          # 旧句柄丢掉，采纳重启后的新窗口
+    assert any("按计划内重启衔接" in m for _lv, m in logs)
+    assert any("重启后已找到游戏窗口" in m for _lv, m in logs)
+
+
+def test_patch_day_budget_covers_all_three_legs(monkeypatch):
+    """闸门真装过补丁 → 大厅预算按补丁日放大：300s 只够首段（实测 265s）。"""
+    monkeypatch.setattr(bs.game_process, "detect_game_exe",
+                        lambda: Path("g112-Win64-Shipping.exe"))
+    monkeypatch.setattr(bs.game_process, "game_running", lambda name: False)
+    monkeypatch.setattr(bs.game_process, "spawn",
+                        lambda exe, args: types.SimpleNamespace(pid=1))
+    monkeypatch.setattr(bs.game_process, "wait_for_window",
+                        lambda name, timeout, stop: 1234)
+    monkeypatch.setattr(bs.LaunchGameStep, "_launcher_gate",
+                        lambda self, cfg, exe, stop, log: "updated")
+    session = _ScriptedSession([(True, "reached")])
+    ok, step, _s, logs = _run({"hall_timeout_s": 300}, session=session)
+    assert ok is True
+    assert session.deadlines == [bs.LaunchGameStep._PATCH_DAY_BUDGET_S]
+    assert any("补丁日" in m for _lv, m in logs)
+
+
+def test_restart_relaunch_waits_within_same_budget(monkeypatch):
+    """补丁日第二程的「等窗口」也吃同一份预算：剩余 5s 就不许按 300s 等。
+
+    否则硬上限会被这一段悄悄突破，900s 只是纸面数字。
+    """
+    clock = [100.0]
+    monkeypatch.setattr(bs.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(bs.game_process, "game_running", lambda name: False)
+    monkeypatch.setattr(bs.game_process, "spawn",
+                        lambda exe, args: types.SimpleNamespace(pid=1))
+    waits: list = []
+
+    def _wait(name, timeout, stop):
+        waits.append(timeout)
+        return 2222
+
+    monkeypatch.setattr(bs.game_process, "wait_for_window", _wait)
+    app = _App()
+    step = bs.LaunchGameStep(app)
+    session = _ScriptedSession([(True, "reached")])
+    logs: list = []
+    ok = step._restart_and_reenter(
+        session, 300.0, None, lambda m, lv="INFO": logs.append((lv, m)),
+        cfg={}, exe=Path("g112-Win64-Shipping.exe"), deadline_at=105.0)
+    assert ok is True and step.last_outcome == "completed"
+    assert waits == [5.0], "等窗口要按剩余预算截断，不能拿整段 300s"
+    assert app.adopted == [2222] and session.relinked == 1
+
+
+def test_relaunch_fallback_shares_one_deadline(monkeypatch):
+    """剩 5s 时直启等 5s 就用完了：不许再拉启动器、也不许再等第二个 5s。"""
+    clock = [100.0]
+    monkeypatch.setattr(bs.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(bs.game_process, "spawn",
+                        lambda exe, args: types.SimpleNamespace(pid=1))
+    waits: list = []
+
+    def _wait(name, timeout, stop):
+        waits.append(timeout)
+        clock[0] += timeout   # 等满就用掉预算
+        return 0
+
+    monkeypatch.setattr(bs.game_process, "wait_for_window", _wait)
+    spawned_launcher: list = []
+    monkeypatch.setattr(bs.game_process, "detect_launcher_exe", lambda: Path("Launcher.exe"))
+    monkeypatch.setattr(bs.game_process, "game_running", lambda name: False)
+    monkeypatch.setattr(bs.game_process, "spawn_launcher",
+                        lambda exe: spawned_launcher.append(exe.name) or True)
+
+    step = bs.LaunchGameStep(_App())
+    hwnd = step._launch_and_wait({}, Path("g112-Win64-Shipping.exe"), 300, None,
+                                 lambda m, lv="INFO": None, deadline_at=105.0)
+    assert hwnd == 0
+    assert waits == [5.0], "回退那一段没有预算了，不该再等"
+    assert spawned_launcher == [], "预算用尽后不许再产生拉起动作"
+
+
+def test_stop_signal_prevents_spawn(monkeypatch):
+    """停止已置位：一个拉起动作都不许发生（重启衔接里这条最容易被漏掉）。"""
+    spawned: list = []
+    monkeypatch.setattr(bs.game_process, "spawn",
+                        lambda exe, args: spawned.append(exe.name) or types.SimpleNamespace(pid=1))
+    stop = threading.Event()
+    stop.set()
+    step = bs.LaunchGameStep(_App())
+    hwnd = step._launch_and_wait({}, Path("g112-Win64-Shipping.exe"), 5, stop,
+                                 lambda m, lv="INFO": None)
+    assert hwnd == 0 and spawned == []
+
+
+def test_restart_before_relaunch_respects_budget_and_stop(monkeypatch):
+    """衔接还没开始就超预算/被叫停：不拉起、不接续，直接按对应结局收。"""
+    spawned: list = []
+    monkeypatch.setattr(bs.game_process, "game_running", lambda name: False)
+    monkeypatch.setattr(bs.game_process, "spawn",
+                        lambda exe, args: spawned.append(1) or types.SimpleNamespace(pid=1))
+    step = bs.LaunchGameStep(_App())
+    session = _ScriptedSession([(True, "reached")])
+    log = lambda m, lv="INFO": None  # noqa: E731
+
+    ok = step._restart_and_reenter(session, 300.0, None, log, cfg={},
+                                   exe=Path("g112-Win64-Shipping.exe"),
+                                   deadline_at=time.monotonic() - 1.0)
+    assert ok is False and step.last_outcome == "failed"
+    assert spawned == [], "预算已过，不许再拉起"
+
+    stop = threading.Event()
+    stop.set()
+    ok = step._restart_and_reenter(session, 300.0, stop, log, cfg={},
+                                   exe=Path("g112-Win64-Shipping.exe"),
+                                   deadline_at=time.monotonic() + 30.0)
+    assert ok is False and step.last_outcome == "stopped"
+    assert spawned == []
+
+
+def test_second_restart_request_is_refused(monkeypatch):
+    """只接一次重启：第二次弹重启提示说明客户端状态不对，交人工，不无限接力。"""
+    monkeypatch.setattr(bs.game_process, "detect_game_exe",
+                        lambda: Path("g112-Win64-Shipping.exe"))
+    monkeypatch.setattr(bs.game_process, "game_running", lambda name: False)
+    monkeypatch.setattr(bs.game_process, "spawn",
+                        lambda exe, args: types.SimpleNamespace(pid=1))
+    monkeypatch.setattr(bs.game_process, "wait_for_window",
+                        lambda name, timeout, stop: 1234)
+    session = _ScriptedSession([(False, "restart_pending"), (False, "restart_pending")])
+    ok, step, _s, logs = _run({"hall_timeout_s": 300}, session=session)
+    assert ok is False and step.last_outcome == "failed"
+    assert session.graph_calls == 2
+    assert any(lv == "ERROR" and "再次要求重启" in m for lv, m in logs)
+
+
+def test_window_closed_midway_is_its_own_outcome(window_ready):
+    """进程中途消失但不是重启终点：意外关闭，与「重启」分开报。"""
+    ok, step, _s, logs = _run({}, session=_Session(run_ok=False, outcome="task_failed"))
+    assert ok is False and step.last_outcome == "window_closed"
+    assert any(lv == "ERROR" and "不是更新后的计划内重启" in m for lv, m in logs)
+
+
+def test_stalled_is_reported_as_no_progress_not_timeout(window_ready):
+    """无进展判死：日志要能说清「画面冻住且认不出」，不是「时限不够」。"""
+    ok, step, _s, logs = _run({}, session=_Session(run_ok=False, outcome="stalled"))
+    assert ok is False and step.last_outcome == "stalled"
+    assert any(lv == "ERROR" and "无变化" in m for lv, m in logs)
+
+
+def test_hall_run_uses_stall_window_and_terminal_map(window_ready):
+    """平常日也要声明无进展窗口与重启终点：判据写死在步骤里，不靠调用方临时拼。"""
+    ok, step, session, _logs = _run({"hall_timeout_s": 120})
+    assert ok is True
+    assert session.seen["run_extra"] == {
+        "terminals": {bs.STARTUP_RESTART: "restart_pending"},
+        "stall_s": bs.LaunchGameStep._STALL_WINDOW_S,
+    }

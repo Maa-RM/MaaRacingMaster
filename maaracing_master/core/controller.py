@@ -92,6 +92,7 @@ class StepSession:
         self.needs = frozenset(needs)
         self._grp = grp
         self._graph = None
+        self._graph_unsettled = False  # 换图/收尾一旦收不干净就锁死：不再建图、不还宿主资源
         self._touched = False  # 是否动过宿主资源（含半初始化）
         self._closed = False
 
@@ -111,32 +112,76 @@ class StepSession:
                 return False
         return True
 
+    def relink(self) -> bool:
+        """窗口换了一个之后重接链路（进程重启衔接专用）。
+
+        `start()` 是幂等的、只建一次链路，重启后原样再调会被直接返回成功而留着
+        旧句柄；这里显式重连一次。调用前必须已经 `forget_window()` 并采纳了新
+        窗口（旧句柄随进程一起失效，无法校验）。
+        """
+        if not self.needs:
+            return True
+        if "game_link" in self.needs and not self._app.connect(grp=self._grp):
+            _clog(self._grp, "重启后游戏窗口连接失败", "ERROR")
+            return False
+        if "wgc_capture" in self.needs:
+            # 旧采集器还挂在已经随进程消失的窗口句柄上，必须先停再启；
+            # `_start_wgc_capture` 见到运行中的采集器会直接返回，不停就永远是旧的那只。
+            self._app._stop_wgc_capture()
+            self._app._start_wgc_capture(grp=self._grp)
+            cap = getattr(self._app, "_wgc_capture", None)
+            if cap is None or not cap.is_running:
+                _clog(self._grp, "重启后截图采集未就绪", "ERROR")
+                return False
+        return True
+
     def graph(self, pipeline, image_dir):
-        """建导航图并登记所有权（会话独占）。图与模板目录由步骤自己指定。"""
+        """建导航图并登记所有权（会话独占）。图与模板目录由步骤自己指定。
+
+        同一会话里第二次调用 = 换一张图（重启衔接要再跑一遍启动图）：先把上一张
+        按 shutdown 收摊，收不干净就按污染隔离并拒绝继续——两张图共用同一个 ctx
+        的句柄，旧图未收摊就建新图会把原生回调叠在一起。
+        """
         from maaracing_master.core.nav_graph import NavGraph
 
+        if self._graph_unsettled:
+            raise RuntimeError("上一张导航图未收摊，拒绝在同一会话里再建一张")
+        if self._graph is not None and not self._retire_graph():
+            raise RuntimeError("上一张导航图未收摊，拒绝在同一会话里再建一张")
         g = NavGraph(self._app.ctx)
         g.set_log_group(self._grp.id if self._grp is not None else None)
         g.add_plugin(Path(pipeline), Path(image_dir))
         self._graph = g
         return g
 
+    def _retire_graph(self) -> bool:
+        """把当前图收摊并摘掉引用；返回 False = 未收摊（已塞进隔离区并锁死会话）。"""
+        if self._graph_unsettled:
+            return False
+        graph, self._graph = self._graph, None
+        if graph is None:
+            return True
+        try:
+            settled = graph.shutdown()
+        except Exception as exc:  # noqa: BLE001 —— 按未收摊处理，宁可泄漏
+            _clog(self._grp, f"导航图收尾异常，按未收摊处理: {exc!r}", "ERROR")
+            settled = False
+        if not settled:
+            # 未收摊的图隔离持有到进程结束：丢引用 = 交给 GC 不定时析构原生句柄。
+            # 同时锁死会话：换图时已摘掉引用，若只隔离不记状态，`close()` 会以为
+            # 没有图、照常还掉宿主资源——原生 worker 还活着就销毁句柄会崩。
+            self._graph_unsettled = True
+            self._app._teardown_quarantine.append(graph)
+        return settled
+
     def close(self) -> bool:
         """回收（幂等、不抛）。返回 False = 框架未收摊：此时既不复用也不释放宿主资源。"""
         if self._closed:
-            return True
+            # 收尾失败过的会话不许在第二次调用时假装成功：状态锁在 `_graph_unsettled`。
+            return not self._graph_unsettled
         self._closed = True
-        if self._graph is not None:
-            graph, self._graph = self._graph, None
-            try:
-                settled = graph.shutdown()
-            except Exception as exc:  # noqa: BLE001 —— 按未收摊处理，宁可泄漏
-                _clog(self._grp, f"导航图收尾异常，按未收摊处理: {exc!r}", "ERROR")
-                settled = False
-            if not settled:
-                # 未收摊的图隔离持有到进程结束：丢引用 = 交给 GC 不定时析构原生句柄
-                self._app._teardown_quarantine.append(graph)
-                return False
+        if not self._retire_graph():
+            return False
         if self._touched:
             self._app.release_step_session(grp=self._grp)
         return True

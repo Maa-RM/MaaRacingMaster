@@ -112,6 +112,77 @@ def test_reached_requires_terminal_node_completed(settled_maa):
     assert g2.last_outcome == "reached"
 
 
+def _node(completed: bool):
+    return MagicMock(completed=completed)
+
+
+def test_declared_terminal_wins_over_reached(settled_maa):
+    """一条图可以有多个「正常结束」：计划内重启收在自己的终结点上。
+
+    这条路径必须返回 False 并给出标签，否则调用方只会看到 job 成功、把它当到大厅。
+    """
+    g = _graph(_Ctx(), _Job(done=True, succeeded=True))
+    g._tasker.get_latest_node.side_effect = lambda name: _node(True)
+    assert g.run("startup.boot", reached="startup.done",
+                 terminals={"startup.restart.end": "restart_pending"}) is False
+    assert g.last_outcome == "restart_pending"
+
+
+def test_terminal_not_hit_falls_through_to_reached(settled_maa):
+    """终结点没命中就不许改结局：仍按 reached 校验，避免「声明了就当命中」。"""
+    g = _graph(_Ctx(), _Job(done=True, succeeded=True))
+    g._tasker.get_latest_node.side_effect = (
+        lambda name: _node(name != "startup.restart.end"))
+    assert g.run("startup.boot", reached="startup.done",
+                 terminals={"startup.restart.end": "restart_pending"}) is True
+    assert g.last_outcome == "reached"
+
+
+def test_stall_window_reports_stalled(settled_maa):
+    """画面不更新且无节点命中：按无进展判死，结局是 stalled 而不是 deadline。"""
+    g = _graph(_Ctx(), _Job(done=False))
+    t0 = time.perf_counter()
+    assert g.run("startup.boot", deadline_s=10.0, stall_s=0.2) is False
+    assert g.last_outcome == "stalled"
+    assert time.perf_counter() - t0 < 2.0, "无进展要当场收，不等总时限"
+
+
+def test_frame_updates_suppress_stall(settled_maa, monkeypatch):
+    """画面一直在动（帧号在前进）：装载慢也不算无进展，交给总时限。"""
+    ctx = _Ctx()
+    ids = iter(range(2, 10_000))
+
+    def _fresh():
+        return (object(), next(ids), 0.0, 5.0)
+
+    ctx.capture.frame_with_age.side_effect = _fresh
+    g = _graph(ctx, _Job(done=False))
+    assert g.run("startup.boot", deadline_s=0.6, stall_s=0.25) is False
+    assert g.last_outcome == "deadline"
+
+
+def test_node_hits_suppress_stall(settled_maa):
+    """画面冻住但还能认出页面（节点命中）：同样不算无进展。"""
+    import threading
+
+    g = _graph(_Ctx(), _Job(done=False))
+    stop = threading.Event()
+
+    def _tap():
+        while not stop.is_set():
+            g._last_hit_at = time.monotonic()
+            time.sleep(0.05)
+
+    t = threading.Thread(target=_tap, daemon=True)
+    t.start()
+    try:
+        assert g.run("startup.boot", deadline_s=0.6, stall_s=0.25) is False
+    finally:
+        stop.set()
+        t.join(timeout=1.0)
+    assert g.last_outcome == "deadline"
+
+
 # ---------------- 动作桥的致命/可重试分类 ----------------
 
 class _Argv:

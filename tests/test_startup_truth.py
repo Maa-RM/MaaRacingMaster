@@ -124,6 +124,53 @@ def test_end_node_is_referenced_and_marked():
 
 
 @pytest.mark.skipif(not PIPELINE.is_file(), reason="启动链真源不存在")
+def test_restart_prompt_beats_text_fallback():
+    """补丁日的重启提示必须先于文字兜底被认出来，且点击与收尾在同一个节点里。
+
+    历史（2026-12-02）：这条提示落进 `startup.advance`——它的白名单里有「确认」，
+    提示被当普通推进按钮点掉，进程退出后判基础设施故障。这里锁五件事：
+
+    1. 汇聚候选里它排在兜底门之前；
+    2. **兜底门等完 1.2 秒后也先查它**——提示可能在这段延时里才弹出来；
+    3. 判据取整句而不是「确认」，且正文与按钮必须**同帧**成立（And + box_index）；
+    4. 点击节点自己就是终点（没有 next）：框架点完不再取帧，进程退出不会把收尾
+       判成采集断开；
+    5. 点完不停顿。
+    """
+    graph, _ = _graph()
+    nxt = graph["startup.boot"]["next"]
+    assert nxt.index("startup.restart.confirm") < nxt.index("startup.advance.gate")
+    assert graph["startup.advance.gate"]["next"][0] == "startup.restart.confirm", \
+        "兜底门延时后才扫下一跳：重启提示必须排在 advance 之前，否则又被「确认」点掉"
+
+    confirm = graph["startup.restart.confirm"]
+    ando = confirm["recognition"]["param"]
+    assert confirm["recognition"]["type"] == "And"
+    assert ando["all_of"] == ["startup.spec.restart_text", "startup.spec.restart_button"]
+    assert ando["box_index"] == 1, "落点必须是按钮框，取正文框会点到文字上"
+    assert not confirm.get("next"), "点击节点自己就是终点，不能再取一帧走 DirectHit"
+    assert confirm["attach"]["_end"] is True
+
+    text = graph["startup.spec.restart_text"]["recognition"]["param"][
+        "custom_recognition_param"]
+    assert "本次更新需要重启" in text["expected"]
+    assert all(w not in ("确认", "确定") for w in text["expected"]), \
+        "提示判据用「确认」会把任意弹窗都算进来，认错的后果是关掉正在跑的游戏"
+    assert text.get("on_tie") == "abstain"
+
+    button = graph["startup.spec.restart_button"]["recognition"]["param"][
+        "custom_recognition_param"]
+    assert button["expected"] == ["确认"]
+    assert button.get("on_tie") == "abstain"
+    for spec in ("startup.spec.restart_text", "startup.spec.restart_button"):
+        assert graph[spec]["attach"].get("_anchor_only") is True
+
+    click = confirm["action"]["param"]["custom_action_param"]
+    assert click["wait_after_ms"] == 0, "点击后进程 1~2s 就退出，不能带停顿"
+    assert confirm["post_delay"] == 0
+
+
+@pytest.mark.skipif(not PIPELINE.is_file(), reason="启动链真源不存在")
 def test_every_node_declares_timing_explicitly():
     """默认值（timeout 20s / delay 200ms / rate_limit 1s）会让链路慢一个数量级，
     所以每个节点都显式写全，防止后续编辑悄悄回落到默认。"""
