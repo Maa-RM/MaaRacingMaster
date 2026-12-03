@@ -639,6 +639,9 @@
       pending = requestAnimationFrame(relayout);
     }
     window.addEventListener('resize', schedule);
+    // 倍率变化不一定伴随 resize（壳层可单独推新系数）：引导开着时必须重算，
+    // 否则遮罩与高亮框仍是旧坐标系，点击会落在遮罩上
+    window.addEventListener('maarm:ui-scale', schedule);
     // 捕获阶段监听，页面内部滚动容器也能触发
     document.addEventListener('scroll', schedule, true);
   }

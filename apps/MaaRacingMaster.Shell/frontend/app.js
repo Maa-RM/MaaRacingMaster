@@ -594,6 +594,8 @@
     // 缩放变了，标题栏高度与交互区矩形都要按新坐标重报
     reportDragExcludes();
     moveTabSlider(TAB_ORDER[_curTabIdx]);
+    // 已打开的浮层（首次引导）要按新坐标系重算：倍率变化不一定伴随 resize
+    window.dispatchEvent(new CustomEvent('maarm:ui-scale', { detail: k }));
   }
 
   // 缩放随窗口尺寸变化（拖动边框松手后壳层会重推），故 resize 时只重报矩形

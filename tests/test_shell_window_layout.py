@@ -114,8 +114,17 @@ def test_frontend_scales_from_shell_not_from_viewport():
     assert "PostUiScale(WindowNative.GetWindowHandle(this));" in main, (
         "导航完成后没有补推缩放系数（小屏冷启动会按 1.0 绘制）"
     )
+    # 倍率单独变化（不伴随 resize）时，已打开的引导必须重算
+    assert "maarm:ui-scale" in app, "倍率变化没有通知浮层"
+    assert "window.addEventListener('maarm:ui-scale', schedule)" in onboarding, (
+        "引导只监听 resize/scroll，倍率单独变化时遮罩会留在旧坐标系"
+    )
     # 工作区：rcWork 是四条边，必须先相减再交给尺寸算式
     assert "info.rcWork.Right - info.rcWork.Left" in main, "工作区宽高没有按左右边界相减"
+    # 跨屏回收要看窗口完整矩形，不能只比宽高
+    assert "GetWindowRect(hwnd, out var rect)" in main and "rect.Right <= _workArea.X + _workArea.Width" in main, (
+        "回收判定只看宽高，窗口伸出工作区时不会被收回"
+    )
     # 不做重排：样式表里不得出现宽度断点
     css = (SHELL / "frontend" / "style.css").read_text(encoding="utf-8")
     assert "@media (max-width" not in css, "出现了宽度断点（本方案改为整体缩放，不重排）"

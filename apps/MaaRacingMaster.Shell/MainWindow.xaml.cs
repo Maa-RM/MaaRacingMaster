@@ -553,14 +553,20 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>换屏 / 改分辨率 / 拖动结束后的对齐：窗口小于当前目标就收进来并居中；
-    /// 换了更小的屏导致窗口超出工作区时也收进来；用户主动拉大（仍在工作区内）不动。</summary>
+    /// 换到更小的屏、窗口矩形有任何一边伸出工作区时也收进来；用户主动拉大且完整落在
+    /// 工作区内时不动。</summary>
     private void ReconcileSizing(IntPtr hwnd)
     {
         EnsureSizing(hwnd);
         var size = AppWindow.Size;
-        var fitsWorkArea = !_hasWorkArea
-            || (size.Width <= _workArea.Width && size.Height <= _workArea.Height);
-        if (fitsWorkArea && size.Width >= _sizing.StartupWidthPx && size.Height >= _sizing.StartupHeightPx)
+        var insideWorkArea = true;
+        if (_hasWorkArea && GetWindowRect(hwnd, out var rect))
+        {
+            insideWorkArea = rect.Left >= _workArea.X && rect.Top >= _workArea.Y
+                && rect.Right <= _workArea.X + _workArea.Width
+                && rect.Bottom <= _workArea.Y + _workArea.Height;
+        }
+        if (insideWorkArea && size.Width >= _sizing.StartupWidthPx && size.Height >= _sizing.StartupHeightPx)
             return;
         ApplyStartupSizing(hwnd);
     }
@@ -678,6 +684,9 @@ public sealed partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
 
     /// <summary>HTML 标题栏双区域注册：Draggable = 整条标题栏带（系统处理拖动 +
     /// 双击最大化）；Passthrough = 各交互区精确矩形（brand/tabs/win-controls，输入穿透交给 HTML）。
