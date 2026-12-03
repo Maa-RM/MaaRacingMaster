@@ -23,9 +23,7 @@ import time
 import pytest
 
 try:
-    from maaracing_master.core import clicker as clicker_mod
     from maaracing_master.core import gamepad_cursor as gpc
-    from maaracing_master.core.clicker import Clicker
     from maaracing_master.core.gamepad_cursor import GamepadClicker
     _OK, _ERR = True, ""
 except Exception as exc:  # noqa: BLE001 —— CI 轻依赖环境缺 maa/… 时整文件跳过
@@ -71,7 +69,6 @@ class _FakePad:
 @pytest.fixture
 def recorder(monkeypatch):
     rec = _RecordingLogger()
-    monkeypatch.setattr(clicker_mod, "logger", rec)
     monkeypatch.setattr(gpc, "logger", rec)
     return rec
 
@@ -258,19 +255,12 @@ def test_healthy_navigation_completes_and_releases_slot(nav, recorder, monkeypat
 
 
 # ------------------------------------------------------------------
-#  Clicker 层：分派、real 模式不参与、避让短预算
+#  引擎侧：预算/标签落到任务字典
 # ------------------------------------------------------------------
 
 
-def test_clicker_dispatch_and_real_mode_opt_out(nav):
-    for mode in ("real", "bg_winpos", "bg_cursor"):
-        c = Clicker(hwnd=0, mode=mode)
-        assert c.watchdog_tick() is None, f"{mode} 模式的槽是同步结果槽，不存在「导航卡住」"
-        assert c.slot_diag() is None
-
-
 def test_gamepad_submit_propagates_budget_and_label(nav):
-    """预算/标签经 Clicker → GamepadClicker 落到任务字典（计时起点=提交时刻）。"""
+    """预算/标签经 submit 落到任务字典（计时起点=提交时刻）。"""
     assert nav.submit((10, 10), task_type="move", intent=True,
                       label="shoo:x", budget_s=1.5) is True
     diag = nav.slot_diag()

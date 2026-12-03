@@ -17,14 +17,14 @@ train_stick_speed 速度模型）沉淀而来，供 core.clicker 的「后台(�
 from __future__ import annotations
 
 import math
-from typing import Any
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
+from typing import Any
 
-import numpy as np
 import cv2
+import numpy as np
 
 from maaracing_master.core.cursor_detector import (
     detect_cursor,
@@ -80,6 +80,12 @@ CONFIRM_HOLD_S = 0.15         # 确认键标称按住时长（秒），press_con
 class GamepadClicker:
     """手柄光标导航 + 确认点击（**导航线程化**）。
 
+    接入状态：**独立引擎，不接入任何点击方式**。手柄点击方式已从 Clicker 下线
+    （分派、任务槽、绑定与自愈层一并移除），当前没有生产消费者——导航点击由
+    real / bg_winpos / bg_cursor 三种方式承担。要用本引擎时由需要观测或驱动游戏
+    内光标的一方直接实例化，并自行承担看门狗与取消的驱动（原先由 Clicker 代转）。
+    纯视觉光标识别在 core.cursor_detector，不依赖本模块。
+
     注入：
       - capture: 截图能力对象（提供 .screenshot()，即 core.capabilities.
         CaptureCapability）、返回 RGB ndarray 帧的 callable，或 .get_latest() 裸帧源。
@@ -103,7 +109,8 @@ class GamepadClicker:
         6. 槽的时效真源 = 任务的 `submitted_ts` 与 `_progress["ts"]`；看门狗
            （`watchdog`）是唯一消费者，不在别处另记一份占用时长。
       - vgamepad 唯一所有者是导航线程；主循环经 submit/cancel/swap_gpad 控制。
-      - 槽看门狗由主循环经 `Clicker.watchdog_tick()` 驱动（P0-1）。
+      - 槽看门狗（`watchdog`）由驱动本引擎的一方按帧调用；原先经
+        `Clicker.watchdog_tick()` 代转，那条转发已随手柄点击方式下线。
     """
 
     def __init__(self, capture, gpad, model_path: Path | None = None,
@@ -393,8 +400,10 @@ class GamepadClicker:
         """读一帧（三种注入形态都吃：callable / 截图能力对象 / WgcCapture 裸帧源）。
 
         截图能力对象这条分支（`CaptureCapability.screenshot()`）是 v4 装配的注入形态
-        （`bind_gamepad(self.ctx.capture, ...)`）；漏认它会让闭环静默拿到 None，
-        表现为「摇杆从未推出 + PEEP 无光标内容」却被判成 device_lost（2026-09-10）。
+        （原经 `Clicker.bind_gamepad(self.ctx.capture, ...)` 转入，该绑定层已下线，
+        下面的说明仍按「谁直接实例化本引擎，就传哪种 capture」理解）；漏认它会让闭环
+        静默拿到 None，表现为「摇杆从未推出 + PEEP 无光标内容」却被判成
+        device_lost（2026-09-10）。
         """
         cap: Any = self._capture  # 注入形态三选一（callable / 截图能力对象 / 裸帧源），无统一协议
         if callable(cap):
