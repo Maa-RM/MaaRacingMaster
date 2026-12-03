@@ -23,15 +23,11 @@ models/
    Windows 的「全部解压」会多套一层以 zip 命名的目录——直接从 zip 里拖文件夹过去更稳。
 3. 重启 MaaRM 后生效。
 
-校验值（代码 `model_assets.MODEL_MANIFEST` 同源）：
+校验值（文件大小 + SHA256）不在此复制，真源是 [`model_assets.MODEL_MANIFEST`](../../model_assets.py)：
+安装器校验、发布打包与前端「模型清单」都从那一处取。
 
-- `perception/model.onnx`：10,665,412 字节，SHA256
-  `0ffc20ae13b334bfeccb74e0eeef00c3e6ba98378ab482170c17f33a13ef06af`
-- `lane/plus_small_384x640.onnx`：543,156 字节，SHA256
-  `bd35423f6a8a0071f908b74c1a7592210479e24c3714c7091a708eef95cb4bcc`
-- `lane/plus_small_fp16_384x640.onnx`：314,482 字节，SHA256
-  `abdf3d46706c0dc259d178df8a27ae23b9c3ce03f658e75aadc391b035bd9e26`
-  （由上一份权重 `keep_io_types` 转 FP16，仅 DML 使用；缺失或会话失败时回退 FP32）
+- `lane/plus_small_fp16_384x640.onnx` 由 FP32 权重按 `keep_io_types` 转出，仅 DML 使用；
+  缺失或会话失败时回退 FP32。
 
 车道线权重缺失或校验失败时，车道线驾驶无法启动。街车权重缺失时可保持车道。
 

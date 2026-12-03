@@ -1,6 +1,6 @@
 # MaaRacingMaster — AI 协作守则
 
-> 每次会话必守的行为红线与判断原则；只规定「**什么时候该做什么**」，「怎么做」一律走文末细则指针。条目分两类：**红线**（违反即客观错、可机检或可复现）不得例外，没有「这次特殊」；**引导**（判断启发式）遇正当例外可偏离，但不得跳过它给出的必答问题。收录判据：**换一项工作（工作流）仍成立**、且在项目里无其他 home；新增长期规则或门禁前先答「防什么失败模式、有何证据、为何不能写进已有 home」，**修改本文件时按同一判据一并审计被触及的存量条目**。会话开始时！必须！先读仓库根 `AGENTS.local.md`或`AGENTS.override.md`（如有，无则跳过）
+> 每次会话必守的行为红线与判断原则；只规定「**什么时候该做什么**」，「怎么做」一律走文末细则指针。条目分两类：**红线**（违反即客观错、可机检或可复现）不得例外，没有「这次特殊」；**引导**（判断启发式）遇正当例外可偏离，但不得跳过它给出的必答问题。收录判据：**换一项工作（工作流）仍成立**、且在项目里无其他 home；新增长期规则或门禁前先答「防什么失败模式、有何证据、为何不能写进已有 home」——**没有已经发生过的失败就不新增**，可由代码或配置算出的数值只放指针；**修改本文件时按同一判据一并审计被触及的存量条目**。会话开始时！必须！先读仓库根 `AGENTS.local.md`或`AGENTS.override.md`（如有，无则跳过）
 
 ## 角色与总原则
 
@@ -56,7 +56,7 @@
 
 ## 作业纪律与提交红线
 
-1. **git 历史与远端**（红线）：稳定线 master **禁止对已推送历史 rebase / squash / force push**，修正一律新 commit 前进；master 受 GitHub 规则集保护（必须 PR、只允许压扁合并）。**主题分支（`feat/**`、`fix/**`、`chore/**`、`hotfix/**`、`release/**`）不受此限**：允许直接 push（授权见红线 5）、允许对已推送历史改写（一律 `--force-with-lease`，只落自身、永不触碰稳定线）；一个主题一条分支，合入即删，不把主题分支当档案或续做点（跨周工作按可交付里程碑拆，见 [ADR-0028](docs/adr/0028-arch-global-分支模型定为单主干与短命主题分支.md)）。进稳定线的内容须**先整理、后开 PR**，语义完整才合入。**并行写入要有各自独立的工作区与分支**，共享检出内禁止改史、禁止丢弃别人未提交的内容。commit 粒度与 amend 边界见 [`skills/project-update/SKILL.md`](skills/project-update/SKILL.md)「提交纪律」。
+1. **git 历史与远端**（红线）：稳定线 master **禁止对已推送历史 rebase / squash / force push**，修正一律新 commit 前进；master 受 GitHub 规则集保护（必须 PR、只允许压扁合并）。**主题分支（`feat/**`、`fix/**`、`chore/**`、`hotfix/**`、`release/**`）不受此限**：允许直接 push（授权见红线 5）、允许对已推送历史改写（一律 `--force-with-lease`，只落自身、永不触碰稳定线）；一个主题一条分支，合入即删，不把主题分支当档案或续做点（跨周工作按可交付里程碑拆，见 [ADR-0028](docs/adr/0028-arch-global-分支模型定为单主干与短命主题分支.md)）。进稳定线的内容须**先整理、后开 PR**，语义完整才合入。**并行写入要有各自独立的工作区与分支**，共享检出内禁止改史、禁止丢弃别人未提交的内容。commit 粒度与 amend 边界见 [`docs/RELEASE.md`](docs/RELEASE.md)「commit 粒度」。
 2. **临时验证产物用完即清**（中间文件、一次性脚本输出），收尾时 `git status` 确认无预期外未跟踪文件；资产与临时产物的分界见 [tools/experiments/README.md](tools/experiments/README.md)。
 3. Python 一律用仓库根 `.venv`；PATH 上的裸 `python` 可能是更旧版本，直接用会得出假红结论。
 4. 执行命令后**确认退出状态**；失败时保留足以定位问题的 stdout/stderr，**不得从截断摘要推断成功**。
@@ -66,7 +66,7 @@
 
 ## 版本交付与协作
 
-- **最终产物按最终状态整面生成**：标题、文件名、正文、注释、commit、PR、交付说明都不逐词删改被否措辞；假设读者只掌握仓库现状、不掌握本次会话过程——被否方案、中间尝试、「无 X」式声明不得成为命名或叙述中心；保留真实基线变化与必要诊断。落笔、提炼、收尾与交付细则见 [`skills/doc-state-gate/SKILL.md`](skills/doc-state-gate/SKILL.md)。
+- **最终产物按最终状态整面生成**：标题、文件名、正文、注释、commit、PR、交付说明都不逐词删改被否措辞；假设读者只掌握仓库现状、不掌握本次会话过程——被否方案、中间尝试、「无 X」式声明不得成为命名或叙述中心；保留真实基线变化与必要诊断。落笔、提炼、收尾与交付细则见 [`docs/README.md`](docs/README.md)「文档写作规范」。
 - 对外变更记录在 `docs/update_log.md` 对应版本小节，**面向玩家的更新说明**；收录判据见 [docs/README.md](docs/README.md)「update_log 收录判据」，Release 正文由 `scripts/release/extract_changelog.py` 抽取。
 - **方向裁决口径**：用户明确确认实施方向后，视为该方向已完成对齐——后续审查（含独立复核与反例检查）发现的可处理事项一律转为实施任务，不构成重复征求方向确认的理由。仅当发现违反绝对红线、方向所依赖的关键事实被证伪、**新出现的足以改变原取舍的重大风险**（须说明新证据与影响），或存在尚未授权的不可逆动作时，才重新暂停并给出具体证据；不得以「方案仍可完善」「迁移尚未完成」为由续问。**方向确认只覆盖已同意范围内的实施，对外可见动作按红线 5 各自的授权规则执行**。用户对某个判断的纠正（「这个不对」）是待处理的意见，不是方向裁决：前者认真处理，后者服从。
 
@@ -76,9 +76,9 @@
 |---|---|
 | 提交前跑什么、维护者台账、协作流程 | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | 文档怎么写（文档头 / 指针纪律 / 数值禁令 / plan 规范） | [docs/README.md](docs/README.md) |
-| 写/改项目文档、起草 plan 与模板时的落笔自查（现状 vs 过程、变更史与元叙述不入正文） | [`skills/doc-state-gate/SKILL.md`](skills/doc-state-gate/SKILL.md) |
+| 写/改项目文档、起草 plan 与模板时的落笔自查，以及回复 / 交付 / PR / issue / commit 发送前的回声与评审成本检查（现状 vs 过程、变更史与元叙述不入正文） | [docs/README.md](docs/README.md)「文档写作规范」 |
 | A / B / C 问题分级、C 类实验两条硬约束、实验资产边界 | [tools/experiments/README.md](tools/experiments/README.md) |
-| 发版流程、版本号与 tag、changelog 抽取、**提交纪律**（commit 粒度 / amend 边界） | [`skills/project-update/SKILL.md`](skills/project-update/SKILL.md) |
+| 发版流程、版本号与 tag、changelog 抽取、**提交纪律**（commit 粒度 / amend 边界） | [docs/RELEASE.md](docs/RELEASE.md) |
 | ADR 准入条件与状态机 | [docs/adr/README.md](docs/adr/README.md) |
 | 模板图与锚点采集、真源校验器 | [tools/pipeline/README.md](tools/pipeline/README.md) |
 | 环境自检与启动排错 | [docs/SELF_CHECK.md](docs/SELF_CHECK.md) |

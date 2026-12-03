@@ -36,7 +36,7 @@ MaaFramework 生态已经给出标准答案：**pipeline 节点即真源**，且
 
 **废弃**：五段概念（anchors/stages/routes/transitions/policies 作为 schema）、编译器、graph\_api、E/P 校验系列、auto\_shoo 避让补丁、detector 灰度匹配与 module.py 内联匹配、parity 测试（实际拓扑=先接线后删，拆 a/b/c/d 四步）。
 
-> **auto\_shoo 一条已于 2026-09-11 翻案**（其余仍成立）：P4c 当时以图内节点的 `mask_cursor` 遮挡过滤替代全部避让，但 `mask_cursor` 只装在模板识别桥上，**OCR 通路没有遮挡处理**，实机被读脏（出价按钮文字读成「出价.39,5」、输入框瞬空读振荡）。现按新证据重接为三层防线：主动避让（`Clicker.auto_shoo`，异步 `submit_move` 不点击）+ 消费侧读数剔除 + 判定精确化，口径见 treasure CODE\_WIKI。原「防反应式躲避被悄悄加回」的反向锁已改为正向锁并写明依据。
+> **auto\_shoo 一条已于 2026-09-11 翻案**（其余仍成立）：P4c 当时以图内节点的 `mask_cursor` 遮挡过滤替代全部避让，但 `mask_cursor` 只装在模板识别桥上，**OCR 通路没有遮挡处理**，实机被读脏（出价按钮文字读成「出价.39,5」、输入框瞬空读振荡）。当时按新证据重接为三层防线：主动避让（异步 `submit_move` 不点击）+ 消费侧读数剔除 + 判定精确化，口径见 treasure CODE\_WIKI。**2026-12 更新**：手柄点击方式下线后，这三层依赖的光标真值与避让判定都不再有数据源（见 §5），口径保留作历史结论与恢复依据，不代表现役行为。
 
 ***
 
@@ -53,7 +53,7 @@ MaaFramework 生态已经给出标准答案：**pipeline 节点即真源**，且
 
 ## 2. 节点模型（schema v4）
 
-存储格式 = MAA pipeline 的直接超集，编辑器字段一律 `_` 前缀，加载时内存剥离。三类元素：
+存储格式 = MAA pipeline 的直接超集。节点元数据（`_label`/`_page`/`_entry` 等）一律放在 **`attach`** 内，键名保留 `_` 前缀——**顶层 `_xxx` 会被框架解析器静默丢弃**，`truth` 也只从 `attach` 读元数据。三类元素：
 
 | 元素      | 说明                                                                                                   |
 | ------- | ---------------------------------------------------------------------------------------------------- |
@@ -64,8 +64,10 @@ MaaFramework 生态已经给出标准答案：**pipeline 节点即真源**，且
 ```jsonc
 {
   "hall.enter_treasure": {
-      "_label": "大厅 → 鉴宝入口",
-      "_page": "hall",
+      "attach": {
+          "_label": "大厅 → 鉴宝入口",
+          "_page": "hall"
+      },
       // 自定义识别/动作走 v2 归一形：type=Custom + param 黑盒透传注册名与参数
       // （MPE 对类型值做严格枚举白名单，直写自定义名导入即抛）
       "recognition": {"type": "Custom", "param": {
@@ -95,7 +97,7 @@ MaaFramework 生态已经给出标准答案：**pipeline 节点即真源**，且
 
 - **类型值白名单**：`recognition`/`action` 只接受 MaaFW 枚举；自定义识别/动作以 **v2 归一形**书写——`"recognition": {"type": "Custom", "param": {"custom_recognition": <注册名>, "custom_recognition_param": {...}}}`，动作同理（`custom_action` / `custom_action_param` 进 `action.param`）。v1 平铺协议仍合法（框架同一解析路径），但不再是项目形态。
 
-- **根级扩展字段双向无损**：节点根级的未知字段（含 `_` 前缀）由 MPE `extras` 机制原样保留并导出散回；`custom_recognition_param` / `custom_action_param` 内容整体黑盒透传。**扩展字段禁止写进标准字段的 param 深处**（那里 MPE 会丢未知键）。
+- **根级扩展字段双向无损**：节点根级的未知字段（含 `_` 前缀）由 MPE `extras` 机制原样保留并导出散回；`custom_recognition_param` / `custom_action_param` 内容整体黑盒透传。**扩展字段禁止写进标准字段的 param 深处**（那里 MPE 会丢未知键）。注意「编辑器往返保留」不等于「运行时可读」：MaaFW 运行时解析器会静默丢弃顶层 `_xxx`，项目元数据一律放 `attach`（见 §2 开头的读写口径与 §7.2 的 round-trip 分界）。
 
 - **协议形态 = v2 归一**：`get_node_data`（官方 PipelineDumper）只吐 v2 并补齐默认值，MPE 保存亦产 v2；强制 v1 = 每次画布存盘与工具对赌、diff 反复翻转。v1 平铺协议框架仍合法（`PipelineParser` 唯一废弃硬报错是 `is_sub`/`interrupt`，v1/v2 共用同一套参数解析路径，新字段两边同时生效），读取面双形态兼容不许删（人手写/历史文件/官方示例仍可能是 v1）。真源自洽由 `tools/pipeline/truth.py`（CI）看护；归档 speedrush 另有生成器回归锁 `maaracing_master/plugins/_archive/speedrush/tests/test_speedrush_truth.py`（生成器输出 == 入库真源）。
 
@@ -164,18 +166,18 @@ v3 的 `anchors / stages / transitions / routes / policies` 五段、`<id>_asset
 
 ## 5. 光标遮挡防线（按通路分治）
 
-光标是**已知遮挡物**（位置由我们移动，图案固定渲染）。遮挡处理按识别通路分治（真源：`core/clicker.py` 与 `core/nav_graph.py`，坑点见 [core/CODE_WIKI.md](../maaracing_master/core/CODE_WIKI.md) §5.2）：
+光标是**已知遮挡物**（位置由我们移动，图案固定渲染）。遮挡处理按识别通路分治（历史真源：`core/clicker.py` 与 `core/nav_graph.py`，坑点见 [core/CODE_WIKI.md](../maaracing_master/core/CODE_WIKI.md) §5.2）：
 
 | 通路 | 机制 | 状态 |
 | --- | --- | --- |
-| 图侧模板识别 | `MaaRM_Template` 的 `mask_cursor` 遮挡拒绝（`gamepad_cursor_pos` 提供光标真值，命中框被遮占比超 `max_occlusion` 即拒） | 现役 |
-| OCR 读数 / 决策段内联匹配 | 反应式避让 `Clicker.auto_shoo`（异步 `submit_move` 不点击）+ 消费侧遮挡剔除 / 锚点防抖兜底 | 现役 |
+| 图侧模板识别 | `MaaRM_Template` 的 `mask_cursor` 遮挡拒绝（命中框被遮占比超 `max_occlusion` 即拒） | **无数据源**：光标真值原由手柄光标导航器提供，那条链路已随手柄点击方式下线，`cursor_pos` 恒 None，节点按「无光标」处理 |
+| OCR 读数 / 决策段内联匹配 | 反应式避让（异步 `submit_move` 不点击）+ 消费侧遮挡剔除 / 锚点防抖兜底 | **已移除**：避让判定随 `Clicker` 的手柄分派层一起下线 |
 
-- `mask_cursor` 只装在图内节点上，OCR 通路无遮挡处理会被读脏——故 OCR / 内联匹配必须走 `auto_shoo`，两者不可互相替代（曾以 `mask_cursor` 替代全部避让，实机读脏后重接，见 §0.3）。
+- 两层都依赖「当前游戏内光标在哪」，而这个真值只存在于手柄光标通路上。恢复时先接回观测源，再按 §0.3 的分工决定走 `mask_cursor` 还是反应式避让——两者不可互相替代（曾以 `mask_cursor` 替代全部避让，实机读脏后重接）。
 
 - 掩膜走自研"光标矩形像素扣除后评分"（OpenCV mask 参数只支持 SQDIFF/CCORR，不依赖）。
 
-- 仅 gamepad 模式启用；real 鼠标模式 WGC 不采 OS 光标，整层不激活。
+- 该层只在能拿到光标位时才有意义；real 鼠标模式 WGC 不采 OS 光标，本来就不激活。
 
 ***
 
@@ -217,7 +219,7 @@ plugins/*/resources/pipeline/*.json · core/resources/startup/（真源）
 
 ### 7.2 `_` 字段 round-trip 策略（P0 已判结）
 
-**实测结论：对策 1 成立**——根级 `_` 字段与 custom 参数黑盒均无损往返（MPE `extras` 机制，源码 + v1.9.3 在线实例金样双证），**零 fork**。约束转写为 schema 规则（见 §2 字段规则）：扩展字段只放节点根级或 `custom_*_param` 黑盒，不进标准字段 param 深处。fork 保险条款保留：若未来 MPE 行为回退，优先提 ISSUE/PR（作者活跃、接需求），合不进去再谈浅 fork。
+**实测结论：对策 1 成立**——根级 `_` 字段与 custom 参数黑盒均无损往返（MPE `extras` 机制，源码 + v1.9.3 在线实例金样双证），**零 fork**。约束转写为 schema 规则（见 §2 字段规则）：扩展字段只放节点根级或 `custom_*_param` 黑盒，不进标准字段 param 深处（**MPE 往返层**）；**项目运行时要读的元数据只放 `attach`**——运行时解析器丢弃顶层 `_xxx`，`truth` 也只认 `attach`。fork 保险条款保留：若未来 MPE 行为回退，优先提 ISSUE/PR（作者活跃、接需求），合不进去再谈浅 fork。
 
 ### 7.3 能力分工（当前）
 
@@ -251,7 +253,7 @@ CI 闸门 = `tools/pipeline/truth.py`（纯标准库），主入口四组硬约�
 | P0  | **MPE 选型验证**：`_` 字段 round-trip、param 透传、LocalBridge 对接 wgcap、iframe 嵌入可行性；schema v4 定稿 + JSON Schema 文件                                                               | 验证项全绿 + schema 评审                      | **验证三项全绿（2026-09-09）**；JSON Schema 文件与映射细则随 P1 落地                                                                                                                                                                                                                                                                                                                 |
 | P1  | v3→v4 迁移器（treasure + global），策略段拆表；继承 v3 资产（模板/ROI/OCR/策略规则/wgcap/clicker/gamepad\_cursor/nav\_graph 桥）                                                               | 生成图逐节点核对 ROI / next                    | **完成（2026-09-09）**：M0-M4 全绿，迁移器 + 真源图（global 7 + treasure 24）+ schema 三件套（commit b660cd6）                                                                                                                                                                                                                                                                         |
 | P2a | 引擎接线：MaaFW 成唯一执行路径，CustomController 读 wgcap，MaaRM 桥落地遮挡 L1/L2/L3 + rgb\_strict + color\_assert                                                                          | 离线等价回放一致 + `$__mpe` 容忍与 `$` 字段忽略范围实机确认 | **完成（2026-09-09）**：Q1-Q5 全绿，全仓 464 测试                                                                                                                                                                                                                                                                                              |
-| P2b | 真机性能验收（帧预算/CPU/导航线程不被饿）+ 光标与颜色真机调参                                                                                                                                    | 指标达标                                   | **完成（2026-09-09 用户真机验收）**：完整局端到端通过（寻路/出价/快照/落盘/结算全链），决策帧率实测优于 v3（OCR 108ms/13 区、帧间隔 \~125ms）；排障九炸记录于当期运行日志（过程材料已清）。L2 `_park` 标定依赖 P3 可视化，随 P3 落地                                                                                                                                                                                                          |
+| P2b | 真机性能验收（帧预算/CPU/导航线程不被饿）+ 光标与颜色真机调参                                                                                                                                    | 指标达标                                   | **完成（2026-09-09 用户真机验收）**：完整局端到端通过（寻路/出价/快照/落盘/结算全链），决策帧率实测优于 v3（OCR 108ms/13 区、帧间隔 \~125ms）；排障九炸记录于当期运行日志。L2 `_park` 标定依赖 P3 可视化，随 P3 落地                                                                                                                                                                                                          |
 | P3  | Studio：**C 形态 = MPE 即 Studio**（无壳）——`studio.cmd` 起 mpelb+开 MPE 满幅；`policy_server.py` 策略表独立薄页；真源目录 `pipeline/` 生态惯例；rgb\_strict 评估收口（13 节点全 gray 足够）。主 GUI/sidecar 零改动 | 编辑→保存→运行闭环（round-trip 保真已证）            | **完成（2026-09-09）**：P3a 实证（mpelb/MPE 保真）+ P3b 闭环 + P3c 策略表薄页 + P3d 交集归零                                                                                                                                                                                                                                                               |
 | P4  | **删除**：v3 解析器、编译器、E/P 校验、graph\_api、旧 trace、auto\_shoo、detector 灰度匹配与 module.py 内联匹配、parity 测试                                                                        | 仓库搜不到 v3                               | **完成（2026-09-10）**：默认通路切 v4（281d8cf）；P4a 整删批（588a171，-18757 行）；P4b 数据源切换（24d831a，双跑对拍等价、金标直过、迁移器退役、check\_truth 接管 CI 闸门）；P4c 匹配收敛与遮挡替代（0cc709d：单一 template\_match 引擎+按锚点 colorspace，shoo 全家退役，859 帧同政策直跑 99.9% 一致；真机完整局验收通过）；P4d 开关删除与终局验收（NAVKIT\_SOURCE 本体+v3 主循环死路径+v2 回退常量清除，执行通路唯一；trace 经生态核查后用户拍板保留设施、删 plan\_version 字段；全仓去 v3 措辞，终局 grep 零活代码命中，243 全绿） |
 
@@ -298,10 +300,6 @@ CI 闸门 = `tools/pipeline/truth.py`（纯标准库），主入口四组硬约�
 
 - ~~颜色：逐节点评估 gray → rgb\_strict~~ 定案收口（2026-09-11）：**默认 gray，灰度拉不开差距才转 rgb**，两面（图节点 / policy spec）由 `truth.anchor_face_checks` 锁成 error 级、盘上零分叉。依据 = 检测面 `detector` 早已按 `spec.arbitration.margin` 做领先判定，P4C 对拍 812 帧两引擎命中数相等、零翻转，gray 快 2.8 倍。
 
-- 迁移校图：P1 生成物逐节点核对。
-
-- 策略表 schema：出价规则字段需模块作者确认。
-
 ***
 
 ## 11. 明确不做
@@ -320,7 +318,7 @@ CI 闸门 = `tools/pipeline/truth.py`（纯标准库），主入口四组硬约�
 
 - MaaInspector：<https://github.com/TanyaShue/MaaInspector>
 
-- 本仓库 docs/MAAFW\_GUIDE.md（§4 范式二 = 本 plan 的 Custom 形态依据；§9 API 红线）
+- 本仓库 docs/MAAFW\_GUIDE.md（§4 范式二 = 本文 Custom 形态依据；§9 API 红线）
 
-- **P0 验证（2026-09-09 完成，过程材料已清）：金样对拍、源码行号证据、实测响应头全数核验**
+- **P0 验证（2026-09-09 完成）：金样对拍、源码行号证据、实测响应头全数核验**
 

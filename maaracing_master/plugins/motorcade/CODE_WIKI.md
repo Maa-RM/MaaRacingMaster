@@ -25,7 +25,7 @@
 | 要改什么 | 去哪 |
 |---|---|
 | 某节点识别窗口 / 阈值 / HSV 区间 | `resources/pipeline/motorcade.json` 对应节点（改后跑 `tools/pipeline/truth.py`） |
-| 升级箭头模板 | `resources/image/motorcade_visit_upgrade_arrow.png`（31×30，从真机 1280×720 帧 1:1 裁，含箭头本体与外描边、四角带 2px 卡底色；rgb 实测：有箭头 1.000（来源帧自身）/ 同卡位灰色锁图标 0.527 / 其它屏 ≤0.36，阈值 0.85）。**不可换尺寸或换卡位复用**：替换面板的左卡把同一箭头画到约 14px 宽，同模板只有 0.30，那里要另裁一组 |
+| 升级箭头模板 | `resources/image/motorcade_visit_upgrade_arrow.png`（31×30，从真机 1280×720 帧 1:1 裁，含箭头本体与外描边、四角带 2px 卡底色；rgb 实测：有箭头 1.000（来源帧自身）/ 同卡位灰色锁图标 0.527 / 其它屏 ≤0.36，节点 `threshold` 取自这两档之间，取值见 `motorcade.json`）。**不可换尺寸或换卡位复用**：替换面板的左卡把同一箭头画到约 14px 宽，同模板只有 0.30，那里要另裁一组 |
 | 颜色区间标定方法 | 真机帧取色定 HSV 区间后写进对应节点的 `lower/upper`（`method: 40` = HSV、`connected: true` 只数最大连通块、`count` 为下限）；改完跑 `tests/test_nav_colormatch.py` 锁住语义 |
 | 前置等待 / 超时 | 节点 `pre_delay/post_delay/timeout/wait_after_ms`（口径：语义承重字段逐节点显式，纯协议默认可省） |
 | 总时限 | `module.py` `RUN_DEADLINE_S` |

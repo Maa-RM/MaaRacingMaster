@@ -49,7 +49,7 @@ MaaRacingMaster.exe（薄 Launcher → app\ 下 Shell；exe manifest 自动 UAC 
 | 识别件选型（文字目标走 OCR，不裁模板） | [ADR-0029](adr/0029-arch-global-识别件选型定为文字优先三问.md)「文字优先三问」；引擎与调参真源 `core/ocr.py`，定位桥 `core/nav_graph.py` `MaaRM_Ocr`，颜色语义走 `MaaRM_ColorMatch` 取块桥（真源几何归一化，原生像素 roi 进不了 truth 几何闸） |
 | 奖励弹窗读取（标题检测 + 卡片几何，零业务语义） | `core/reward_popup.py`；标题模板 `core/resources/image/common_popup_reward_title.png` 与启动链同一份真源 |
 | 业务数值（ROI / 阈值 / 仲裁） | 各插件 `resources/pipeline/*.json` 与 `resources/policy/` 目录（文件名随插件自定，如 infinite_drive 为 `hud_regions.json`） |
-| 版本号 | git tag 为唯一信源，规则见 [AGENTS.md](../AGENTS.md) 与 [skills/project-update/SKILL.md](../skills/project-update/SKILL.md) |
+| 版本号 | git tag 为唯一信源，规则见 [AGENTS.md](../AGENTS.md) 与 [docs/RELEASE.md](./RELEASE.md) |
 
 ***
 
@@ -61,7 +61,7 @@ MaaRacingMaster.exe（薄 Launcher → app\ 下 Shell；exe manifest 自动 UAC 
 | 模块配置面板 / 任务卡摘要 / 面板状态行 | 插件类声明 `CONFIG_UI` + `config_summary` / `config_status`，契约与渲染见 `core/config_ui_contract.py` 与 ADR-0016；宿主通用渲染器在 `frontend/js/config-panel.js`，数字胶囊（`number` / `stepper` 唯一实现）在 `frontend/js/number-pill.js` |
 | 活动怎么运转（游戏规则） | `plugins/<id>/RULES.md`（外部事实，修改须人工复核） |
 | 主控生命周期、能力门面、点击方式 | `core/controller.py` + [core/CODE_WIKI.md](../maaracing_master/core/CODE_WIKI.md) |
-| 光标导航 / 虚拟手柄 | `core/gamepad_cursor.py` + `core/resources/stick_speed_model.json` |
+| 光标导航引擎（保留未接线） / 虚拟手柄 | `core/gamepad_cursor.py`（不接入点击方式，见其类说明）+ `core/resources/stick_speed_model.json` |
 | 截图采集 / 帧通路 | `core/wgcap.py`（拓扑约束见 [ADR-0003](adr/0003-arch-core-运行时拓扑硬约束.md)，不得新起截图通路） |
 | 日志级别 / 通道 / 落盘 | `core/logger.py` + [core/CODE_WIKI.md §1.5](../maaracing_master/core/CODE_WIKI.md) |
 | 模板图与锚点（采集 / ROI） | [tools/pipeline/README.md](../tools/pipeline/README.md)（采集工作流 + 校验器；**仅符号类目标需要**，文字目标按 ADR-0029 走 OCR 免采集） |

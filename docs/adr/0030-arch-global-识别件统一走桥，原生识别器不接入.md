@@ -47,6 +47,6 @@ ADR-0029 决策 2 把「需要颜色或连通形态语义」的目标指向**原
 - **机检实测**（2026-11-30，本机 `tools.pipeline.truth`）：
   - 不写 `roi` 的原生 `TemplateMatch` 节点：`rect_checks` 零错误、`template_fit_checks` 返回空；写像素 `roi` 同一节点报「值越出 [0,1]」。
   - 同模板的桥节点：`template_fit_checks` 报「搜索区 5x3 未以 ≥2px/侧容纳模板 60x27」，即边距闸只对桥生效。
-- **真源统计**：7 个 pipeline 文件、原生识别件 0 次；桥识别件 `MaaRM_Template` 92 处（含 `Or` 内联）、`MaaRM_Ocr` 15 处、`MaaRM_ColorMatch` 5 处、`MaaRM_Advance` 3 处。
+- **真源统计（决策时快照 2026-11-30，非现状读数）**：7 个 pipeline 文件、原生识别件 0 次；桥识别件 `MaaRM_Template` 92 处（含 `Or` 内联）、`MaaRM_Ocr` 15 处、`MaaRM_ColorMatch` 5 处、`MaaRM_Advance` 3 处。文件与处数会随真源演进而变，要今天的数据直接跑 `tools.pipeline.truth`，不要引用这一行。
 - **协议核查**：最新协议文档的 `TemplateMatch` 参数面无 `scales`、无 `colorspace`；协议版本变更表止于 v5.11，其后无新增字段；绑定层资源接口只有 `post_pipeline` 与 `get_node_*`，没有 schema 校验入口。
 - **一手核查**：[`tools/pipeline/truth.py`](../../tools/pipeline/truth.py)（`rect_checks` / `template_fit_checks` 的遍历范围）；[`docs/MAAFW_GUIDE.md`](../MAAFW_GUIDE.md) §5.3 决策表（本项目走桥、原生作对照的现行写法）。
