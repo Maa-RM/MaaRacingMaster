@@ -337,7 +337,10 @@ def test_patch_restart_is_handed_over_not_failed(monkeypatch):
     assert session.graph_calls == 2 and session.relinked == 1
     assert session.terminals[0] == {bs.STARTUP_RESTART: "restart_pending"}
     assert session.deadlines[0] == 300.0
-    assert session.deadlines[1] <= 300.0        # 第二程共用同一份预算，不是再给一份
+    # 第二程共用同一份预算，不是再给一份。剩余预算 = 绝对截止时间 - 当前时刻，
+    # 两个浮点数相减在边界上会带出半个 ulp（实测 300.00000000000006），这里判的是
+    # 「没有第二份 300s」，不是逐比特相等。
+    assert session.deadlines[1] <= 300.0 + 1e-6
     assert spawned == ["g112-Win64-Shipping.exe", "g112-Win64-Shipping.exe"]
     assert app.adopted == [1111, 2222]          # 旧句柄丢掉，采纳重启后的新窗口
     assert any("按计划内重启衔接" in m for _lv, m in logs)
