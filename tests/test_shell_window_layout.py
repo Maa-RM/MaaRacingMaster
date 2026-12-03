@@ -55,7 +55,9 @@ def test_window_class_only_transports_sizing():
     assert "EnsureSizing(hwnd);" in src
     # 启动夹取后必须按系统实际生效的尺寸居中，不能拿请求值算
     assert "var size = AppWindow.Size;" in src, "居中定位没有使用实际生效的尺寸"
-    assert "_sizing.IsClamped(GetDpiForWindow(hwnd) / 96.0)" in src
+    assert "_sizing.IsClamped(GetDpiForWindow(hwnd) / 96.0)" in src, (
+        "居中前没有判断是否被工作区压缩（或自己又乘了一次缩放）"
+    )
 
 
 def test_min_track_has_single_source():
@@ -84,8 +86,9 @@ def test_sizing_cache_invalidated_by_display_changes():
     assert src.count("ApplyStartupSizing(") == 3, (
         "运行期多出了自动改窗口尺寸的路径"
     )
-    # 对齐只在窗口小于目标时才动手，用户拉大的窗口不被动
-    assert "size.Width >= _sizing.StartupWidthPx" in src
+    # 对齐只在「尺寸不足或越界」时动手：这条判据收在 WindowLayout.Decide（探针逐条锁），
+    # 窗口类只负责把当前尺寸喂进去
+    assert "WindowLayout.Decide(" in src and "size.Width, size.Height" in src
 
 
 def test_frontend_scales_from_shell_not_from_viewport():
@@ -115,8 +118,8 @@ def test_frontend_scales_from_shell_not_from_viewport():
     assert "rect.bottom / z" in about and "(window.innerWidth - rect.right) / z" in about, (
         "更新设置弹窗的坐标没有整段按缩放归一化"
     )
-    # 冷启动：构造期推给页面的缩放会丢，页面就绪时必须补推
-    assert "PostUiScale(WindowNative.GetWindowHandle(this));" in main, (
+    # 冷启动：构造期推给页面的缩放会丢，页面就绪时必须补推（同一倍率不重复推）
+    assert "PostUiScale(WindowNative.GetWindowHandle(this), force: true)" in main, (
         "导航完成后没有补推缩放系数（小屏冷启动会按 1.0 绘制）"
     )
     # 倍率单独变化（不伴随 resize）时，已打开的引导必须重算
@@ -126,12 +129,23 @@ def test_frontend_scales_from_shell_not_from_viewport():
     )
     # 工作区：rcWork 是四条边，必须先相减再交给尺寸算式
     assert "info.rcWork.Right - info.rcWork.Left" in main, "工作区宽高没有按左右边界相减"
-    # 跨屏回收要看窗口完整矩形，不能只比宽高
-    assert "GetWindowRect(hwnd, out var rect)" in main and "rect.Right <= _workArea.X + _workArea.Width" in main, (
-        "回收判定只看宽高，窗口伸出工作区时不会被收回"
+    # 重新对齐：决策走纯函数（探针逐条锁最大化 / 换屏 / 越界），越界判定用可见边框——
+    # GetWindowRect 含一圈隐形缩放边框，最大化窗口和贴边窗口都会「超出」工作区
+    assert "WindowLayout.Decide(" in main, "窗口重算没有走统一决策"
+    assert "IsZoomed(hwnd)" in main, "最大化窗口在重算时没有被排除（会被目标尺寸缩回来）"
+    assert "DwmGetWindowAttribute" in main, "越界判定仍在用含隐形边框的 GetWindowRect"
+    assert "if (fit.PostScale) PostUiScale(hwnd)" in main, (
+        "尺寸已达标就提前返回了：换屏后倍率不会按新屏重算"
     )
+    assert "ApplyStartupSizing(hwnd, fit.Recenter)" in main, "回收只改了尺寸，没有把越界窗口挪回来"
     # 不做重排：样式表里不得出现宽度断点
     css = (SHELL / "frontend" / "style.css").read_text(encoding="utf-8")
+    # vh 解析的是缩放前的视口：拿它当「占可见高度几成」的地方必须除回系数
+    assert "--maarm-ui-scale" in app, "页面没有把缩放系数暴露给样式表"
+    assert "100vh / var(--maarm-ui-scale, 1)" in css, "日志栏高度没有按缩放换算，会留半屏空白"
+    assert "max-height: 86vh" not in css and "max-height: 56vh" not in css, (
+        "弹窗限高仍按缩放前的 vh 算（小屏上会短掉一截）"
+    )
     assert "@media (max-width" not in css, "出现了宽度断点（本方案改为整体缩放，不重排）"
 
 

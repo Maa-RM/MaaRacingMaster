@@ -591,6 +591,8 @@
     const k = Math.max(0.4, Math.min(1, Number(value) || 1));
     window.__maarmUiScale = k;
     document.documentElement.style.zoom = k < 1 ? String(k) : '';
+    // vh/vw 解析的是缩放前的视口：样式表里拿它当「占可见高度几成」的地方要除以系数
+    document.documentElement.style.setProperty('--maarm-ui-scale', String(k));
     // 缩放变了，标题栏高度与交互区矩形都要按新坐标重报
     reportDragExcludes();
     moveTabSlider(TAB_ORDER[_curTabIdx]);

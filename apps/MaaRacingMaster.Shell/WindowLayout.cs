@@ -34,6 +34,29 @@ internal static class WindowLayout
             || StartupHeightPx < Px(BaselineHeightDips, scale);
     }
 
+    /// <summary>重新对齐时要做的三件事：改尺寸、挪位置、刷新倍率。</summary>
+    public readonly record struct Fit(bool Resize, bool Recenter, bool PostScale);
+
+    /// <summary>
+    /// 重新对齐的决策（换屏 / 改分辨率 / 拖动结束）。三条分支各有明确来源：
+    /// <list type="bullet">
+    /// <item>最大化：尺寸与位置归系统按（新）工作区决定，只有换屏才刷新倍率。</item>
+    /// <item>尺寸达标且完整落在工作区内：不动——同屏把窗口拉大不放大元素，只多显示内容；
+    /// 换屏后窗口尺寸已达标也要刷新倍率，否则小屏的倍率会被带到大屏。</item>
+    /// <item>尺寸不足或伸出工作区：按目标尺寸收回；被压缩（MINMAXINFO 抬高了请求值）
+    /// 或本来就在界外时按实际生效尺寸居中。</item>
+    /// </list>
+    /// </summary>
+    public static Fit Decide(Sizing sizing, int windowWidthPx, int windowHeightPx,
+                             bool outsideWorkArea, bool maximized, bool screenChanged, bool clamped)
+    {
+        if (maximized) return new Fit(false, false, screenChanged);
+        var tooSmall = windowWidthPx < sizing.StartupWidthPx
+                    || windowHeightPx < sizing.StartupHeightPx;
+        if (!tooSmall && !outsideWorkArea) return new Fit(false, false, screenChanged);
+        return new Fit(true, clamped || outsideWorkArea, true);
+    }
+
     /// <summary>取不到工作区时的回落：基线尺寸同时作启动与下限（即改动前的行为）。</summary>
     public static Sizing Fallback(double scale)
     {

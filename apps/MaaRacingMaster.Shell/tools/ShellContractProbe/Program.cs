@@ -968,6 +968,38 @@ internal static class Program
             }
         }
         Check($"排序不变式：{total} 组扫描全部满足 下限 ≤ 启动 ≤ 工作区", bad == 0, $"违例 {bad} 组");
+
+        // 重新对齐的三条分支（换屏 / 改分辨率 / 拖动结束）
+        var big = WindowLayout.Compute(Px(2048, 1.0), Px(1104, 1.0), 1.0);   // 大屏：目标 = 基线，未夹取
+        var small = WindowLayout.Compute(1093, 582, 1.0);                    // 小屏：目标 765×407，夹取
+        Check("最大化：改分辨率不缩窗口，只在新屏刷新倍率",
+              WindowLayout.Decide(small, 2000, 1000, false, true, true, true)
+              == new WindowLayout.Fit(false, false, true),
+              "最大化窗口被强行改尺寸");
+        Check("最大化：同屏拖动结束完全不动作",
+              WindowLayout.Decide(small, 2000, 1000, false, true, false, true)
+              == new WindowLayout.Fit(false, false, false),
+              "最大化窗口在拖动结束时被动了");
+        Check("换屏且尺寸已达标：不缩窗口，但要刷新倍率（小屏倍率不能带到大屏）",
+              WindowLayout.Decide(big, big.StartupWidthPx, big.StartupHeightPx, false, false, true, false)
+              == new WindowLayout.Fit(false, false, true),
+              "换屏后倍率没有重算");
+        Check("同屏拉大且在工作区内：尺寸与倍率都不动（只多显示内容）",
+              WindowLayout.Decide(small, 1400, 900, false, false, false, false)
+              == new WindowLayout.Fit(false, false, false),
+              "同屏拉大被改回目标尺寸或刷新了倍率");
+        Check("越界（尺寸已达标）：收回并居中（大屏上不能只改尺寸不挪位置）",
+              WindowLayout.Decide(big, big.StartupWidthPx, big.StartupHeightPx, true, false, false, false)
+              == new WindowLayout.Fit(true, true, true),
+              "越界窗口没有挪回工作区");
+        Check("尺寸不足：按目标尺寸收回，未被夹取时不居中（保留用户落点）",
+              WindowLayout.Decide(big, 600, 400, false, false, false, false)
+              == new WindowLayout.Fit(true, false, true),
+              "尺寸不足时没有收回，或平白挪了位置");
+        Check("尺寸不足且被夹取：收回并按实际尺寸居中",
+              WindowLayout.Decide(small, 400, 300, false, false, false, true)
+              == new WindowLayout.Fit(true, true, true),
+              "夹取时没有居中");
     }
 
     /// <summary>DIP→物理像素：与 WindowLayout 内部同一口径（四舍五入）。</summary>

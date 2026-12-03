@@ -19,7 +19,8 @@
 11. remindfocus —— 勾选「本次更新不再提示」后焦点仍留在同一个复选框上；
 12. firstrun    —— 首次启动：声明门在预热遮罩撤下后接管界面，不得直接进聚光灯；
 13. tourscale   —— 小屏整体缩放后，引导高亮孔要跟着目标走（目标中心点得动、不被挡板盖住）；
-14. launchscale —— 过渡页的状态球要正好落在占位块上（缩放前后都成立）。
+14. launchscale —— 过渡页的状态球要正好落在占位块上（缩放前后都成立）；
+15. logscale    —— 主控页日志栏要吃掉「可见高度 − 顶栏/底栏/留白」，缩放后不留半屏空白。
 
 浏览器用本机已有的 Edge/Chrome（Windows）或 CI runner 自带的 Chrome/Chromium；
 都没有时本地跳过、CI 直接失败（不再静默跳过）。不引入任何第三方依赖。
@@ -438,6 +439,30 @@ _PROBE = r"""
       }, 500);
     }, 100);
   }
+  // 主控页的日志栏：高度按「可见高度 − 顶栏/底栏/padding」算，vh 在缩放后只有一半，
+  // 不除回系数就会在日志栏下方留出半屏空白。
+  var logScale = null;
+  function measureLogRail() {
+    var col = document.querySelector('#page-control .col-right');
+    if (!col) return null;
+    var r = col.getBoundingClientRect();
+    return { height: r.height, top: r.top, ih: window.innerHeight };
+  }
+  if (scen === 'logscale') {
+    logScale = { before: null, after: null, scale: 0, zoom: '' };
+    var style3 = document.createElement('style');
+    style3.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
+    document.head.appendChild(style3);
+    setTimeout(function () {
+      logScale.before = measureLogRail();
+      window.__native({ data: { type: 'ui-scale', value: 0.54 } });
+      setTimeout(function () {
+        logScale.scale = window.__maarmUiScale || 0;
+        logScale.zoom = document.documentElement.style.zoom || '';
+        logScale.after = measureLogRail();
+      }, 300);
+    }, 6000);
+  }
   setTimeout(function () {
     // 遮罩撤下后 tab 必须可点：热启动没有遮罩，若「已放行」标志没初始化，切页会被一直挡住
     var tab = document.querySelector('.maarm-tab[data-tab="about"]');
@@ -485,6 +510,7 @@ _PROBE = r"""
       remindFocus: remindFocus,
       tourScale: tourScale,
       launchScale: launchScale,
+      logScale: logScale,
       announceCalls: countCalls('fetch_announcement'),
       announceBeforeSwitch: announceBeforeSwitch,
       logs: (window.__logs || []).slice(-12)
@@ -748,6 +774,27 @@ def test_dashboard_rebuild_fetches_into_live_node(tmp_path):
         f"重建后应立刻重取看板，不能等旧请求作废再白等一轮：{elapsed}ms（"
         f"rebuildDoneAt={out['rebuildDoneAt']}, loadedAt={out['loadedAt']}）")
     assert "看板已就绪" in out["dashText"], f"新节点没有收到看板内容：{out['dashText']!r}"
+
+
+@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
+def test_log_rail_fills_window_after_ui_scale(tmp_path):
+    """日志栏高度按「可见高度 − 顶栏/底栏/留白」算。
+
+    vh 解析的是缩放前的视口：整页缩放后 100vh 只有布局视口的一半左右，
+    不除回系数就会在日志栏下方留出半屏空白。"""
+    out = _run(tmp_path, "logscale", window_size="765,510")
+    ls = out.get("logScale") or {}
+    before, after = ls.get("before"), ls.get("after")
+    assert before and after, "没有量到主控页日志栏"
+    assert ls.get("scale") == pytest.approx(0.54, abs=1e-6), (
+        f"壳层推的倍率没有落到页面：__maarmUiScale={ls.get('scale')}")
+    # 缩放前后都应铺满：高度 = 可见高度 − 120（顶栏 52 + 底栏 44 + 留白 24）× 倍率
+    for phase, m in (("before", before), ("after", after)):
+        zoom = 1.0 if phase == "before" else 0.54
+        expected = m["ih"] - 120 * zoom
+        assert abs(m["height"] - expected) <= 8, (
+            f"{phase} 阶段日志栏没有铺满窗口：高 {m['height']:.1f}，可见高 {m['ih']}，"
+            f"应为 {expected:.1f}（差异超过留白容差就是 vh 没除回缩放系数）")
 
 
 @pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
