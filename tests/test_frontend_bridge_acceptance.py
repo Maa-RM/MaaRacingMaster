@@ -17,7 +17,9 @@
 9. initfail    —— 初始化直接报错：不得写完成标记；
 10. announcefail —— 启动公告拉取失败、网络恢复后切进关于页要能补拉出公告；
 11. remindfocus —— 勾选「本次更新不再提示」后焦点仍留在同一个复选框上；
-12. firstrun    —— 首次启动：声明门在预热遮罩撤下后接管界面，不得直接进聚光灯。
+12. firstrun    —— 首次启动：声明门在预热遮罩撤下后接管界面，不得直接进聚光灯；
+13. tourscale   —— 小屏整体缩放后，引导高亮孔要跟着目标走（目标中心点得动、不被挡板盖住）；
+14. launchscale —— 过渡页的状态球要正好落在占位块上（缩放前后都成立）。
 
 浏览器用本机已有的 Edge/Chrome（Windows）或 CI runner 自带的 Chrome/Chromium；
 都没有时本地跳过、CI 直接失败（不再静默跳过）。不引入任何第三方依赖。
@@ -140,6 +142,24 @@ _STUB = r"""
         if (method === 'get_onboarding' && scen === 'firstrun') {
           reply(msg, {
             terms_version: '2026-11-A', terms_accepted: false, terms_accepted_at: null,
+            launch_seen: false, steps_done: [], finished_at: null, existing_user: false,
+            steps: ['manage', 'add_start_game', 'add_close_game', 'confirm', 'open_settings', 'open_env']
+          }, 0);
+          return;
+        }
+        // 已签声明、看过过渡页、一步未做：声明后直接落在聚光灯第一步
+        if (method === 'get_onboarding' && scen === 'tourscale') {
+          reply(msg, {
+            terms_version: '2026-11-A', terms_accepted: true, terms_accepted_at: '2026-01-01T00:00:00+08:00',
+            launch_seen: true, steps_done: [], finished_at: null, existing_user: false,
+            steps: ['manage', 'add_start_game', 'add_close_game', 'confirm', 'open_settings', 'open_env']
+          }, 0);
+          return;
+        }
+        // 已签声明、还没看过过渡页：启动后停在「第一次使用？」这一屏
+        if (method === 'get_onboarding' && scen === 'launchscale') {
+          reply(msg, {
+            terms_version: '2026-11-A', terms_accepted: true, terms_accepted_at: '2026-01-01T00:00:00+08:00',
             launch_seen: false, steps_done: [], finished_at: null, existing_user: false,
             steps: ['manage', 'add_start_game', 'add_close_game', 'confirm', 'open_settings', 'open_env']
           }, 0);
@@ -321,6 +341,103 @@ _PROBE = r"""
       };
     }, 11000);
   }
+  // 整体缩放：小屏上壳层会推一个小于 1 的倍率，引导遮罩的挡板与高亮环必须按新坐标系重算。
+  // 反了就会孔洞错位、目标被挡板盖住——用户点哪儿都没反应，卡死在第一步。
+  var tourScale = null;
+  function describeHit(el) {
+    if (!el) return '';
+    var cls = el.getAttribute('class');
+    return el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (cls ? '.' + cls.split(' ').join('.') : '');
+  }
+  function measureHole(target) {
+    var t = target.getBoundingClientRect();
+    var ring = document.getElementById('onb-ring');
+    var rb = ring ? ring.getBoundingClientRect() : null;
+    var bubble = document.getElementById('onb-bubble');
+    var bb = bubble ? bubble.getBoundingClientRect() : null;
+    // 目标中心（视口坐标）上真正能接到点击的元素：挡板有 pointer-events，环与层没有
+    var hit = document.elementFromPoint(t.left + t.width / 2, t.top + t.height / 2);
+    var blocks = Array.prototype.map.call(document.querySelectorAll('.tour-block'), function (b) {
+      var r = b.getBoundingClientRect();
+      return { block: b.getAttribute('data-block'), left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    });
+    return {
+      target: { left: t.left, top: t.top, right: t.right, bottom: t.bottom },
+      ring: rb ? { left: rb.left, top: rb.top, right: rb.right, bottom: rb.bottom } : null,
+      blocks: blocks,
+      bubble: bb ? { left: bb.left, top: bb.top, right: bb.right, bottom: bb.bottom } : null,
+      hitId: describeHit(hit),
+      hitInTarget: !!(hit && (hit === target || target.contains(hit))),
+      vw: window.innerWidth,
+      vh: window.innerHeight
+    };
+  }
+  if (scen === 'tourscale') {
+    tourScale = { tourAt: 0, pushedAt: 0, before: null, after: null, scale: 0, zoom: '' };
+    // 虚拟时间下 CSS 过渡/动画不推进，会量到过渡起点（环停在旧位置、气泡带着 6px 位移）。
+    // 这一项验的是落定后的几何，不是动画，直接关掉。
+    var style = document.createElement('style');
+    style.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
+    document.head.appendChild(style);
+    var pollTour = setInterval(function () {
+      var layer = document.getElementById('onb-layer');
+      var target = document.getElementById('btn-manage');
+      if (!layer || layer.hidden || !target) return;
+      clearInterval(pollTour);
+      tourScale.tourAt = Math.round(performance.now() - start);
+      setTimeout(function () {
+        tourScale.before = measureHole(target);
+        // 走真实消息通道推倍率，而不是直接改全局变量：验证的是壳层→页面的那条线
+        window.__native({ data: { type: 'ui-scale', value: 0.54 } });
+        tourScale.pushedAt = Math.round(performance.now() - start);
+        setTimeout(function () {
+          tourScale.scale = window.__maarmUiScale || 0;
+          tourScale.zoom = document.documentElement.style.zoom || '';
+          tourScale.after = measureHole(document.getElementById('btn-manage'));
+        }, 300);
+      }, 500);
+    }, 100);
+  }
+  // 过渡页（第一次使用？）：状态球必须正好盖在占位块上，文案块整体居中。
+  // 缩放后若把「量到的坐标」直接写进布局坐标，球会偏到左下并一起缩小。
+  var launchScale = null;
+  function measureLaunch() {
+    var sp = document.getElementById('onb-launch-spacer');
+    var orb = document.getElementById('onb-orb');
+    var h1 = document.querySelector('.onb-launch-copy h1');
+    if (!sp || !orb) return null;
+    var a = sp.getBoundingClientRect();
+    var b = orb.getBoundingClientRect();
+    var c = h1 ? h1.getBoundingClientRect() : null;
+    return {
+      spacer: { left: a.left, top: a.top, right: a.right, bottom: a.bottom },
+      orb: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
+      copyCenter: c ? (c.left + c.right) / 2 : null,
+      vw: window.innerWidth
+    };
+  }
+  if (scen === 'launchscale') {
+    launchScale = { at: 0, pushedAt: 0, before: null, after: null, scale: 0, zoom: '' };
+    var style2 = document.createElement('style');
+    style2.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
+    document.head.appendChild(style2);
+    var pollLaunch = setInterval(function () {
+      if (!measureLaunch()) return;
+      clearInterval(pollLaunch);
+      launchScale.at = Math.round(performance.now() - start);
+      setTimeout(function () {
+        launchScale.before = measureLaunch();
+        // 过渡页开着时壳层重推倍率（拖窗口 / 换屏）：球要跟着占位块重新贴
+        window.__native({ data: { type: 'ui-scale', value: 0.54 } });
+        launchScale.pushedAt = Math.round(performance.now() - start);
+        setTimeout(function () {
+          launchScale.scale = window.__maarmUiScale || 0;
+          launchScale.zoom = document.documentElement.style.zoom || '';
+          launchScale.after = measureLaunch();
+        }, 300);
+      }, 500);
+    }, 100);
+  }
   setTimeout(function () {
     // 遮罩撤下后 tab 必须可点：热启动没有遮罩，若「已放行」标志没初始化，切页会被一直挡住
     var tab = document.querySelector('.maarm-tab[data-tab="about"]');
@@ -366,6 +483,8 @@ _PROBE = r"""
       finalInert: !!(document.querySelector('main') && document.querySelector('main').inert),
       regCalls: window.__regCalls || 0,
       remindFocus: remindFocus,
+      tourScale: tourScale,
+      launchScale: launchScale,
       announceCalls: countCalls('fetch_announcement'),
       announceBeforeSwitch: announceBeforeSwitch,
       logs: (window.__logs || []).slice(-12)
@@ -462,18 +581,22 @@ def _prepare(tmp_path: Path, scenario: str) -> Path:
     return index
 
 
-def _run(tmp_path: Path, scenario: str, warmup: bool = True) -> dict:
+def _run(tmp_path: Path, scenario: str, warmup: bool = True, window_size: str | None = None) -> dict:
     index = _prepare(tmp_path, scenario)
     profile = tmp_path / ("profile-" + scenario)
     url = index.as_uri() + ("?warmup=1" if warmup else "")
+    args = [
+        str(BROWSER), "--headless=new", "--disable-gpu", "--no-first-run",
+        "--no-default-browser-check", "--disable-extensions", "--disable-background-networking",
+        "--no-sandbox", "--disable-dev-shm-usage",
+        "--user-data-dir=" + str(profile),
+        "--virtual-time-budget=16000",
+    ]
+    if window_size:
+        args.append("--window-size=" + window_size)
+    args += ["--dump-dom", url]
     proc = subprocess.run(
-        [
-            str(BROWSER), "--headless=new", "--disable-gpu", "--no-first-run",
-            "--no-default-browser-check", "--disable-extensions", "--disable-background-networking",
-            "--no-sandbox", "--disable-dev-shm-usage",
-            "--user-data-dir=" + str(profile),
-            "--virtual-time-budget=16000", "--dump-dom", url,
-        ],
+        args,
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180,
     )
     match = re.search(r'<pre id="probe-out">(.*?)</pre>', proc.stdout, re.S)
@@ -625,6 +748,82 @@ def test_dashboard_rebuild_fetches_into_live_node(tmp_path):
         f"重建后应立刻重取看板，不能等旧请求作废再白等一轮：{elapsed}ms（"
         f"rebuildDoneAt={out['rebuildDoneAt']}, loadedAt={out['loadedAt']}）")
     assert "看板已就绪" in out["dashText"], f"新节点没有收到看板内容：{out['dashText']!r}"
+
+
+@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
+def test_launch_orb_sits_on_spacer_after_ui_scale(tmp_path):
+    """过渡页的状态球要正好盖在占位块上。
+
+    球是按「量到的占位块矩形」用 style.left/top/width 摆的：缩放会改变量出来的坐标系，
+    漏换算时球会偏到左下角并一起缩小，窗口里看着就是「球没和文案对齐」。"""
+    out = _run(tmp_path, "launchscale", window_size="765,510")
+    ls = out.get("launchScale") or {}
+    assert ls.get("at"), "过渡页没有出现，无法验证状态球位置"
+    assert ls.get("scale") == pytest.approx(0.54, abs=1e-6), (
+        f"壳层推的倍率没有落到页面：__maarmUiScale={ls.get('scale')}")
+    assert ls.get("zoom") == "0.54", f"页面没有按倍率缩放：zoom={ls.get('zoom')!r}"
+
+    for phase in ("before", "after"):
+        m = ls.get(phase) or {}
+        assert m, f"{phase} 阶段没有量到过渡页"
+        sp, orb = m["spacer"], m["orb"]
+        for edge in ("left", "top", "right", "bottom"):
+            assert abs(orb[edge] - sp[edge]) <= 1.5, (
+                f"{phase} 阶段状态球与占位块在 {edge} 上错位：球={orb} 占位块={sp}")
+        assert m["copyCenter"] is not None, "没有量到文案标题"
+        assert abs(m["copyCenter"] - m["vw"] / 2) <= 2, (
+            f"{phase} 阶段文案没有横向居中：标题中心 {m['copyCenter']}，视口宽 {m['vw']}")
+
+
+@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
+def test_tour_hole_follows_ui_scale(tmp_path):
+    """小屏把界面整体缩放后，引导的高亮孔必须跟着目标走。
+
+    缩放会改变 getBoundingClientRect 的坐标系，挡板按布局坐标定位：一旦漏换算，
+    孔洞会整体偏移、目标被挡板盖住，用户点哪儿都没反应，卡死在第一步。"""
+    out = _run(tmp_path, "tourscale", window_size="765,510")
+    ts = out.get("tourScale") or {}
+    assert ts.get("tourAt"), "场景没有进入聚光灯，无法验证高亮孔"
+    assert ts.get("scale") == pytest.approx(0.54, abs=1e-6), (
+        f"壳层推的倍率没有落到页面：__maarmUiScale={ts.get('scale')}")
+    assert ts.get("zoom") == "0.54", f"页面没有按倍率缩放：zoom={ts.get('zoom')!r}"
+
+    before = ts.get("before") or {}
+    assert before.get("hitInTarget") is True, (
+        "未缩放时目标中心就不是可点元素，场景本身不成立：" + str(before.get("hitId")))
+
+    after = ts.get("after") or {}
+    t, ring = after.get("target") or {}, after.get("ring") or {}
+    assert ring, "高亮环不存在"
+    assert after.get("hitInTarget") is True, (
+        f"缩放后目标中心被挡板盖住（命中 {after.get('hitId')!r}），用户点不动这一步")
+    assert ring["left"] <= t["left"] + 1.5 and ring["top"] <= t["top"] + 1.5, (
+        f"高亮环没有罩住目标左上角：环={ring} 目标={t}")
+    assert ring["right"] >= t["right"] - 1.5 and ring["bottom"] >= t["bottom"] - 1.5, (
+        f"高亮环没有罩住目标右下角：环={ring} 目标={t}")
+
+    # 四块挡板 + 孔洞必须正好铺满视口：漏换算时不只是孔洞错位，遮罩本身也盖不满屏幕
+    blocks = {b["block"]: b for b in (after.get("blocks") or [])}
+    assert set(blocks) == {"top", "left", "right", "bottom"}, f"挡板缺失：{blocks.keys()}"
+    vw, vh = after["vw"], after["vh"]
+    for name, b in blocks.items():
+        assert b["left"] >= -1 and b["top"] >= -1, f"{name} 挡板跑出视口左上：{b}"
+        assert b["right"] <= vw + 1 and b["bottom"] <= vh + 1, f"{name} 挡板跑出视口右下：{b}"
+    assert abs(blocks["top"]["bottom"] - ring["top"]) <= 1.5, (
+        f"上方挡板没有落在孔洞上沿：挡板={blocks['top']} 环={ring}")
+    assert abs(blocks["bottom"]["top"] - ring["bottom"]) <= 1.5, (
+        f"下方挡板没有落在孔洞下沿：挡板={blocks['bottom']} 环={ring}")
+    assert abs(blocks["left"]["right"] - ring["left"]) <= 1.5, (
+        f"左侧挡板没有落在孔洞左沿：挡板={blocks['left']} 环={ring}")
+    assert abs(blocks["right"]["left"] - ring["right"]) <= 1.5, (
+        f"右侧挡板没有落在孔洞右沿：挡板={blocks['right']} 环={ring}")
+
+    bubble = after.get("bubble") or {}
+    assert bubble, "说明气泡不存在"
+    assert bubble["left"] >= -1 and bubble["right"] <= vw + 1, (
+        f"说明气泡横向跑出窗口：{bubble} 视口宽 {vw}")
+    assert bubble["top"] >= -1 and bubble["bottom"] <= vh + 1, (
+        f"说明气泡纵向跑出窗口：{bubble} 视口高 {vh}")
 
 
 @pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
