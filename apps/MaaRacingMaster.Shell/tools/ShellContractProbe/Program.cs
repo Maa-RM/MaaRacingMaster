@@ -32,6 +32,7 @@ internal static class Program
         switch (mode)
         {
             case "approot": CheckAppRoot(); break;
+            case "sizing": CheckSizing(); break;
             case "sidecar": CheckSidecarAsync(args).GetAwaiter().GetResult(); break;
             case "cleanup": CheckCleanup(args); break;
             case "settings": CheckUpdateSettingsAsync().GetAwaiter().GetResult(); break;
@@ -40,7 +41,7 @@ internal static class Program
             case "stage": PortableUpdateProbe.StageRealPackage(args); break;
             default:
                 Console.Error.WriteLine(
-                    "用法: ShellContractProbe approot|sidecar|cleanup|settings|auto|portable|stage");
+                    "用法: ShellContractProbe approot|sizing|sidecar|cleanup|settings|auto|portable|stage");
                 return 2;
         }
         Console.WriteLine(s_failures == 0 ? "ALL PASS" : $"FAILURES: {s_failures}");
@@ -873,4 +874,103 @@ internal static class Program
               UserDataRoot.Resolve(@"AppRoot", "") == @"AppRoot\data",
               UserDataRoot.Resolve(@"AppRoot", "") ?? "<空>");
     }
+
+    // ---------- 窗口尺寸合同 ----------
+
+    /// <summary>尺寸策略合同：九组真实 (工作区, 缩放) 加一组「工作区小于地板」的退化用例，
+    /// 逐组断言启动尺寸与最小拖拽尺寸，并机检排序不变式 下限 ≤ 启动 ≤ 工作区；
+    /// 末尾做参数扫描，确认任何输入都不破坏不变式。
+    /// 设计基线那一组同时是回归锁：1080p@100% 的启动与下限必须仍是 1000×700。</summary>
+    private static void CheckSizing()
+    {
+        // 工作区按「DIP 可用区」书写（已扣任务栏），由探针换算成物理像素喂给算式。
+        // 期望值 = min(设计基线, 工作区 × 0.7)，下限与启动同值（拖不小）
+        var cases = new[]
+        {
+            new { Label = "1920x1080 @100%", W = 1920, H = 1040, Scale = 1.00, StartW = 1000, StartH = 700, MinW = 1000, MinH = 700 },
+            new { Label = "1920x1080 @125%", W = 1536, H = 832, Scale = 1.25, StartW = 1000, StartH = 582, MinW = 1000, MinH = 582 },
+            new { Label = "1920x1080 @150%", W = 1280, H = 693, Scale = 1.50, StartW = 896, StartH = 485, MinW = 896, MinH = 485 },
+            new { Label = "1920x1080 @200%", W = 960, H = 520, Scale = 2.00, StartW = 672, StartH = 364, MinW = 672, MinH = 364 },
+            new { Label = "1366x768  @100%", W = 1366, H = 728, Scale = 1.00, StartW = 956, StartH = 510, MinW = 956, MinH = 510 },
+            new { Label = "1366x768  @125%", W = 1093, H = 582, Scale = 1.25, StartW = 765, StartH = 408, MinW = 765, MinH = 408 },
+            new { Label = "1280x720  @100%", W = 1280, H = 680, Scale = 1.00, StartW = 896, StartH = 476, MinW = 896, MinH = 476 },
+            new { Label = "1280x720  @125%", W = 1024, H = 544, Scale = 1.25, StartW = 717, StartH = 381, MinW = 717, MinH = 381 },
+            new { Label = "1280x720  @150%", W = 853, H = 480, Scale = 1.50, StartW = 597, StartH = 336, MinW = 597, MinH = 336 },
+            new { Label = "退化 640x400", W = 640, H = 400, Scale = 1.00, StartW = 448, StartH = 280, MinW = 448, MinH = 280 },
+        };
+
+        foreach (var c in cases)
+        {
+            var workW = Px(c.W, c.Scale);
+            var workH = Px(c.H, c.Scale);
+            var sizing = WindowLayout.Compute(workW, workH, c.Scale);
+            var expectedW = Px(c.StartW, c.Scale);
+            var expectedH = Px(c.StartH, c.Scale);
+            var expectedMinW = Px(c.MinW, c.Scale);
+            var expectedMinH = Px(c.MinH, c.Scale);
+            Check($"{c.Label} → 启动 {sizing.StartupWidthPx}×{sizing.StartupHeightPx}、下限 {sizing.MinTrackWidthPx}×{sizing.MinTrackHeightPx}",
+                  sizing.StartupWidthPx == expectedW && sizing.StartupHeightPx == expectedH
+                  && sizing.MinTrackWidthPx == expectedMinW && sizing.MinTrackHeightPx == expectedMinH,
+                  $"预期 启动 {expectedW}×{expectedH}、下限 {expectedMinW}×{expectedMinH}");
+        }
+
+        // 大屏不变：工作区装得下基线时启动与下限都是 1000×700
+        var wide = WindowLayout.Compute(Px(2048, 1.25), Px(1104, 1.25), 1.25);
+        Check("大屏（2048×1104 DIP @125%）维持基线：启动与下限均为 1000×700 DIP",
+              wide.MinTrackWidthPx == 1250 && wide.MinTrackHeightPx == 875
+              && wide.StartupWidthPx == 1250 && wide.StartupHeightPx == 875,
+              $"start={wide.StartupWidthPx}×{wide.StartupHeightPx} min={wide.MinTrackWidthPx}×{wide.MinTrackHeightPx}");
+        // 小屏留白：启动尺寸不超过工作区的 70%，且下限等于启动（拖不小）
+        var narrow = WindowLayout.Compute(1093, 582, 1.0);
+        Check("小屏（1093×582 DIP）留三成：启动 765×407、下限同值",
+              narrow.StartupWidthPx == 765 && narrow.StartupHeightPx == 407
+              && narrow.MinTrackWidthPx == 765 && narrow.MinTrackHeightPx == 407,
+              $"start={narrow.StartupWidthPx}×{narrow.StartupHeightPx} min={narrow.MinTrackWidthPx}×{narrow.MinTrackHeightPx}");
+
+        var baseline = WindowLayout.Compute(1920, 1040, 1.0);
+        Check("设计基线：1080p@100% 启动与下限均为 1000×700（改动前行为）",
+              baseline.StartupWidthPx == 1000 && baseline.StartupHeightPx == 700
+              && baseline.MinTrackWidthPx == 1000 && baseline.MinTrackHeightPx == 700,
+              $"start={baseline.StartupWidthPx}×{baseline.StartupHeightPx} min={baseline.MinTrackWidthPx}×{baseline.MinTrackHeightPx}");
+        Check("设计基线：不被判为夹取（启动位置与尺寸保持不动）",
+              !baseline.IsClamped(1.0) && WindowLayout.Compute(1280, 680, 1.0).IsClamped(1.0),
+              "大屏应未夹取、1280x720@100% 应夹取");
+
+        // 工作区取不到时的回落 = 改动前的固定尺寸
+        var fallback = WindowLayout.Fallback(1.5);
+        Check("工作区不可用 → 回落基线 1500×1050（150% 缩放）",
+              fallback.StartupWidthPx == 1500 && fallback.StartupHeightPx == 1050
+              && fallback.MinTrackWidthPx == 1500 && fallback.MinTrackHeightPx == 1050,
+              $"start={fallback.StartupWidthPx}×{fallback.StartupHeightPx} min={fallback.MinTrackWidthPx}×{fallback.MinTrackHeightPx}");
+        Check("工作区为 0 / 缩放非法 → 仍回落基线，不产出 0 尺寸",
+              WindowLayout.Compute(0, 0, 1.0).StartupWidthPx == 1000
+              && WindowLayout.Compute(1920, 1040, 0).StartupWidthPx == 1000,
+              "零工作区没有回落");
+
+        // 不变式扫描：任何 (工作区, 缩放) 组合都必须满足 下限 ≤ 启动 ≤ 工作区
+        var bad = 0;
+        var total = 0;
+        foreach (var scale in new[] { 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0 })
+        {
+            for (var dipW = 480; dipW <= 3000; dipW += 20)
+            {
+                for (var dipH = 320; dipH <= 1800; dipH += 20)
+                {
+                    var workW = Px(dipW, scale);
+                    var workH = Px(dipH, scale);
+                    var s = WindowLayout.Compute(workW, workH, scale);
+                    total++;
+                    if (s.MinTrackWidthPx > s.StartupWidthPx || s.MinTrackHeightPx > s.StartupHeightPx
+                        || s.StartupWidthPx > workW || s.StartupHeightPx > workH
+                        || s.StartupWidthPx <= 0 || s.StartupHeightPx <= 0)
+                        bad++;
+                }
+            }
+        }
+        Check($"排序不变式：{total} 组扫描全部满足 下限 ≤ 启动 ≤ 工作区", bad == 0, $"违例 {bad} 组");
+    }
+
+    /// <summary>DIP→物理像素：与 WindowLayout 内部同一口径（四舍五入）。</summary>
+    private static int Px(int dips, double scale)
+        => (int)Math.Round(dips * scale, MidpointRounding.AwayFromZero);
 }

@@ -22,9 +22,8 @@ namespace MaaRacingMaster.Shell;
 /// </summary>
 public sealed partial class MainWindow : Window
 {
-    // 最小窗口尺寸（DIP，逻辑像素）
-    private const int MinWindowWidth = 1000;
-    private const int MinWindowHeight = 700;
+    // 尺寸策略常量与算式住 WindowLayout：基线 1000×700 DIP（设计充足尺寸）、
+    // 地板 900×480、工作区四边留白 16 DIP；本类只搬运结果。
 
     // 首次预热遮罩的旁路信息：标记写回时要用同一个目录与运行时版本
     private string? _warmupUdf;
@@ -299,11 +298,25 @@ public sealed partial class MainWindow : Window
     private bool _pageReady;
     private bool _backendReady;
 
-    // WM_GETMINMAXINFO 拦截（Win32 subclass，保证最小尺寸在系统级生效）
+    // 窗口过程钩子（Win32 subclass）：钳制最小尺寸，并监听需要重算尺寸策略的系统消息
     private const int WM_GETMINMAXINFO = 0x0024;
+    private const int WM_SETTINGCHANGE = 0x001A;
+    private const int WM_DISPLAYCHANGE = 0x007E;
+    private const int WM_DPICHANGED = 0x02E0;
+    private const int WM_EXITSIZEMOVE = 0x0232;
+    private const int SPI_SETWORKAREA = 0x002F;
     private const int GWLP_WNDPROC = -4;
     private readonly WndProcDelegate _wndProcHook;
     private readonly IntPtr _oldWndProc;
+
+    // 尺寸策略缓存：工作区查询是 WinRT 调用，不能每条 WM_GETMINMAXINFO 都走一遍；
+    // 只在 DPI 变化、窗口换显示器、显示设置（分辨率 / 任务栏）变化时置脏重算。
+    private WindowLayout.Sizing _sizing;
+    private bool _sizingDirty = true;
+    private RectInt32 _workArea;
+    private bool _hasWorkArea;
+    // 标题栏可见高度（DIP）：由前端按当前缩放上报，原生拖动带跟着走
+    private double _titleBarHeightDips = 52;
 
     private AppWindow? _appWindow;
     private InputNonClientPointerSource? _inputNonClientPointerSource;
@@ -351,12 +364,9 @@ public sealed partial class MainWindow : Window
         // 任务栏进度（ITaskbarList3）：初始化失败只降级本能力，不影响窗口
         _taskbar = new TaskbarProgress(hwnd);
 
-        // 启动尺寸：以最小安全尺寸启动（= MinWindowWidth/Height，物理像素按 DPI 换算，
-        // 与 WndProc 的 MINMAXINFO 同一套换算；避免默认尺寸偏大导致低分辨率屏溢出）
-        var startupScale = GetDpiForWindow(hwnd) / 96.0;
-        AppWindow.Resize(new SizeInt32(
-            (int)(MinWindowWidth * startupScale),
-            (int)(MinWindowHeight * startupScale)));
+        // 启动尺寸：按当前显示器工作区自适应（大屏仍是 1000×700 DIP，小屏夹进工作区），
+        // 与 WndProc 的最小尺寸共用 WindowLayout 一套算式；被夹小时在工作区内居中。
+        ApplyStartupSizing(hwnd);
 
         // 宿主更新协调器：与后端生命周期解耦（后端不可用不影响更新状态查询）。
         // 来源固定 = 安装树内随包配置（发行时写入，用户不可改、前端不可传；缺失 = 未配置，
@@ -408,6 +418,7 @@ public sealed partial class MainWindow : Window
         }
 
         web.WebMessageReceived += OnWebMessageReceived;
+
         Closed += OnClosed;
         // 自定义 GUI：禁用右键默认上下文菜单（放大预览 / 任意区域右键都不再弹菜单）
         web.CoreWebView2Initialized += (_, _) =>
@@ -422,6 +433,9 @@ public sealed partial class MainWindow : Window
         {
             web.Focus(FocusState.Programmatic);
             SendMaximizedState();
+            // 页面就绪后补推缩放系数：构造期 WebView2 还没初始化，推过去会丢，
+            // 小屏冷启动就会按 1.0 绘制（窗口只有 70% 大，内容必然溢出）。
+            PostUiScale(WindowNative.GetWindowHandle(this));
             // 升级后的首次启动：页面导航成功 + 后端可用，才向启动器回执，完成「试启动」确认。
             // 导航失败或后端起不来时不回执，启动器超时后回滚到旧版本。
             if (!args.IsSuccess)
@@ -494,19 +508,120 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>窗口过程钩子：钳制最小尺寸。MINMAXINFO 单位 = 物理像素，需按 DPI 换算。</summary>
+    /// <summary>窗口过程钩子：钳制最小尺寸 + 在尺寸策略可能变化时置脏。
+    /// MINMAXINFO 单位 = 物理像素，WindowLayout 已按 DPI 换算，此处不再乘缩放。</summary>
     private IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         if (msg == WM_GETMINMAXINFO)
         {
+            EnsureSizing(hWnd);
             var mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
-            var scale = GetDpiForWindow(hWnd) / 96.0;
-            mmi.ptMinTrackSize.X = (int)(MinWindowWidth * scale);
-            mmi.ptMinTrackSize.Y = (int)(MinWindowHeight * scale);
+            mmi.ptMinTrackSize.X = _sizing.MinTrackWidthPx;
+            mmi.ptMinTrackSize.Y = _sizing.MinTrackHeightPx;
             Marshal.StructureToPtr(mmi, lParam, false);
             return IntPtr.Zero;
         }
+        // 显示设置变化（分辨率 / 任务栏 / 显示器增删）与 DPI 变化都会让工作区变，
+        // 但未必伴随窗口位置或 DPI 变化（RDP 改分辨率就是如此），必须单独监听。
+        // 变化后立即按新工作区重算；窗口装不下新目标就收进来并居中。
+        if (msg == WM_DPICHANGED || msg == WM_DISPLAYCHANGE
+            || (msg == WM_SETTINGCHANGE && wParam.ToInt64() == SPI_SETWORKAREA))
+        {
+            _sizingDirty = true;
+            DispatcherQueue.TryEnqueue(() => ReconcileSizing(hWnd));
+        }
+        // 拖动结束再判断该用哪个尺寸（拖动中不跳），与「松开时判断」的口径一致
+        else if (msg == WM_EXITSIZEMOVE)
+        {
+            _sizingDirty = true;
+            ReconcileSizing(hWnd);
+        }
         return CallWindowProc(_oldWndProc, hWnd, msg, wParam, lParam);
+    }
+
+    /// <summary>尺寸策略：工作区取不到时回落基线（即改动前的固定 1000×700），
+    /// 保证启动可用性优先于尺寸适配。</summary>
+    private void EnsureSizing(IntPtr hwnd)
+    {
+        if (!_sizingDirty) return;
+        _sizingDirty = false;
+        var scale = GetDpiForWindow(hwnd) / 96.0;
+        _hasWorkArea = TryGetWorkArea(hwnd, out _workArea);
+        _sizing = _hasWorkArea
+            ? WindowLayout.Compute(_workArea.Width, _workArea.Height, scale)
+            : WindowLayout.Fallback(scale);
+    }
+
+    /// <summary>换屏 / 改分辨率 / 拖动结束后的对齐：窗口小于当前目标就收进来并居中；
+    /// 换了更小的屏导致窗口超出工作区时也收进来；用户主动拉大（仍在工作区内）不动。</summary>
+    private void ReconcileSizing(IntPtr hwnd)
+    {
+        EnsureSizing(hwnd);
+        var size = AppWindow.Size;
+        var fitsWorkArea = !_hasWorkArea
+            || (size.Width <= _workArea.Width && size.Height <= _workArea.Height);
+        if (fitsWorkArea && size.Width >= _sizing.StartupWidthPx && size.Height >= _sizing.StartupHeightPx)
+            return;
+        ApplyStartupSizing(hwnd);
+    }
+
+    /// <summary>把目标尺寸落到窗口上：夹取发生时按实际生效尺寸在工作区内居中，
+    /// 然后把界面缩放系数推给页面（档位由屏幕决定，拖大窗口不改缩放）。</summary>
+    private void ApplyStartupSizing(IntPtr hwnd)
+    {
+        EnsureSizing(hwnd);
+        AppWindow.Resize(new SizeInt32(_sizing.StartupWidthPx, _sizing.StartupHeightPx));
+        if (_hasWorkArea && _sizing.IsClamped(GetDpiForWindow(hwnd) / 96.0))
+        {
+            // 定位按系统实际生效的尺寸算：Resize 的请求值会被 MINMAXINFO 向上钳制，
+            // 拿请求值居中会把窗口推出工作区。
+            var size = AppWindow.Size;
+            AppWindow.Move(new PointInt32(
+                _workArea.X + Math.Max(0, (_workArea.Width - size.Width) / 2),
+                _workArea.Y + Math.Max(0, (_workArea.Height - size.Height) / 2)));
+        }
+        PostUiScale(hwnd);
+    }
+
+    /// <summary>界面缩放系数 = 客户区 ÷ 设计客户区（986×694），上限 1。
+    /// 由壳层算好推给页面：拖大窗口时系数不变，元素不会跟着放大。</summary>
+    private void PostUiScale(IntPtr hwnd)
+    {
+        try
+        {
+            if (!GetClientRect(hwnd, out var client)) return;
+            var scale = GetDpiForWindow(hwnd) / 96.0;
+            var widthDips = (client.Right - client.Left) / scale;
+            var heightDips = (client.Bottom - client.Top) / scale;
+            var zoom = Math.Min(1.0, Math.Min(widthDips / 986.0, heightDips / 694.0));
+            // 默认窗口的客户区正好是 986×694，浮点误差不应让它变成 0.999
+            var value = zoom >= 0.995 ? 1.0 : Math.Round(zoom, 3);
+            var json = JsonSerializer.Serialize(new { type = "ui-scale", value });
+            web.CoreWebView2?.PostWebMessageAsJson(json);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[shell] 推送界面缩放失败: {ex.Message}");
+        }
+    }
+
+    /// <summary>当前窗口所在显示器的工作区（物理像素，含屏幕原点；主屏左侧的副屏为负值）。
+    /// 返回的是**桌面坐标**（与 AppWindow.Move 同一套），不是显示器内偏移——
+    /// DisplayArea.WorkArea 的 X/Y 是显示器内偏移，直接拿去做定位会把窗口挪到主屏。
+    /// 取不到时返回 false。</summary>
+    private bool TryGetWorkArea(IntPtr hwnd, out RectInt32 workArea)
+    {
+        workArea = default;
+        var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if (monitor == IntPtr.Zero) return false;
+        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        if (!GetMonitorInfo(monitor, ref info)) return false;
+        // rcWork 是左/上/右/下四条边，不是宽高——必须先相减再交给尺寸算式
+        var width = info.rcWork.Right - info.rcWork.Left;
+        var height = info.rcWork.Bottom - info.rcWork.Top;
+        if (width <= 0 || height <= 0) return false;
+        workArea = new RectInt32(info.rcWork.Left, info.rcWork.Top, width, height);
+        return true;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -535,15 +650,45 @@ public sealed partial class MainWindow : Window
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
 
-    /// <summary>HTML 标题栏（顶部 52px）双区域注册：Draggable = 整条标题栏带（系统处理拖动 +
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
+
+    /// <summary>HTML 标题栏双区域注册：Draggable = 整条标题栏带（系统处理拖动 +
     /// 双击最大化）；Passthrough = 各交互区精确矩形（brand/tabs/win-controls，输入穿透交给 HTML）。
     /// Passthrough 优先于 drag rects，故交互区之间的空白（如 tabs 右侧）保持可拖拽。
+    /// 标题栏高度由前端按当前缩放后实际上报（整体缩放后不再是固定 52 DIP）。
     /// 坐标单位物理像素（系统级 hit-test），与 WndProc 的 DPI 换算一致。</summary>
     private void UpdateDragRects()
     {
         var scale = GetDpiForWindow(WindowNative.GetWindowHandle(this)) / 96.0;
         int width = AppWindow.Size.Width;
-        int top = (int)(52 * scale);
+        int top = (int)(_titleBarHeightDips * scale);
         AppWindow.TitleBar.SetDragRectangles(new[] { new RectInt32(0, 0, width, top) });
         var passthrough = _interactionRectsDips
             .Select(d => new RectInt32(
@@ -566,8 +711,11 @@ public sealed partial class MainWindow : Window
             var msgType = root.TryGetProperty("type", out var t) ? t.GetString() : "";
             if (msgType == "drag-exclude")
             {
-                // 前端上报标题栏交互区（DIP，各元素矩形）→ 重算非客户区双区域（不回复）
+                // 前端上报标题栏交互区（DIP，各元素矩形）+ 缩放后的标题栏高度
+                // → 重算非客户区双区域（不回复）
                 _interactionRectsDips.Clear();
+                if (root.TryGetProperty("titleBarHeight", out var h) && h.ValueKind == JsonValueKind.Number)
+                    _titleBarHeightDips = h.GetDouble();
                 if (root.TryGetProperty("rects", out var arr) && arr.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var r in arr.EnumerateArray())
@@ -795,6 +943,9 @@ public sealed partial class MainWindow : Window
     {
         if (args.DidSizeChange)
             UpdateDragRects();
+        // 换显示器 / 移出工作区：下限要按新屏幕重算（只重算，不改窗口尺寸与位置）
+        if (args.DidPositionChange)
+            _sizingDirty = true;
         if (!args.DidSizeChange && !args.DidPresenterChange) return;
         if (sender.Presenter is not OverlappedPresenter presenter) return;
         PostMaximizedState(presenter.State == OverlappedPresenterState.Maximized);

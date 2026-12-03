@@ -514,7 +514,8 @@
       var y = r.top - 6;
       if (x < 8) x = r.right + pad;
       if (y < 8) y = 8;
-      if (y + size > window.innerHeight - 8) y = window.innerHeight - size - 8;
+      var vhLayout = window.innerHeight / (window.__maarmUiScale || 1);
+      if (y + size > vhLayout - 8) y = vhLayout - size - 8;
       orb.el.style.width = size + 'px';
       orb.el.style.height = size + 'px';
       orb.el.style.left = x + 'px';
@@ -571,14 +572,26 @@
 
   function layout(el) {
     if (!el) return;
-    var r = el.getBoundingClientRect();
+    // 整体缩放后 getBoundingClientRect 给的是缩放后坐标，而遮罩/高亮按布局坐标定位：
+    // 先除回缩放系数，否则小屏上高亮框会整体偏移、盖不住目标。
+    var z = window.__maarmUiScale || 1;
+    var box = el.getBoundingClientRect();
+    var r = {
+      left: box.left / z,
+      top: box.top / z,
+      right: box.right / z,
+      width: box.width / z,
+      height: box.height / z,
+    };
     var pad = 6;
     var l = Math.max(0, r.left - pad);
     var t = Math.max(0, r.top - pad);
     var w = r.width + pad * 2;
     var h = r.height + pad * 2;
-    var vw = window.innerWidth;
-    var vh = window.innerHeight;
+    // 布局视口同样要除回缩放系数：整体缩放时布局宽 = innerWidth / z（实测 0.5 倍下
+    // 布局宽 1972，而 innerWidth 仍是 986），只换算目标矩形会让遮罩只盖住一部分。
+    var vw = window.innerWidth / z;
+    var vh = window.innerHeight / z;
 
     setBox($('[data-block="top"]'), { left: 0, top: 0, width: vw, height: Math.max(0, t) });
     setBox($('[data-block="left"]'), { left: 0, top: t, width: Math.max(0, l), height: h });

@@ -1,0 +1,139 @@
+# -*- coding: utf-8 -*-
+"""窗口尺寸策略（小屏 / 高缩放适配）的合同锁。
+
+**语义基线**：启动尺寸与最小拖拽尺寸都按当前显示器工作区自适应，唯一排序不变式
+`下限 ≤ 启动 ≤ 工作区`；工作区 ≥ 基线（1000×700 DIP）时两者都等于基线（大屏零变化），
+地板 ≤ 工作区 < 基线时启动按工作区夹取、下限降到地板（留可拖余量），工作区 < 地板时
+两者都取工作区。钳制点只有一个：`WM_GETMINMAXINFO`，且不设 `ptMaxTrackSize`。
+
+**分工**：本文件只锁「形态不被改回旧 bug」，不冒充行为验证。行为真值由壳合同探针承担，
+它直接链接本仓库的 WindowLayout.cs：
+
+    dotnet run --project apps/MaaRacingMaster.Shell/tools/ShellContractProbe \\
+        -c Debug -- sizing
+
+该模式覆盖九组真实 (工作区, 缩放) 加一组退化用例、1080p@100% 正常场景回归、工作区查询
+失败的回落，以及数万组参数扫描下的排序不变式。
+
+**空过防护**：每处抽取都锚定具体字面量，规则失效时报错而非静默通过。
+"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+SHELL = REPO / "apps" / "MaaRacingMaster.Shell"
+LAYOUT = SHELL / "WindowLayout.cs"
+MAIN = SHELL / "MainWindow.xaml.cs"
+APP_JS = SHELL / "frontend" / "app.js"
+PROBE_PROJ = SHELL / "tools" / "ShellContractProbe" / "ShellContractProbe.csproj"
+
+
+def test_layout_owns_baseline_floor_and_margin():
+    """基线、屏幕占比与「拖不小」只住在 WindowLayout，不散回窗口类。"""
+    src = LAYOUT.read_text(encoding="utf-8")
+    assert "BaselineWidthDips = 1000" in src and "BaselineHeightDips = 700" in src
+    assert "ScreenRatio = 0.7" in src
+    # 目标 = min(基线, 工作区 × 0.7)，下限与启动同值（拖不小）
+    assert "Math.Min(baselineDips, capDips)" in src, "尺寸没有按工作区比例封顶"
+    assert "new Sizing(width, height, width, height)" in src, "下限没有等于启动尺寸"
+    # 纯函数边界：不得引入 WinRT 类型，否则 net8.0 探针链接源码会编译失败
+    for banned in ("Windows.Graphics", "Microsoft.UI", "SizeInt32", "RectInt32"):
+        assert banned not in src, f"纯函数引入了窗口类型 {banned}"
+
+
+def test_window_class_only_transports_sizing():
+    """窗口类只搬运 WindowLayout 的结果，不再自带最小尺寸常量，也不做二次乘缩放。"""
+    src = MAIN.read_text(encoding="utf-8")
+    assert "MinWindowWidth" not in src and "MinWindowHeight" not in src, (
+        "窗口类仍保留固定最小尺寸常量"
+    )
+    assert "WindowLayout.Compute(" in src, "启动期没有按工作区计算尺寸"
+    assert "WindowLayout.Fallback(" in src, "工作区取不到时没有回落路径"
+    assert "EnsureSizing(hwnd);" in src
+    # 启动夹取后必须按系统实际生效的尺寸居中，不能拿请求值算
+    assert "var size = AppWindow.Size;" in src, "居中定位没有使用实际生效的尺寸"
+    assert "_sizing.IsClamped(GetDpiForWindow(hwnd) / 96.0)" in src
+
+
+def test_min_track_has_single_source():
+    """最小尺寸只由 WM_GETMINMAXINFO 一处写；没有第二份钳制真源，也不设最大化上限。"""
+    src = MAIN.read_text(encoding="utf-8")
+    assert src.count("ptMinTrackSize.X =") == 1 and src.count("ptMinTrackSize.Y =") == 1, (
+        "最小尺寸出现了多处赋值（第二份真源）"
+    )
+    assert "ptMaxTrackSize = " not in src and "ptMaxTrackSize=" not in src, (
+        "不得设最大化上限（最大化只受工作区限制）"
+    )
+    assert "_sizing.MinTrackWidthPx" in src and "_sizing.MinTrackHeightPx" in src
+
+
+def test_sizing_cache_invalidated_by_display_changes():
+    """工作区可能在 DPI 与窗口位置都不变的情况下改变（RDP 改分辨率、任务栏移动），
+    故缓存必须由显示设置消息单独置脏，不能只靠 DPI 与位置变化；运行期只重算下限，
+    不替用户改窗口尺寸与位置。"""
+    src = MAIN.read_text(encoding="utf-8")
+    assert "WM_DISPLAYCHANGE" in src and "WM_SETTINGCHANGE" in src
+    assert "SPI_SETWORKAREA" in src
+    assert "WM_DPICHANGED" in src
+    assert "if (args.DidPositionChange)" in src
+    assert "_sizingDirty = true;" in src
+    # 自动改窗口尺寸只有三处：方法声明、构造期启动、换屏/拖动结束后的对齐
+    assert src.count("ApplyStartupSizing(") == 3, (
+        "运行期多出了自动改窗口尺寸的路径"
+    )
+    # 对齐只在窗口小于目标时才动手，用户拉大的窗口不被动
+    assert "size.Width >= _sizing.StartupWidthPx" in src
+
+
+def test_frontend_scales_from_shell_not_from_viewport():
+    """缩放系数由壳层按「窗口 ÷ 设计客户区」算好推给页面：页面自己不从视口推算，
+    否则把窗口拉大时元素会跟着变大；浮层定位必须除回缩放系数。"""
+    app = APP_JS.read_text(encoding="utf-8")
+    assert "window.__maarmUiScale" in app
+    assert "msg.type === 'ui-scale'" in app, "前端没有接收壳层推来的缩放系数"
+    assert "innerWidth / UI_DESIGN_W" not in app, "前端仍在按视口自己算缩放"
+    # 标题栏高度随缩放上报，原生拖动带不能再用固定 52 DIP
+    assert "titleBarHeight" in app
+    main = MAIN.read_text(encoding="utf-8")
+    assert "_titleBarHeightDips" in main and "int top = (int)(_titleBarHeightDips * scale)" in main, (
+        "原生拖动带仍写死固定高度"
+    )
+    assert "PostUiScale(" in main, "壳层没有把缩放系数推给页面"
+    # 浮层：读到的矩形是缩放后坐标，写回定位前必须除回
+    onboarding = (SHELL / "frontend" / "js" / "onboarding.js").read_text(encoding="utf-8")
+    assert "box.left / z" in onboarding, "首次引导的高亮框没有做缩放归一化"
+    assert "window.innerWidth / z" in onboarding, "引导的布局视口没有按缩放换算"
+    about = (SHELL / "frontend" / "js" / "about-update.js").read_text(encoding="utf-8")
+    assert "rect.bottom / z" in about and "(window.innerWidth - rect.right) / z" in about, (
+        "更新设置弹窗的坐标没有整段按缩放归一化"
+    )
+    # 冷启动：构造期推给页面的缩放会丢，页面就绪时必须补推
+    assert "PostUiScale(WindowNative.GetWindowHandle(this));" in main, (
+        "导航完成后没有补推缩放系数（小屏冷启动会按 1.0 绘制）"
+    )
+    # 工作区：rcWork 是四条边，必须先相减再交给尺寸算式
+    assert "info.rcWork.Right - info.rcWork.Left" in main, "工作区宽高没有按左右边界相减"
+    # 不做重排：样式表里不得出现宽度断点
+    css = (SHELL / "frontend" / "style.css").read_text(encoding="utf-8")
+    assert "@media (max-width" not in css, "出现了宽度断点（本方案改为整体缩放，不重排）"
+
+
+def test_sizing_probe_passes():
+    """行为真值：九组配置 + 回归锁 + 不变式扫描全过（有 dotnet 的环境）。"""
+    if shutil.which("dotnet") is None:
+        import pytest
+
+        pytest.skip("本机无 dotnet；行为真值由合同探针 sizing 模式在开发机验证")
+    result = subprocess.run(
+        ["dotnet", "run", "--project", str(PROBE_PROJ), "-c", "Debug", "--", "sizing"],
+        cwd=str(REPO), capture_output=True, text=True, encoding="utf-8",
+        errors="replace", timeout=300,
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode == 0 and "ALL PASS" in output, (
+        "合同探针 sizing 行为断言未全过:\n" + output
+    )
+    assert output.count("[PASS]") >= 12, "行为断言数量不足以覆盖九组配置与不变式"

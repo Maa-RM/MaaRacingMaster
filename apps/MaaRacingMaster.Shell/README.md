@@ -89,6 +89,25 @@ PEEP 帧消费有两个展示位：数据页预览卡与独立悬浮窗，共用
 - **单实例互斥**：`AcquireSingleInstance()` 用命名 Mutex（`Global\MaaRM_SingleInstance`，权限异常降级会话级）检测已有实例 → `MessageBoxW` 询问「启动新进程（`taskkill /T` 连 sidecar 杀旧进程）或取消保留旧进程」；旧进程被强杀后接管 Mutex 需捕获 `AbandonedMutexException`。
 - Snap Layout hover 不出现（按钮由 HTML 承担，系统不在其上弹 SnapAssist，未深究）。
 
+### 窗口尺寸与界面缩放
+
+**目标**：窗口永远只占工作区的 70%，界面再等比缩放到窗口里——小屏也不能把屏幕占满。
+
+| 项 | 口径 |
+|---|---|
+| 目标尺寸 | `min(1000×700 DIP 基线, 工作区 × 0.7)`，宽高各自算（`WindowLayout.cs`，纯函数、无 WinRT 依赖，探针 `sizing` 模式直接链接它做回归） |
+| 大屏 | 工作区 ≥ 基线 ÷ 0.7 时取基线，启动尺寸、位置与改动前完全一致 |
+| 最小尺寸 | 等于目标尺寸：拖不窄也拖不矮；可拖大，拖大时缩放系数不变（元素不放大，只多显示内容） |
+| 界面缩放 | 壳层算 `客户区 ÷ 986×694`（986×694 是基线窗口的客户区），经 `ui-scale` 消息推给页面；页面不从视口自己推算 |
+| 换屏 / 改分辨率 | 拖动结束（`WM_EXITSIZEMOVE`）判断档位，显示设置变化（`WM_DISPLAYCHANGE` / `WM_SETTINGCHANGE` + `SPI_SETWORKAREA` / `WM_DPICHANGED`）立即判断；窗口小于新目标或超出新工作区时收回并居中 |
+| 工作区坐标 | `GetMonitorInfo().rcWork` 给的是左/上/右/下四条边，宽高必须相减；它已经是桌面坐标，可直接配合 `AppWindow.Move` |
+| 拖动带高度 | 由前端随 `drag-exclude` 上报缩放后的标题栏高度，壳层不再写死 52 DIP |
+| 承诺线 | 720p @125% 及以上。更极端的组合窗口装得下但字号约 7 DIP，不承诺 |
+
+**不变量**：不做宽度断点、不重排布局；横向滚动在任何档位都不允许出现（纵向滚动正常）。缩放态下所有浮层的坐标必须同时换算目标矩形与布局视口（实测 0.5 倍时布局宽是 `innerWidth / 0.5`，只换算矩形会让遮罩盖不全）。
+
+**验证入口**：`dotnet run --project tools/ShellContractProbe -c Debug -- sizing`（九组屏幕配置 + 大屏不变 + 小屏留白），静态锁在 `tests/test_shell_window_layout.py`。
+
 ## 运行期反馈（任务栏 / 系统通知）
 
 轮次的亮点与提示由壳侧四态驱动：`NoRound`（本进程还没跑过轮次）/ `Running`（收到开始、未收到结束）/ `Settled`（收到结束）/ `Closing`（已进入关窗或主动关停）。状态只由事件通道迁移，不读前端 250ms 轮询。

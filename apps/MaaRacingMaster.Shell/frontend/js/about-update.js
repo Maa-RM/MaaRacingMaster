@@ -112,8 +112,10 @@
     const trigger = $('btn-update-settings');
     if (!pop || !trigger) return;
     const rect = trigger.getBoundingClientRect();
-    pop.style.top = Math.round(rect.bottom + 6) + 'px';
-    pop.style.right = Math.max(8, Math.round(window.innerWidth - rect.right)) + 'px';
+    // 整体缩放后矩形是缩放后坐标，弹窗按布局坐标定位，先整段除回缩放系数
+    const z = window.__maarmUiScale || 1;
+    pop.style.top = Math.round(rect.bottom / z + 6) + 'px';
+    pop.style.right = Math.max(8, Math.round((window.innerWidth - rect.right) / z)) + 'px';
     renderUpdateSettings();
     pop.hidden = false;
     pop.setAttribute('aria-modal', 'true');
