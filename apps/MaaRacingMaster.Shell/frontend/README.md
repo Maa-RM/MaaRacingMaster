@@ -29,10 +29,11 @@ Shell 经 `file://` 绝对路径直接加载（见 `MainWindow.xaml.cs`），无
 
 - **页面不从视口自己算系数**：用户把窗口拖大时系数不变，元素不会跟着放大。
 - **不做宽度断点**：`style.css` 里不允许出现 `@media (max-width…)` 一类的重排分支。
-- **浮层必须换算两样东西**：`getBoundingClientRect()` 返回的是缩放后坐标，而布局视口是
-  `innerWidth / 系数`（实测 0.5 倍下布局宽变成两倍）。首次引导遮罩（`js/onboarding.js`）
-  与更新设置弹窗（`js/about-update.js`）读到的矩形与视口都要先除回系数再定位，只换算
-  其中一样会让遮罩盖不全或弹窗偏离按钮。
+- **「量矩形再摆元素」的地方都要换算**：`getBoundingClientRect()` 返回的是缩放后坐标，而布局
+  视口是 `innerWidth / 系数`（实测 0.5 倍下布局宽变成两倍）。首次引导（`js/onboarding.js`）里
+  统一走 `layoutRect()` / `layoutViewport()`：遮罩挡板、过渡页状态球（按占位块贴）、结束语气泡
+  都算在内；更新设置弹窗（`js/about-update.js`）同样先除回系数再定位。只换算矩形不换算视口，
+  遮罩会盖不全；两样都不换算，小屏上状态球会偏到左下并一起缩小。
 - **标题栏高度随缩放上报**：`drag-exclude` 里带 `titleBarHeight`，壳层据此注册原生拖动带，
   不能再用固定 52 DIP。
 - 代价：字号同比缩小，0.7 倍时正文 13px ≈ 9px。承诺线为 720p @125%。

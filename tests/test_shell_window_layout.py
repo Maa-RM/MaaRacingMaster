@@ -102,9 +102,14 @@ def test_frontend_scales_from_shell_not_from_viewport():
         "原生拖动带仍写死固定高度"
     )
     assert "PostUiScale(" in main, "壳层没有把缩放系数推给页面"
-    # 浮层：读到的矩形是缩放后坐标，写回定位前必须除回
+    # 浮层：读到的矩形是缩放后坐标，写回定位前必须除回。引导里所有「量矩形再摆元素」
+    # 都走同一个换算口，避免下次再漏一处（过渡页状态球就漏过一次）
     onboarding = (SHELL / "frontend" / "js" / "onboarding.js").read_text(encoding="utf-8")
-    assert "box.left / z" in onboarding, "首次引导的高亮框没有做缩放归一化"
+    assert "function layoutRect(el)" in onboarding, "首次引导没有统一的缩放归一化入口"
+    # 允许的原生矩形读取只有三处：统一换算口、hero 画布自量尺寸、目标是否可见的判空
+    assert onboarding.count("getBoundingClientRect()") == 3, (
+        "引导里又出现了绕过 layoutRect 直接量矩形的位置（漏换算会偏移）"
+    )
     assert "window.innerWidth / z" in onboarding, "引导的布局视口没有按缩放换算"
     about = (SHELL / "frontend" / "js" / "about-update.js").read_text(encoding="utf-8")
     assert "rect.bottom / z" in about and "(window.innerWidth - rect.right) / z" in about, (
