@@ -21,8 +21,7 @@ templates/plugin/
 ├── module.py            # SampleModule：ActivityModule 最小完整实现 + 声明面示范
 └── resources/           # 插件专属资源（自包含，随插件分发）
     ├── image/           # 模板图（导航/阶段判定用）
-    ├── pipeline/        # 导航图真源：MAA Pipeline 节点 JSON（v4，编辑器与引擎同读一份）
-    └── policy/          # 策略表与感知执行规格真源（`action: "Custom"` 节点指向它）
+    └── pipeline/        # 导航图真源：MAA Pipeline 节点 JSON（v4，编辑器与引擎同读一份）
 ```
 
 ## 启用步骤（复制即装）
@@ -151,8 +150,7 @@ templates/plugin/
 按活动类型从样板增补，均为现成基建：
 
 - **导航真源（v4）**：`resources/pipeline/<图>.json` —— 节点 JSON 即真源，编辑器与引擎
-  同读一份，中间没有编译层；局内复杂决策与感知执行规格放 `resources/policy/<表>.json`，
-  由图里的 `action: "Custom"` 节点指向。图闭合、数据面装配与分层红线由
+  同读一份，中间没有编译层。图闭合、数据面装配与分层红线由
   `tools/pipeline/truth.py` 机检（CI 同款），编辑与 ROI 校准台见
   [tools/pipeline/README.md](../../tools/pipeline/README.md)；真源组织口径见
   [docs/MAAFW_GUIDE.md](../../docs/MAAFW_GUIDE.md)。

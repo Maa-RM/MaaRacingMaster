@@ -3,7 +3,7 @@
 - **状态**：`accepted`
 - **日期**：2026-11-24
 - **决策者**：用户（确认「单主干 + 短命主题分支 + 压扁，我找不到更强的反例」）
-- **相关**：[AGENTS.md](../../AGENTS.md)「绝对红线」「作业纪律」、[`skills/project-update/SKILL.md`](../../skills/project-update/SKILL.md)「分支模型」、[ADR-0006](./0006-meta-adr-决策粒度只收跨模块约束.md)、PR [#25](https://github.com/Maa-RM/MaaRacingMaster/pull/25) / [#27](https://github.com/Maa-RM/MaaRacingMaster/pull/27)
+- **相关**：[AGENTS.md](../../AGENTS.md)「绝对红线」「作业纪律」、[docs/RELEASE.md](../RELEASE.md)「分支模型」、[ADR-0006](./0006-meta-adr-决策粒度只收跨模块约束.md)、PR [#25](https://github.com/Maa-RM/MaaRacingMaster/pull/25) / [#27](https://github.com/Maa-RM/MaaRacingMaster/pull/27)
 
 ## 背景
 

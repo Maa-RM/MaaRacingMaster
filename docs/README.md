@@ -13,8 +13,8 @@
 | [MAAFW_GUIDE.md](./MAAFW_GUIDE.md) | L2 | MaaFW 能力签名、协议口径与红线 |
 | [PIPELINE_V4.md](./PIPELINE_V4.md) | §1 = L1；§0、§9–§12 = L4 | 版本宪法（最高规则）+ v4 规格 + 迁移史 |
 | [SELF_CHECK.md](./SELF_CHECK.md) | L3 | 环境与启动的分步验收清单 |
+| [RELEASE.md](./RELEASE.md) | L1 | 分支模型、PR 准入、commit 纪律与发版流程 |
 | [adr/](./adr/README.md) | L1 | 架构决策与状态（准入条件、状态机见其 README） |
-| [review/](./review/README.md) | L4 | 评审意见与复算证据台账（一轮一份，只作过程依据，不作技术事实） |
 | [announcement.md](./announcement.md) | L1 | 公告通知卡规范 |
 | [latest_release.json](./latest_release.json) | L0 | 版本标记投放数据（客户端更新源之一；顶层是「最新发布」，`channels` 按稳定/预发布分发；字段口径见 `core/remote_meta.py` `parse_release`） |
 | [update_log.md](./update_log.md) | L4 | 面向玩家的更新说明（Release 正文由此抽取） |
@@ -44,6 +44,12 @@ L3 / L4 导航型文档可省去「真源路由」一行。**只声明与指向�
 CODE_WIKI 正文的过程残留（日期 / 会话戳 / 轮次 / 阶段代号 / step / 迁移期号 / 计数快照）另由
 [`tools/check_repo_hygiene.py`](../tools/check_repo_hygiene.py) **R11** 棘轮守卫：存量入基线、
 新增即红，历史证据按 [AGENTS.md](../AGENTS.md) 红线 6 的三类口径留痕（不一律指 commit）。归档区 CODE_WIKI（历史快照）与 ADR / update_log 的合法历史叙述不在面内。
+
+### 只写现状与证据，不复述过程
+
+- **写现状，不写变更史**：文档回答「现在是什么、为什么这样」，不写「本轮改了什么、上版本如何、评审怎么说」——变更史归 commit 与 [update_log.md](./update_log.md)。
+- **不回声**：读者能自己看到的（工具输出、diff、文件原文）不重复粘贴；文件内已写明的结论不再用一段话复述。发送前问一句「照现状重跑一遍，能不能得到这段内容」。
+- **被否方案只留会改变结论的那部分**，并改写成「这条路为什么不通」的现状口径，不以「我先试了 A 又试了 B」的过程形态出现。
 
 ### Why 归属
 

@@ -8,7 +8,7 @@
 
 有想做的玩法？欢迎 [Fork MaaRacingMaster](https://github.com/Maa-RM/MaaRacingMaster/fork)，从自己最想实现的一小段流程开始。
 
-1. 按[开发环境搭建](#开发环境搭建)克隆自己的 fork、安装依赖，再按 [README 的编译说明](README.md#4-编译-gui-并启动)启动界面。
+1. 按[开发环境搭建](#开发环境搭建)克隆自己的 fork、安装依赖，再按 [README 的从源码运行](README.md#从源码运行)启动界面。
 2. 按 [活动插件样板](templates/plugin/README.md) 的启用步骤创建插件。先确认新插件能出现在模块列表里，再加入自己的玩法逻辑。
 3. 插件可以留在自己的 fork 里维护和分享。想把插件或改进带回本项目，也欢迎 [向上游提 PR](#向上游提交改动)。
 
@@ -165,7 +165,7 @@ git push -u origin feat/your-feature
 - **逆向来源的材料与术语**：从游戏资源或二进制分析得到的原始数据、工具名与内部代号只留本机，不入库。卫生检查的隐私扫描会读本机的词表（`tools/` 下的 `repo_privacy_terms.local.txt`，一行一个正则，已 gitignore），命中即红；需要长期屏蔽的词就加进那份词表。
 - **生成物进版本库**：`debug/` 截图、模型权重、日志、本地配置。
 
-**规模**：建议单个 PR 在 **400 行 / 20 文件**以内；超过时在描述里说明为何不能拆。这不是硬门槛——维护者自己的收口 PR 也会超线，但会写理由。
+**规模**：建议单个 PR 不要太大；具体软线阈值与判定口径以 [`tools/pr_conventions.py`](tools/pr_conventions.py) 为准（超线只警告、不拦截），超过时在描述里说明为何不能拆。这不是硬门槛——维护者自己的收口 PR 也会超线，但会写理由。
 
 **归档区**：`maaracing_master/plugins/_archive/` 是退役插件的冻结史料。改这里的文件会触发 CI 警告（不拦截，退出码不变），请在描述里说明为什么必须改它——复算考古、修缮取证样本、随插件搬家的路径修正都属于合法理由，顺手改动不属于。
 
@@ -192,7 +192,7 @@ git push -u origin feat/your-feature
 - 严格遵循 **SemVer 2.0.0**（`主版本.次版本.修订号`）。
 - **Git Tag 是唯一信源**：`setuptools-scm` 从 tag 自动推导版本号，**禁止手动改源码版本号**。
 - 0.x 开发阶段 tag 为 pre-release `v0.x.y-dev.N`。
-- 发布流程由维护者通过 `project-update` skill 执行（清理 → 版本号 → 更新日志 → PR → tag → CI/CD 自动建 Release）。
+- 发布流程见 [docs/RELEASE.md](docs/RELEASE.md)（清理 → 版本号 → 主题 PR 合入 → release 收口 → tag → CI/CD 自动建 Release）。
 
 ---
 
