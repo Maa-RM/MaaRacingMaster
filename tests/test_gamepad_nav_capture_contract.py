@@ -4,10 +4,11 @@
 症状：手柄操作方式下程序不推动光标、PEEP 预览无内容。
 
 契约面：core 的截图能力 `CaptureAdapter` 暴露 `screenshot()` / `frame_with_age()`
-（`CaptureCapability` Protocol 同形），v4 装配（`_run_v4_loop` / `NavGraph.run`）
-按能力对象注入 `bind_gamepad(self.ctx.capture, ...)`。导航器必须能从这一形态读帧——
-读不到帧时闭环从未见过画面，表现为：摇杆一次未推（程序不操作光标）+ 光标识别
-候选快照恒空（PEEP 无绿圈/无进度可画），且被误判成 device_lost。
+（`CaptureCapability` Protocol 同形）。原先由 v4 装配经 Clicker 的绑定层把它转给
+导航器（那条绑定层已随手柄点击方式下线），引擎现在直接吃同一形态的能力对象。
+导航器必须能从这一形态读帧——读不到帧时闭环从未见过画面，表现为：摇杆一次未推
+（程序不操作光标）+ 光标识别候选快照恒空（PEEP 无绿圈/无进度可画），且被误判成
+device_lost。
 """
 from __future__ import annotations
 
@@ -22,7 +23,6 @@ import pytest
 # CI 轻依赖环境（只装 pytest+numpy+opencv-headless）下整文件跳过，不误红——
 # 口径同 test_nav_graph_runner.py。
 try:
-    from maaracing_master.core.clicker import GAMEPAD_BOX_TOL_RATIO
     from maaracing_master.core.gamepad_cursor import GamepadClicker
     _RUNTIME_OK, _RUNTIME_ERR = True, ""
 except Exception as exc:  # noqa: BLE001
@@ -35,6 +35,7 @@ pytestmark = pytest.mark.skipif(
 W, H = 1280, 720
 BG = (32, 46, 68)  # 非中性色背景（不参与灰/白种子提取）
 TARGET = (700, 420)
+BOX_TOL_RATIO = 0.35  # 落点在框中心 70% 区域内即按 A（与产线取值同口径）
 BOX_PX = (200, 86)  # 目标框像素宽高 → 手柄按 A 容差 = 0.35 * min(w, h)
 
 
@@ -145,7 +146,7 @@ def test_gamepad_nav_drives_stick(scene):
     cap = CaptureStub(scene)
     gpad = GpadStub(scene)
     nav = GamepadClicker(cap, gpad)
-    tol_px = GAMEPAD_BOX_TOL_RATIO * min(BOX_PX)
+    tol_px = BOX_TOL_RATIO * min(BOX_PX)
     try:
         assert nav.submit(TARGET, tol_px=tol_px) is True
         deadline = time.monotonic() + 25.0

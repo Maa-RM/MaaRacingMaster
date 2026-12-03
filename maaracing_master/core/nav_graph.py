@@ -48,22 +48,22 @@ from contextlib import ExitStack, contextmanager
 from enum import Enum
 from pathlib import Path
 
+from maa.controller import CustomController
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
-from maa.controller import CustomController
 from maa.resource import Resource
 from maa.tasker import Tasker
 
 from maaracing_master.core.advance import (
-    AdvanceRecognizer,
     RECOGNIZER_NAME as ADVANCE_NAME,
 )
-from maaracing_master.core.text_blocks import TIE_ABSTAIN, TIE_BIGGEST, select
+from maaracing_master.core.advance import (
+    AdvanceRecognizer,
+)
 from maaracing_master.core.clicker import Clicker
 from maaracing_master.core.logger import logger
 from maaracing_master.core.ocr import clamp_zone, get_det_engine
 from maaracing_master.core.pipeline_logger import PipelineLogger
-from maaracing_master.core.window_utils import is_foreground
 from maaracing_master.core.template_match import (
     color_assert_ok,
     cursor_box_norm,
@@ -72,6 +72,8 @@ from maaracing_master.core.template_match import (
     occlusion_ratio,
     strip_ext,
 )
+from maaracing_master.core.text_blocks import TIE_ABSTAIN, TIE_BIGGEST, select
+from maaracing_master.core.window_utils import is_foreground
 
 # core 自带资源根（stick_speed_model.json 也在这，不新开目录约定）
 CORE_RES_DIR = Path(__file__).resolve().parent / "resources"
@@ -80,7 +82,8 @@ CORE_RES_DIR = Path(__file__).resolve().parent / "resources"
 # **为什么不是固定值**：调用者里有**毫秒级完成**的图——speedrush 门控每 0.5s 复查一次
 # 驾驶页锚点（单节点模板匹配）。原先固定 `sleep(0.2)` 会在任务已经完成后仍空等满 200ms，
 # 使每次调用不低于 200ms；实测它给该域驾驶主循环每 0.5s 插进一次 130~250ms 的停顿，
-# 把主循环压到 15.3Hz、帧间隔 P95 达 200ms（见 `plugins/speedrush/CODE_WIKI.md` §2.1）。
+# 把主循环压到 15.3Hz、帧间隔 P95 达 200ms（见
+# `plugins/_archive/speedrush/CODE_WIKI.md` §2.2 的实测记录）。
 # 退避上限 20ms 兜住 CPU：多秒级的长图按 50 次/秒轮询状态，代价可忽略。
 RUN_POLL_MIN_S = 0.001
 RUN_POLL_MAX_S = 0.02
@@ -166,7 +169,7 @@ COLOR_RECOGNIZER_NAME = "MaaRM_ColorMatch"
 ACTION_NAME = "MaaRM_Click"
 
 
-class ProbeOutcome(str, Enum):
+class ProbeOutcome(str, Enum):  # noqa: UP042 —— StrEnum 会改变 str()/format() 的输出形态，非等价整理，另案评估
     """只读页面识别的三态结果。
 
     `NOT_READY` 必须与「未命中」分开：框架在停止收摊期间会**忽略**新任务，
@@ -224,7 +227,7 @@ class TemplateRecognizer(CustomRecognition):
     graph.frame()（ctx.capture 直读）。
     """
 
-    def __init__(self, graph: "NavGraph", *, cursor_pos_provider=None):
+    def __init__(self, graph: NavGraph, *, cursor_pos_provider=None):
         super().__init__()
         self._graph = graph
         self._cursor_pos_provider = cursor_pos_provider  # () -> (cx, cy) 归一化 | None
@@ -351,7 +354,7 @@ class OcrRecognizer(CustomRecognition):
     帧源与识别框语义同 MaaRM_Template（argv.image 注入帧 / MaaFW rect=(x,y,w,h)）。
     """
 
-    def __init__(self, graph: "NavGraph"):
+    def __init__(self, graph: NavGraph):
         super().__init__()
         self._graph = graph
         # 「引擎不可用」与「文案未命中」都要按边沿记录：常驻图里没命中的节点
@@ -445,7 +448,7 @@ def color_match_block(frame_bgr, roi, lower, upper, *, method=40, connected=True
         return None
     color = cv2.cvtColor(frame_bgr[y0:y1, x0:x1], method)
     mask = None
-    for lo, hi in zip(lower, upper):
+    for lo, hi in zip(lower, upper, strict=True):  # 契约要求逐行成对，长度不等即配置错
         m = cv2.inRange(color, np.array(lo, dtype=np.uint8), np.array(hi, dtype=np.uint8))
         mask = m if mask is None else cv2.bitwise_or(mask, m)
     if mask is None:      # 区间为空（lower/upper 无配对）时无前景可取
@@ -488,7 +491,7 @@ class ColorMatchRecognizer(CustomRecognition):
     帧源同 MaaRM_Template；命中框 = 取块包围盒（MaaFW rect 契约），点击即框中心。
     """
 
-    def __init__(self, graph: "NavGraph"):
+    def __init__(self, graph: NavGraph):
         super().__init__()
         self._graph = graph
         # 未命中按边沿记录，同 OcrRecognizer：常驻图 miss 节点逐轮重试，不逐轮刷。
@@ -547,7 +550,7 @@ class ProbeAction(CustomAction):
         node        要识别的真源节点名
     """
 
-    def __init__(self, graph: "NavGraph"):
+    def __init__(self, graph: NavGraph):
         super().__init__()
         self._graph = graph
 
@@ -595,7 +598,7 @@ class ClickAction(CustomAction):
     不要往本参数里造键。历上有过 gamepad_button / duration 两个键，实现从不读取，已删。
     """
 
-    def __init__(self, graph: "NavGraph"):
+    def __init__(self, graph: NavGraph):
         super().__init__()
         self._graph = graph
 
@@ -751,7 +754,7 @@ class InputAction(CustomAction):
         wait_after_ms 800       输入后的停顿（页面动画），两种模式共用
     """
 
-    def __init__(self, graph: "NavGraph"):
+    def __init__(self, graph: NavGraph):
         super().__init__()
         self._graph = graph
 
@@ -872,7 +875,7 @@ def _fill_pipeline_defaults(root: Path, fields: dict) -> tuple[int, list[str]]:
     return filled, skipped
 
 
-def _post_pipeline_merged(resource: "Resource", dirs: list[Path], tag: str,
+def _post_pipeline_merged(resource: Resource, dirs: list[Path], tag: str,
                           group_id: str | None = None) -> bool:
     """支持互指文件集的 post_pipeline：多条目（目录或单文件）合并临时目录后一次 post。
 
@@ -1130,17 +1133,12 @@ class NavGraph:
             return dict(self._nav_state)
 
     def _debug_pointer(self):
-        """PEEP 指针层数据：手柄光标位与年龄（real 模式无游戏内光标，返回 None）。"""
-        clicker = self._clicker
-        if clicker is None:
-            return None
-        try:
-            pos = clicker.gamepad_cursor_pos()
-            if pos is None:
-                return None
-            return {"pos": pos, "age_s": clicker.gamepad_cursor_age_s()}
-        except Exception:  # noqa: BLE001 —— 诊断读取失败不影响导航
-            return None
+        """PEEP 指针层数据：当前无数据源，恒 None。
+
+        指针层读的是游戏内光标的识别位，那条链路随手柄点击方式一起下线
+        （见 `core/clicker.py` 模块说明）；恢复前先接回一个光标观测源。
+        """
+        return None
 
     @contextmanager
     def _debug_scope(self, entry: str, *, save: str | None = None):
@@ -1281,37 +1279,23 @@ class NavGraph:
         return (W, H)
 
     def cursor_pos(self) -> tuple[float, float] | None:
-        """游戏光标在截图帧中的归一化位置（MaaRM_Template mask_cursor 遮挡过滤用）。
+        """游戏光标在截图帧中的归一化位置（`mask_cursor` 遮挡过滤用）：当前恒 None。
 
-        P4c 接线（宪法 §5 L1 防线的数据源）：真值来自手柄导航器对游戏渲染
-        圆盘的最近识别位；real 鼠标模式 WGC 不采 OS 光标、手柄未绑定或从未
-        识别到时返回 None（识别节点按无光标处理）。**取位走遮挡证据专用入口**：
-        陈旧位（超 Clicker.CURSOR_POS_MAX_AGE_S）一律当无光标，不拿过期位置
-        否决模板命中——与 OCR 侧 _cursor_hits_rect 同一判据（不变量 8）。
+        这条数据源是手柄光标导航器的识别位，已随手柄点击方式下线（见
+        `core/clicker.py` 模块说明）。识别节点按「无光标」处理，`mask_cursor`
+        因此不再过滤——真值接回来之前，不要把它当可用防线。
         """
-        clicker = self._clicker
-        if clicker is None:
-            return None
-        pos = clicker.gamepad_cursor_occlusion_pos()
-        if not pos:
-            return None
-        W, H = self.frame_size()
-        if W <= 0 or H <= 0:
-            self.frame()  # v4 注入帧路径 _last_frame 无更新方：补读一次缓存帧拿尺寸
-            W, H = self.frame_size()
-        if W <= 0 or H <= 0:
-            return None
-        return (pos[0] / W, pos[1] / H)
+        return None
 
     def click(self, cx: float, cy: float, box_norm, timeout_s: float) -> bool:
-        """执行一次点击并等到位。模式与意图每次同步（设置页可热切）。
+        """执行一次点击并等结果。模式与意图每次同步（设置页可热切）。
 
-        只有一条通路：交给 Clicker 做光标导航点击并等结果（setting 页切后台/手柄模式
-        时由 Clicker 自己换实现）。按键替代点击改走 `press_gamepad_button` /
+        只有一条通路：交给 Clicker 按当前方式执行（前台鼠标或后台消息），三种方式
+        都在提交时同步完成。按键替代点击改走 `press_gamepad_button` /
         `MaaRM_Input` 的 button 分支——本方法不按键。
 
-        失败原因写入 `last_click_error`，动作桥据此区分可重试（前台守卫、导航超时）
-        与基础设施故障（手柄未绑定）——后者不能靠 on_error 重试掩盖。
+        失败原因写入 `last_click_error`，动作桥据此区分可重试（前台守卫、执行失败）
+        与停止在途（stopped）——后者不能靠 on_error 重试掩盖。
         """
         self._last_click_error = ""
         if not self.ctx.lifecycle.running:
@@ -1339,7 +1323,6 @@ class NavGraph:
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
             if not self.ctx.lifecycle.running:
-                clicker.cancel()
                 self._last_click_error = "stopped"
                 return False
             res = clicker.consume_result()
@@ -1349,7 +1332,6 @@ class NavGraph:
                     self._last_click_error = "navigate"
                 return ok
             time.sleep(self.CLICK_POLL_S)
-        clicker.cancel()
         self._last_click_error = "navigate"
         return False
 
@@ -1359,15 +1341,14 @@ class NavGraph:
         return self._clicker
 
     def press_gamepad_button(self, button, duration: float = 0.15) -> bool:
-        """按一个手柄键（与点击共用同一个虚拟设备、同一条租约）。
+        """按一个手柄键：当前**不支持**，恒返回 False。
 
-        只有 gamepad 模式且手柄已绑定才可能成功；未绑定时返回 False，由调用方走
-        on_error——按键不存在"静默成功"这条路径。
+        按键通路依赖手柄光标导航器（共用同一虚拟设备与租约），那条链路已随手柄
+        点击方式一起下线（见 `core/clicker.py` 模块说明）。保留本方法只为让
+        `MaaRM_Input` 的 button 分支走 on_error 而不是抛 AttributeError——
+        节点仍会明确报「按键未执行」，不会静默成功。
         """
-        clicker = self._ensure_clicker()
-        if not clicker.gamepad_bound:
-            return False
-        return clicker.press_button(button, duration=duration)
+        return False
 
     # ---------- 跑图 ----------
 
@@ -1709,14 +1690,12 @@ class NavGraph:
         **返回 False 表示框架没能在期限内收摊，此时一律不销毁**：销毁仍在被原生
         线程使用的对象比泄漏更糟。调用方据此把状态标成污染并拒绝后续任务。
         """
-        # 先停框架任务：停完不会再有动作回调进点击器，随后关导航线程才无并发；
-        # 顺序颠倒的话，销毁句柄时可能正撞上仍在活动的框架 worker。
+        # 先停框架任务：停完不会再有动作回调进点击器；顺序颠倒的话，
+        # 销毁句柄时可能正撞上仍在活动的框架 worker。
         if not self.stop():
             self._log("[跳转图] 框架未收摊，保留句柄不销毁（需重启程序）", "ERROR")
             return False
-        if self._clicker is not None:
-            self._clicker.shutdown()
-            self._clicker = None
+        self._clicker = None
         self._destroy_framework()
         return True
 
@@ -1733,7 +1712,7 @@ class NavGraph:
 #  v4 执行通路（P2a-Q4）：v4 真源图跑在 MaaFW Tasker 上，帧注入控制器
 # ==================================================================
 
-STALE_FRAME_MS = 500.0  # plan §4.2 帧新鲜度守卫阈值
+STALE_FRAME_MS = 500.0  # 帧新鲜度守卫阈值：超过该时长没有新帧即判帧过期
 
 
 class FrameStaleError(RuntimeError):

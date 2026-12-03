@@ -9,14 +9,18 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any
 from pathlib import Path
+from typing import Any
 
 from maa.controller import Win32Controller
 from maa.define import MaaWin32ScreencapMethodEnum
 
+from maaracing_master.core import game_process
+from maaracing_master.core.base import ActivityContext, ModuleDependencyError
 from maaracing_master.core.debug import NavigationDebugger
+from maaracing_master.core.logger import logger
 from maaracing_master.core.paths import debug_dir
+from maaracing_master.core.registry import create_module
 from maaracing_master.core.vgamepad_lazy import gamepad_available as _vgamepad_available
 from maaracing_master.core.vgamepad_lazy import vg
 from maaracing_master.core.window_utils import (
@@ -29,10 +33,6 @@ from maaracing_master.core.window_utils import (
     resize_game_window_720p,
     send_window_to_bottom,
 )
-from maaracing_master.core.logger import logger
-from maaracing_master.core.base import ActivityContext, ModuleDependencyError
-from maaracing_master.core import game_process
-from maaracing_master.core.registry import create_module
 
 
 class _NullGroup:
@@ -357,7 +357,7 @@ class MaaRacingMasterController:
 
     @property
     def click_mode(self) -> str:
-        """点击方式（real 前台鼠标 / gamepad 后台手柄），由设置页切换，模块点击统一读取。"""
+        """点击方式（real / bg_winpos / bg_cursor，闭集见 core.clicker.CLICK_MODES），由设置页切换，模块点击统一读取。"""
         return self._click_mode
 
     def set_click_mode(self, mode: str) -> None:
@@ -1009,7 +1009,7 @@ class MaaRacingMasterController:
                 self._gp_avail = False
         return self._gp_avail
 
-    def _get_gpad(self) -> "Any":  # vg 为懒加载代理（vgamepad_lazy），类型经 Any 传递
+    def _get_gpad(self) -> Any:  # vg 为懒加载代理（vgamepad_lazy），类型经 Any 传递
         """获取虚拟手柄（懒创建 + 保持复用，不销毁重建）。
 
         创建时记下消费者类型：设备归控制器所有，但**销毁**只在「谁创建谁负责」
@@ -1038,10 +1038,9 @@ class MaaRacingMasterController:
 
         grp 非空时过程日志归入该组（运行收尾生命周期组）。
         vgamepad 没有公开的销毁 API，设备移除只发生在对象析构 __del__
-        （vigem_target_remove + free）——但析构时机不可控：模块
-        Clicker→GamepadClicker 循环引用、以及 start_module 栈帧对 module 局部
-        变量的引用，都会让 gc.collect() 回收不掉（实测"停止后游戏内光标仍在，
-        关程序窗口才消失"）。故这里显式 ctypes 调 vigem_target_remove 把设备
+        （vigem_target_remove + free）——但析构时机不可控：start_module 栈帧对
+        module 局部变量的引用等都会让 gc.collect() 回收不掉（实测"停止后游戏内光标
+        仍在，关程序窗口才消失"）。故这里显式 ctypes 调 vigem_target_remove 把设备
         从总线拔掉（确定性、即时）；对象内存释放仍留给后续 GC 的 __del__
         （先 remove 后 free，无二次释放问题）。
         """
