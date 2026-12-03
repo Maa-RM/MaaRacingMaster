@@ -13,15 +13,17 @@ from typing import TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
-    # 仅类型检查用；运行时注解为字符串不求值（from __future__ import annotations）
-    from maaracing_master.core.controller import MaaRacingMasterController as AppController
-    from maaracing_master.core.debug import NavigationDebugger
+
     from maaracing_master.core.capabilities import (
         CaptureCapability,
         DebugRendererCapability,
         GamepadCapability,
         Lifecycle,
     )
+
+    # 仅类型检查用；运行时注解为字符串不求值（from __future__ import annotations）
+    from maaracing_master.core.controller import MaaRacingMasterController as AppController
+    from maaracing_master.core.debug import NavigationDebugger
 
 _T = TypeVar("_T")
 
@@ -33,7 +35,7 @@ class ActivityContext:
     不直接访问 controller.app 私有接口。固有能力 lifecycle 常驻，可选能力为 None。
     """
 
-    def __init__(self, app: "AppController"):
+    def __init__(self, app: AppController):
         self.app = app
         # 延迟装配 capability（避免循环 import 与构造顺序耦合）
         self._capture = None
@@ -46,7 +48,7 @@ class ActivityContext:
 
     # ---------- 资源生命周期（模块登记，编排层关闭） ----------
 
-    def enter_context(self, cm: "AbstractContextManager[_T]") -> _T:
+    def enter_context(self, cm: AbstractContextManager[_T]) -> _T:
         """登记一个 context manager，其生命周期由本 Context 接管（close() 时释放）。
 
         只暴露此方法，不开放内部 `_stack` 或任意 `callback()`，保持窄 capability 原则。
@@ -66,7 +68,7 @@ class ActivityContext:
     # ---------- capability（仅在首访时装配） ----------
 
     @property
-    def capture(self) -> "CaptureCapability":
+    def capture(self) -> CaptureCapability:
         """截图能力（首次访问时装配，恒可用）"""
         if self._capture is None:
             from maaracing_master.core.capabilities import CaptureAdapter
@@ -74,7 +76,7 @@ class ActivityContext:
         return self._capture
 
     @property
-    def gamepad(self) -> "GamepadCapability":
+    def gamepad(self) -> GamepadCapability:
         """虚拟手柄能力（首次访问时装配，恒可用）"""
         if self._gamepad is None:
             from maaracing_master.core.capabilities import GamepadAdapter
@@ -82,7 +84,7 @@ class ActivityContext:
         return self._gamepad
 
     @property
-    def lifecycle(self) -> "Lifecycle":
+    def lifecycle(self) -> Lifecycle:
         """固有能力：生命周期（所有 Context 保证存在）"""
         if self._lifecycle is None:
             from maaracing_master.core.capabilities import LifecycleAdapter
@@ -90,7 +92,7 @@ class ActivityContext:
         return self._lifecycle
 
     @property
-    def debug_renderer(self) -> "DebugRendererCapability":
+    def debug_renderer(self) -> DebugRendererCapability:
         """调试渲染器能力（可选）：renderer() 返回租约供 enter_context 接管"""
         from maaracing_master.core.capabilities import DebugRendererAdapter
         return DebugRendererAdapter(self.app.debug)
@@ -115,7 +117,7 @@ class ActivityContext:
     # ---------- 调试（兼容既有，已迁入 debug_renderer capability） ----------
 
     @property
-    def debug(self) -> "NavigationDebugger":
+    def debug(self) -> NavigationDebugger:
         """调试器实例"""
         return self.app.debug
 
@@ -126,7 +128,7 @@ class ActivityContext:
 
     @property
     def click_mode(self) -> str:
-        """点击方式（real 前台鼠标 / gamepad 后台手柄）"""
+        """点击方式（real / bg_winpos / bg_cursor，闭集见 core.clicker.CLICK_MODES）"""
         return self.app._click_mode
 
     @property

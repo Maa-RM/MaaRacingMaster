@@ -180,7 +180,7 @@ def evaluate(model: Path, pairs: list[tuple[Path, Path]], conf: float,
             for thr in IOU_THRESHOLDS:
                 flags = match_flags(class_dets, gt_boxes, thr)
                 ap_records[cid][thr].extend(
-                    (det["confidence"], hit) for det, hit in zip(class_dets, flags))
+                    (det["confidence"], hit) for det, hit in zip(class_dets, flags, strict=True))
 
             prod_dets = [d for d in class_dets if d["confidence"] >= conf]
             det_counts[cid] += len(prod_dets)
@@ -285,7 +285,7 @@ def main() -> int:
               f"{report['det_counts_at_conf'][name]:>6}"
               f"{report['ap50'][name]:>8.3f}{report['ap50_95'][name]:>9.3f}"
               f"{report['near_gt_counts'][name]:>7}"
-              f"{('%.3f' % near) if near is not None else '-':>9}")
+              f"{format(near, '.3f') if near is not None else '-':>9}")
     print(f"误检/千帧 @conf={report['conf']}: {report['fp_per_1k_frames']}")
     lat = report["latency_ms"]
     if lat:

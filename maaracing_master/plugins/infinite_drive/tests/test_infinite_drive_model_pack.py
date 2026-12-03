@@ -8,7 +8,6 @@ from pathlib import Path
 
 from maaracing_master.plugins.infinite_drive import model_assets
 
-
 REL = "resources/models/test/model.bin"
 
 

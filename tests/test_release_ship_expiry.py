@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -18,7 +18,7 @@ TOOL = REPO / "scripts" / "release" / "list_ship_excluded_modules.py"
 VALIDITY = REPO / "maaracing_master" / "core" / "module_validity.py"
 
 # 判定时刻固定（含时区），使过期/存活断言不随机器时钟漂移
-NOW = datetime(2026, 9, 19, 12, 0, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 9, 19, 12, 0, 0, tzinfo=UTC)
 PAST = (NOW - timedelta(days=1)).isoformat()
 FUTURE = (NOW + timedelta(days=1)).isoformat()
 

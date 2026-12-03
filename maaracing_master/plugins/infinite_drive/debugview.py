@@ -41,6 +41,7 @@ import cv2
 import numpy as np
 
 from maaracing_master.core.debug import _put_text
+
 from .session_layout import (
     SOURCE_CONTROL,
     build_meta,

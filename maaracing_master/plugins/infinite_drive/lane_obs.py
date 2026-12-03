@@ -30,20 +30,18 @@ from __future__ import annotations
 import math
 import queue
 import threading
-from collections import deque
-
-from maaracing_master.core.perf_sampler import beat
 import time
+from collections import deque
 from dataclasses import dataclass
-
-from .ranges import (
-    FAR_MAX_M, MID_MAX_M, NEAR_MAX_M)
 from pathlib import Path
 
 import numpy as np
 
 from maaracing_master.core import dml_lock
+from maaracing_master.core.perf_sampler import beat
+
 from . import model_assets
+from .ranges import FAR_MAX_M, MID_MAX_M, NEAR_MAX_M
 
 LANE_W = 3.5
 VPX = 640.7
@@ -227,7 +225,7 @@ def _row_segments(prob: np.ndarray,
     centers = np.add.reduceat((idx % width) * p, starts) / sums
     means = (sums / counts).astype(np.float32)
     rows = []
-    for yc, xc, confidence in zip(ys[idx[starts] // width], centers, means):
+    for yc, xc, confidence in zip(ys[idx[starts] // width], centers, means, strict=True):
         yc = int(yc)
         seg = {"yc": yc, "xc": float(xc), "p": float(confidence)}
         if rows and rows[-1][0] == yc:
@@ -548,7 +546,7 @@ def lane_membership(cx: float, y_b: float, lines: list[dict]) -> float | None:
     if len(evals) < 2:
         return None
     evals.sort()
-    for (x1, L1), (x2, L2) in zip(evals, evals[1:]):
+    for (x1, L1), (x2, L2) in zip(evals, evals[1:], strict=False):  # 相邻切片必然差一个
         if x1 <= cx <= x2 and x2 - x1 >= MEMBERSHIP_SPAN_PX:
             return L1 + (cx - x1) / (x2 - x1) * (L2 - L1)
     return None
@@ -622,7 +620,7 @@ def _lines_from_prob(prob: np.ndarray, cam_h: float,
                if mid_ys is not None else None)
         far = (_fit(pts, cam_h, *far_ys, focal, y_v, min_span=10.0)
                if far_ys is not None else None)
-        for band, ft in zip(("near", "mid", "far"), (near, mid, far)):
+        for band, ft in zip(("near", "mid", "far"), (near, mid, far), strict=True):
             if ft is not None:
                 ft["band"] = band
         fits = _finalize_fits([near, mid, far], pts, cam_h, focal, y_v)

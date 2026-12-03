@@ -62,12 +62,14 @@ import queue
 import re
 import threading
 import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Mapping, cast
+from typing import Any, cast
 
 from maaracing_master.core.logger import logger
+
 from . import HUD_REGIONS_FILE
 
 __all__ = [
@@ -135,9 +137,9 @@ PAIR_FIELDS: tuple[str, ...] = ("pair_a", "pair_b")
 
 # 槽位后缀（a=上档、b=下档）由比分格派生，不另抄一份。
 _SLOTS: tuple[str, ...] = tuple(n.rsplit("_", 1)[1] for n in SIDE_FIELDS)
-# 卡片色的取值与"敌我 → 颜色"的映射。**这条映射是已验证的**（官方规则页 + 维护者口径 +
-# 速度行只在本机卡上出现三重佐证），故可以进真源的键名——"名字不得承载**未验证**的语义假设"
-# 这条判据管的是未验证的假设，不是已验证的事实（见 CODE_WIKI §5）。
+# 卡片色的取值与「敌我 → 颜色」的映射：本插件按比分格的两色约定 我方=蓝、对手=红，
+# 只用于判身份与归属，不据此推断游戏规则语义。键名可以直接承载这条约定——判据针对的
+# 是未经核对的语义假设，映射本身属于本模块的取值约定。
 _CARD_TOKENS: tuple[str, ...] = ("blue", "red")
 _CARD_OF_SIDE: dict[str, str] = {SIDE_EGO: "blue", SIDE_OPPONENT: "red"}
 # 真源里属于"读数框"的键全集：比分两色 × 两槽，速度只在本机卡上（对手没有那一行）。
@@ -618,7 +620,7 @@ class HudObserver:
         except Exception as exc:  # noqa: BLE001 —— 归属算不出来就整拍弃权，不终止观察
             logger.log(f"[极速狂飙] HUD 归属成对判异常: {exc!r}", "DEBUG")
             return {}
-        return {n.rsplit("_", 1)[1]: side for n, side in zip(names, (a, b))}
+        return {n.rsplit("_", 1)[1]: side for n, side in zip(names, (a, b), strict=True)}
 
     def _read_field(self, frame: Any, name: str, rect: list[float] | None,
                     *, slot: str | None = None, side: str | None = None) -> dict:

@@ -42,7 +42,7 @@ def test_find_title_hits_center_band(name):
     box = rp.find_title(frame)
 
     assert box is not None, f"{name}: 标题未命中（中心带搜索失效）"
-    for got, want in zip(box, expected):
+    for got, want in zip(box, expected, strict=True):
         assert abs(got - want) <= TOL, f"{name}: 标题框漂移 {box} vs {expected}"
 
 
@@ -66,7 +66,7 @@ def test_read_cards_counts_and_geometry(name):
     assert len(row_tops) == rows
     # 首卡（行序 + 列序的最左上角）矩形锁定
     first = cards[0].rect
-    for got, want in zip(first, first_rect):
+    for got, want in zip(first, first_rect, strict=True):
         assert abs(got - want) <= TOL, f"{name}: 首卡矩形漂移 {first} vs {first_rect}"
     for c in cards:
         _assert_count_band_shape(c)

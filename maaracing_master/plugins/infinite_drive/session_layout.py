@@ -69,8 +69,7 @@ def upsert_drive_segment(behavior_dir: Path, *, round_no: int, phase: int,
                          stamp: str, started_at: str | None = None,
                          ended_at: str | None = None) -> dict:
     """在行为清单里登记/更新一个「局 × 阶段」段；同段重复调用只更新字段。"""
-    from maaracing_master.core.session_layout import (
-        read_manifest, update_manifest, write_manifest)
+    from maaracing_master.core.session_layout import read_manifest, update_manifest, write_manifest
 
     root = Path(behavior_dir)
     seg_name = f"{stamp}_p{phase}"

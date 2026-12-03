@@ -71,8 +71,8 @@ def test_missing_frame_raises(pure_maa):
         ng.WgcapController(cap).screencap()
 
 
-def test_default_threshold_matches_plan():
-    assert STALE_FRAME_MS == 500.0  # plan §4.2 帧新鲜度守卫
+def test_default_threshold_stays_at_half_second():
+    assert STALE_FRAME_MS == 500.0  # 帧新鲜度守卫：500ms 无新帧即判过期
 
 
 def test_click_action_uses_xywh_rect_contract(pure_maa):

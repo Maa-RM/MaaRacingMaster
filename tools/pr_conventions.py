@@ -58,7 +58,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 TYPE_PREFIXES = ("feat", "fix", "chore", "hotfix", "release")
-NAME_PATTERN = re.compile(r"^(?:%s)/[a-z0-9][a-z0-9.\\-]*$" % "|".join(TYPE_PREFIXES))
+NAME_PATTERN = re.compile(rf"^(?:{'|'.join(TYPE_PREFIXES)})/[a-z0-9][a-z0-9.\\-]*$")
 EXEMPT_PREFIXES = ("dependabot/",)
 
 SIZE_LINE_SOFT = 400

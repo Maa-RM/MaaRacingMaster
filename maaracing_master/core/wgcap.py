@@ -23,17 +23,16 @@
 from __future__ import annotations
 
 import ctypes
-import time
 import threading
-from typing import Any
+import time
 from ctypes import wintypes
+from typing import Any
 
-import numpy as np
 import cv2
-from windows_capture import WindowsCapture, Frame, InternalCaptureControl
+import numpy as np
+from windows_capture import Frame, InternalCaptureControl, WindowsCapture
 
 from maaracing_master.core.logger import logger
-
 
 _DWMWA_EXTENDED_FRAME_BOUNDS = 9
 _DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4  # Win10 1607+

@@ -33,14 +33,16 @@ import json
 import queue
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import cv2
 
 from maaracing_master.core.image_io import write_rgb
 from maaracing_master.core.logger import logger
+
 from .pad_source import PadSampler
 from .session_layout import (
     SOURCE_MANUAL,

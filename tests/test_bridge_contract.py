@@ -35,8 +35,6 @@ G1 的扫描边界（别把它当全覆盖）
 要引入这几种写法，先扩扫描器，或把该键改回字面量取法——别指望门禁替你看见。
 
 依据（写进代码而非只在提交里）：mode/target/guarded_by 的 0 读取结论来自 AST 扫描 +
-
-依据（写进代码而非只在提交里）：mode/target/guarded_by 的 0 读取结论来自 AST 扫描 +
 官方 schema 与 3.1 协议文档核对（mode 0 命中；target 仅动作节点级 7 处，参数内 target
 非官方定义）。详见 `docs/adr/` 与 `tools/pipeline/schema/PROVENANCE.md`。
 """

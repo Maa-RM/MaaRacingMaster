@@ -50,15 +50,21 @@ markers = [
 python_files = ["test_*.py", "*_test.py"]
 
 [tool.ruff]
-# 门禁规则集：错误级（E4/E7/E9）+ Pyflakes（F）。存量已全量清零，
-# 新增违规即 CI 红。tools/experiments/ 与归档插件下的 experiments/ 为一次性探针
+# 门禁规则集：错误级（E4/E7/E9）+ Pyflakes（F）+ import 排序（I）+ 语法现代化（UP）。
+# 存量已全量清零，新增违规即 CI 红。tools/experiments/ 与归档插件下的 experiments/ 为一次性探针
 # （负结果也是证据），不在门禁内——它们的价值在可复跑，不在风格。
 extend-exclude = ["tools/experiments", "maaracing_master/plugins/_archive/*/experiments", "build", "archive"]
 line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
+# UP009（文件头 utf-8 声明）是纯噪声：全仓保留编码声明，不为它制造大面积无意义 diff
+ignore = ["UP009"]
+
+[tool.ruff.lint.per-file-ignores]
+# 归档插件是冻结史料：新增规则只约束现役代码，不改写归档文件
+"maaracing_master/plugins/_archive/**/*.py" = ["I", "UP", "B"]
 
 [tool.setuptools_scm]
 write_to = "maaracing_master/_version.py"

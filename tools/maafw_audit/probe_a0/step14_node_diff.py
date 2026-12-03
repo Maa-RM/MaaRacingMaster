@@ -17,7 +17,6 @@ import time
 from pathlib import Path
 
 import cv2
-
 from maa.controller import CustomController
 from maa.custom_action import CustomAction
 from maa.resource import Resource

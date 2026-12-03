@@ -21,7 +21,6 @@ from maaracing_master.core.trace_sink import (
     validate_trace_file,
 )
 
-
 # ---------- 测试辅助 ----------
 
 class _GateWriter:

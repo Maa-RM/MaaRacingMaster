@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """成就系统机制（逻辑预埋）——注册索引、catalog 校验、追踪引擎、进度存档、事实门面。
 
-契约正文以本模块 docstring 为 home（退役后提炼进 core/CODE_WIKI.md 成就系统节）。
+契约正文以本模块 docstring 为 home。
 本模块只做通用机制，不认识任何插件业务：
 
 1. **声明索引**：registry 扫描插件 manifest 的 ACHIEVEMENTS 指针，加载 catalog 经
@@ -31,10 +31,11 @@ import os
 import re
 import time
 from collections import OrderedDict
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
-from typing import Any, Callable
+from typing import Any
 
 from maaracing_master.core.logger import logger
 from maaracing_master.core.paths import data_dir
@@ -672,7 +673,7 @@ class AchievementEngine:
                 payload["unlocked"] = dict(self._unlocked)
                 payload["consumed_keys"] = list(self._consumed.keys())
             from maaracing_master import __version__  # 延迟导入：避免模块级循环
-            payload["exported_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            payload["exported_at"] = datetime.now(UTC).isoformat(timespec="seconds")
             payload["app_version"] = __version__
             self._write_json(dest, payload)
             return len(payload.get("progress") or {})

@@ -3,7 +3,8 @@
 类型化能力接口（Protocol）与最薄 adapter。
 
 一期目标：模块只通过稳定 typed capability 接触宿主，不穿透 controller/app 私有接口。
-设计要点（见 docs/ARCHITECTURE_MODULE_SEPARATION.md §3）：
+设计要点（分层靠引用方向，见 [ADR-0001](../../docs/adr/0001-arch-global-分层靠引用方向不靠目录.md)，
+所有权与获取/释放口径见 [ADR-0013](../../docs/adr/0013-ownership-core-内置步骤与游戏进程归属.md)）：
 - ownership API 一期就朝二期兼容设计：句柄/租约自带对称 release，二期换 ExitStack 时
   调用方只把 `acquire()` 换成 `enter_context(acquire())`，业务逻辑零改动。
 - Protocol 由业务实际调用反推，只暴露当前真正使用的方法，防止"大接口"重新泄漏宿主。
@@ -12,7 +13,7 @@
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
-from typing import Protocol, TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
@@ -69,7 +70,7 @@ class GamepadCapability(Protocol):
 class GamepadLease:
     """GamepadCapability.acquire() 返回的租约：进入获取、退出归还（归零复用）。"""
 
-    def __init__(self, cap: "GamepadAdapter"):
+    def __init__(self, cap: GamepadAdapter):
         self._cap = cap
         self._pad: Gamepad | None = None
 
@@ -87,7 +88,7 @@ class GamepadLease:
 class VGamepadAdapter:
     """把 vg.VX360Gamepad 包装成 Gamepad 薄接口（只转发热用方法）。"""
 
-    def __init__(self, pad: "vg.VX360Gamepad"):
+    def __init__(self, pad: vg.VX360Gamepad):
         self._pad = pad
 
     def press_button(self, button) -> None:

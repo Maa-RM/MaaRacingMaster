@@ -472,7 +472,7 @@ def validate_graph(full: dict) -> tuple[list[str], list[str]]:
     for u in unreachable:
         problems.append(f"WARN 入口不可达: {u}")
     referenced: set[str] = set()
-    for name, n in full.items():
+    for n in full.values():
         referenced.update(all_name_refs(n))
     for name in sorted(anchors):
         n = full[name]

@@ -14,7 +14,7 @@ plugins/* 的重依赖扫描）；registry 是唯一使用方，负责从 manife
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 # 游戏服时间（国服 UTC+8）：manifest 时间戳未标偏移时的解释时区
 GAME_TZ = timezone(timedelta(hours=8))
@@ -23,7 +23,7 @@ GAME_TZ = timezone(timedelta(hours=8))
 def game_now(now: datetime | None = None) -> datetime:
     """当前时刻（aware）。传入 naive 时间按游戏服时区解释，便于测试注入。"""
     if now is None:
-        return datetime.now(timezone.utc)
+        return datetime.now(UTC)
     return now if now.tzinfo is not None else now.replace(tzinfo=GAME_TZ)
 
 

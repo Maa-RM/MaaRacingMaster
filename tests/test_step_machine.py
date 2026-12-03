@@ -15,8 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from maaracing_master.core.step_machine import Command, StepExhaustedError, StepMachine, Verdict
-from maaracing_master.core.step_machine import at
+from maaracing_master.core.step_machine import Command, StepExhaustedError, StepMachine, Verdict, at
 
 W = 1.0  # 统一测试窗口（秒）
 
@@ -50,15 +49,16 @@ def test_first_window_frames_wait_without_recount():
     m = StepMachine(max_retries=3, window_s=W, clock=read)
     m.arm()
     for t in (0.1, 0.3, 0.5, 0.7, 0.9):
+        set_(t)
         assert m.observe(Verdict.PENDING) is Command.WAIT
     assert m.count == 0
     assert not m.resend_in_flight
 
 
 def test_resend_in_flight_holds_retry_without_recounting():
-    """点 3 核心时序（GPT 点名、旧实现漏锁）：一次到期 `RETRY` 后动作未送达，
-    在途窗内每拍持续返回 `RETRY`（结算据此让 `step_cmd` 一直是 `RETRY`、规则不断重发），
-    但 `count++` 仍**每窗一次**——多帧不重复消耗预算、也不丢重发资格。"""
+    """一次到期 `RETRY` 后动作未送达：在途窗内每拍持续返回 `RETRY`（结算据此让
+    `step_cmd` 一直是 `RETRY`、规则不断重发），但 `count++` 仍**每窗一次**——
+    多帧不重复消耗预算、也不丢重发资格。"""
     read, set_ = at(0.0)
     m = StepMachine(max_retries=3, window_s=W, clock=read)
     m.arm()
@@ -69,6 +69,7 @@ def test_resend_in_flight_holds_retry_without_recounting():
     assert m.resend_in_flight
     # 在途窗内密集喂 PENDING（模拟重发迟迟未送达）：全 RETRY、持续重发、不 ++
     for t in (1.1, 1.3, 1.5, 1.7, 1.9):
+        set_(t)
         assert m.observe(Verdict.PENDING) is Command.RETRY
         assert m.count == 1  # 每拍都没重复消耗预算
     # 窗尾再到期 → 才 ++ 到第 2 次预算（证明"每窗一次"，非"每拍一次"）

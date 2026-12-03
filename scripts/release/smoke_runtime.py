@@ -52,9 +52,9 @@ def check_maa_buffers():
 
 
 def check_maa_pipeline_probe():
+    from maa.controller import CustomController
     from maa.custom_action import CustomAction
     from maa.custom_recognition import CustomRecognition
-    from maa.controller import CustomController
     from maa.resource import Resource
     from maa.tasker import Tasker
 

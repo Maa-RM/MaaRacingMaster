@@ -289,7 +289,7 @@ def cmd_scan(args) -> None:
     命中率区分「一直有/有时有/偶尔」，会话归属区分「某阶段特有」。
     """
     engine = _engine_det()
-    sessions = sorted((d for d in DEMOS.iterdir() if d.is_dir()))
+    sessions = sorted(d for d in DEMOS.iterdir() if d.is_dir())
     per = max(1, args.per_session)
     buckets: dict[tuple[int, int], dict] = {}
     n = 0
@@ -313,7 +313,7 @@ def cmd_scan(args) -> None:
             boxes = getattr(out, "boxes", None)
             if txts is None or boxes is None:
                 continue  # 该帧无检出（空旷画面/全暗）
-            for t, bx in zip(txts, boxes):
+            for t, bx in zip(txts, boxes, strict=False):  # 探针工具：两侧不等时按短端走完，不中断扫盘
                 xs = [p[0] for p in bx]
                 ys = [p[1] for p in bx]
                 box = (min(xs) / W, min(ys) / H, max(xs) / W, max(ys) / H)
@@ -647,11 +647,11 @@ def cmd_timeline(args) -> None:
         if len(xs) < 3:
             print(f"  {k:9s} 有效 {len(xs):3d}/{len(seq)} —— 太少，ROI 需重标")
             continue
-        bad = sum(1 for a, b in zip(xs, xs[1:]) if (b > a if dec else b < a))
+        bad = sum(1 for a, b in zip(xs, xs[1:], strict=False) if (b > a if dec else b < a))
         print(f"  {k:9s} 有效 {len(xs):3d}/{len(seq)}  范围 {min(xs)}~{max(xs)}  "
               f"违例 {bad}/{len(xs) - 1}")
 
-    pairs = [(a, b) for a, b in zip(seq, seq[1:])
+    pairs = [(a, b) for a, b in zip(seq, seq[1:], strict=False)
              if None not in (a["total"], b["total"], b["rate"]) and b["t"] > a["t"]]
     if pairs:
         rel = [(b["total"] - a["total"]) / (b["t"] - a["t"]) / b["rate"]
@@ -663,7 +663,7 @@ def cmd_timeline(args) -> None:
             print(f"  前 12 个样本: {[round(x, 2) for x in rel[:12]]}")
     # 分值增量 vs 里程/超车增量：剔除读数缺失的区间后给每单位权重
     print("\n=== 分值增量 与 里程/超车增量（仅取两端都有读数的区间）===")
-    for a, b in zip(seq, seq[1:]):
+    for a, b in zip(seq, seq[1:], strict=False):
         if None in (a["total"], b["total"], a["mileage"], b["mileage"],
                     a["overtake"], b["overtake"]):
             continue
@@ -683,7 +683,7 @@ def cmd_formula(args) -> None:
     """
     regs = json.loads(Path(args.rects).read_text(encoding="utf-8"))
     pts = []
-    for s in sorted((d for d in DEMOS.iterdir() if d.is_dir())):
+    for s in sorted(d for d in DEMOS.iterdir() if d.is_dir()):
         files = sorted((s / "frames").glob("*.jpg"))
         if len(files) < 50:
             continue

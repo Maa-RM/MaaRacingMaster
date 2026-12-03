@@ -9,8 +9,14 @@ from __future__ import annotations
 import pytest
 
 from maaracing_master.core.perf_contract import (
-    MAX_DIAGNOSTIC_ROWS, MAX_HINT_CHARS, MAX_LABEL_CHARS, MAX_TEXT_CHARS,
-    format_display, normalize, validate_rows)
+    MAX_DIAGNOSTIC_ROWS,
+    MAX_HINT_CHARS,
+    MAX_LABEL_CHARS,
+    MAX_TEXT_CHARS,
+    format_display,
+    normalize,
+    validate_rows,
+)
 
 
 def _row(**kw):

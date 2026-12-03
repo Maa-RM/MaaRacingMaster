@@ -146,7 +146,7 @@ def analyze(path: Path) -> None:
                 elif ln.get("reject"):
                     rejects[str(ln["reject"])] += 1
             lines.sort(key=lambda ln: ln["k"])
-            for a, b in zip(lines, lines[1:]):
+            for a, b in zip(lines, lines[1:], strict=False):  # 相邻切片必然差一个
                 if b["k"] - a["k"] == 1:
                     spacings.append(abs(b["L"] - a["L"]))
         print(f"  接受线 {accepted} 条；被拒原因："

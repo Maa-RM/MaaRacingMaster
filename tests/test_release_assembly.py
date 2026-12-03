@@ -7,14 +7,13 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import zipfile
+from pathlib import Path
 
 import pytest
-
 
 REPO = Path(__file__).resolve().parent.parent
 ASSEMBLE = REPO / "scripts" / "release" / "assemble.ps1"

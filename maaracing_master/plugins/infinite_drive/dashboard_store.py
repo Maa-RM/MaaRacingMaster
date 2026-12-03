@@ -22,6 +22,7 @@ from pathlib import Path
 
 from maaracing_master.core.dashboard_contract import DASHBOARD_CONTRACT_VERSION
 from maaracing_master.core.paths import data_dir
+
 from . import flow_data
 
 SCHEMA_VERSION = 1
@@ -136,7 +137,7 @@ def median_round_seconds() -> float | None:
     """
     rows = read()
     intervals: list[float] = []
-    for prev, cur in zip(rows, rows[1:]):
+    for prev, cur in zip(rows, rows[1:], strict=False):  # 相邻切片必然差一个
         if not prev.get("session") or prev.get("session") != cur.get("session"):
             continue
         if not (isinstance(prev.get("round_no"), int)

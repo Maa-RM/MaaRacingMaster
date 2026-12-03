@@ -93,6 +93,7 @@ def test_click_modes_and_need_foreground():
 def test_cursor_detector_decoupled_from_gamepad():
     """纯视觉光标识别器不依赖手柄驱动即可识别圆盘光标。"""
     import numpy as np
+
     from maaracing_master.core import cursor_detector as cd
 
     frame = np.zeros((200, 200, 3), dtype=np.uint8)

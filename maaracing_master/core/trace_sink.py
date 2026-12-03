@@ -38,9 +38,10 @@ import re
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, TextIO
+from typing import Any, TextIO
 
 __all__ = [
     "AppendResult", "FlushResult", "CloseResult", "SinkCloseSummary",
@@ -727,7 +728,7 @@ def validate_trace_file(path: str | Path) -> list[str]:
     prev_max: int | None = None
     records: list[dict] = []
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             for ln in f:
                 ln = ln.strip()
                 if not ln:

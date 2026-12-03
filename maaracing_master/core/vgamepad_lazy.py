@@ -2,7 +2,7 @@
 """
 vgamepad 懒加载代理。
 
-背景（详见 docs/CLEAN_ENV.md 结论）：
+背景：
   - sidecar 导入链 controller.py / navigation.py / racing_loop.py 原来在**模块级** `import vgamepad`，
     而无 ViGEmBus 驱动的净机/用户机上连「导入」都会抛 `VIGEM_ERROR_BUS_NOT_FOUND`，
     导致 sidecar 启动即崩（GUI 报 backend disconnected exit code 1）。
