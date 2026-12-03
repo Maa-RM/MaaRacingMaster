@@ -8,27 +8,30 @@
 from __future__ import annotations
 
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
-REPO = Path(__file__).resolve().parents[1]
-if str(REPO) not in sys.path:
-    sys.path.insert(0, str(REPO))
-
-from tools.pr_conventions import (  # noqa: E402
+from tools.pr_conventions import (
     CHECKER_PATH,
     Diff,
     archive_warnings,
     is_gate_path,
     judge_self_harm,
-    main as run_conventions,
     name_problems,
     parse_numstat_path,
     size_warnings,
-    test_metrics as count_metrics,
+)
+from tools.pr_conventions import (
     collection_config as read_config,
+)
+from tools.pr_conventions import (
+    main as run_conventions,
+)
+from tools.pr_conventions import (
+    test_metrics as count_metrics,
+)
+from tools.pr_conventions import (
     test_subtraction as count_subtraction,
 )
 

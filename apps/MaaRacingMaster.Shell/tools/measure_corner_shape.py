@@ -112,7 +112,7 @@ def se_dxdy(R: float, n: float, y: float) -> float:
 def build_probe(path: Path) -> None:
     rows = []
     for i, (_, shape, R, _n, _a) in enumerate(CASES):
-        extra = "border-radius:%gpx;" % R
+        extra = f"border-radius:{R:g}px;"
         if shape == "squircle":
             extra += "corner-shape:squircle;"
         rows.append(f'<div class="box" id="b{i}" style="{extra}"></div>')
@@ -394,7 +394,7 @@ def main() -> int:
 
     print(f"{'样本':26s}{'面积 实测/理论':>18s}{'比值':>8s}{'轮廓偏差':>10s}{'指数':>8s}  判定")
     failures = []
-    for (name, _shape, R, exp, check_area), (top, left) in zip(CASES, boxes):
+    for (name, _shape, R, exp, check_area), (top, left) in zip(CASES, boxes, strict=True):
         prof, got_area, dy0 = measure_box(img, top, left, R)
         want_area = se_area(R, exp)
 

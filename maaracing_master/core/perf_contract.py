@@ -254,7 +254,7 @@ def validate_rows(rows: Any, *, module_id: str = "",
 
 # 校验结果缓存：模块类/实例只校验一次（声明是静态的）。
 # WeakKeyDictionary 避免 id 复用误命中；模块对象不可弱引用时退化为每次校验。
-_ROW_CACHE: "weakref.WeakKeyDictionary[Any, list[dict]]" = \
+_ROW_CACHE: weakref.WeakKeyDictionary[Any, list[dict]] = \
     weakref.WeakKeyDictionary()
 
 

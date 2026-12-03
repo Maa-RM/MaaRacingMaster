@@ -23,8 +23,8 @@ treasure 与 speedrush 各手搓过一套「发一次动作 → 等后置条件 
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from enum import Enum, auto
-from typing import Callable
 
 __all__ = [
     "StepExhaustedError",

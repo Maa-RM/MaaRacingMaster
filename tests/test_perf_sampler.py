@@ -13,9 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-
-from maaracing_master.core.perf_sampler import (
-    PerfSampler, build_perf_payload)
+from maaracing_master.core.perf_sampler import PerfSampler, build_perf_payload
 
 
 def make_sampler(tmp_path, **kw) -> PerfSampler:

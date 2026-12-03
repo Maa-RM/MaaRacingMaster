@@ -11,6 +11,7 @@ from pathlib import Path
 from maaracing_master.core.logger import logger
 from maaracing_master.core.template_match import load_template, match_template_cs
 from maaracing_master.core.trace_sink import get_trace_sink
+
 from . import DRIVE_SIGNALS_FILE, IMAGE_DIR
 from .lane_obs import lane_membership, lane_pos_nearest
 from .ranges import FAR_MAX_M, MID_MAX_M, NEAR_MAX_M
@@ -272,7 +273,10 @@ class LaneDrive:
 
     def __init__(self) -> None:
         from . import (
-            LANE_FP16_MODEL_REL, LANE_MODEL_REL, PERCEPTION_MODEL_REL, model_assets,
+            LANE_FP16_MODEL_REL,
+            LANE_MODEL_REL,
+            PERCEPTION_MODEL_REL,
+            model_assets,
         )
         from .lane_obs import LaneObsConfig, LaneObsWorker
         from .perception import StreetPerception

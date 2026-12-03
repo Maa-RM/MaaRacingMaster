@@ -12,6 +12,7 @@ from __future__ import annotations
 from maaracing_master.core.base import ActivityContext, ActivityModule
 from maaracing_master.core.logger import logger
 from maaracing_master.core.nav_graph import CORE_RES_DIR, NavGraph
+
 from . import RES_DIR
 
 # 单轮收菜总时限（秒，兜底墙钟）：全流程 = 清场 + 三槽收取 + 一键派遣 + ≤12 位

@@ -32,44 +32,37 @@ import threading
 import time
 import uuid
 from datetime import datetime
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
 from pathlib import Path
 from typing import Any, TextIO, cast
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 from maaracing_master import __display_version__, __version__
-from maaracing_master.core import opencv_utf8_patch  # noqa: F401  中文路径读写兼容，须先于任何 cv2 存图生效
-from maaracing_master.core.controller import MaaRacingMasterController
-from maaracing_master.core.logger import Logger, logger
-from maaracing_master.core import process_priority
-from maaracing_master.core.registry import (
-    MODULE_REGISTRY,
-    check_required_assets,
-    get_module_info,
-    load_plugin_ref,
-    module_expired,
-    plugin_declared_ref,
-    plugin_declared_value,
+from maaracing_master.core import (
+    achievement,
+    maa_option,
+    opencv_utf8_patch,  # noqa: F401  中文路径读写兼容，须先于任何 cv2 存图生效
+    process_priority,
 )
+from maaracing_master.core.base import declares_dashboard, overrides_classmethod
 from maaracing_master.core.builtin_steps import (
     BUILTIN_STEPS,
     CloseGameStep,
 )
-from maaracing_master.core.base import declares_dashboard, overrides_classmethod
 from maaracing_master.core.config_ui_contract import (
     normalize_condition,
     normalize_config_ui,
     normalize_status,
     normalize_summary,
 )
+from maaracing_master.core.controller import MaaRacingMasterController
 from maaracing_master.core.covers import cover_url_for, default_cover_url
 from maaracing_master.core.dashboard_contract import (
     DASHBOARD_CONTRACT_VERSION,
     DashboardContractError,
     normalize_dashboard,
 )
-from maaracing_master.core import maa_option
-from maaracing_master.core import achievement
+from maaracing_master.core.logger import Logger, logger
 from maaracing_master.core.paths import (
     config_dir,
     data_dir,
@@ -79,10 +72,17 @@ from maaracing_master.core.paths import (
     user_data_dir,
     webview2_dir,
 )
-from maaracing_master.core.perf_contract import (
-    all_missing, normalize, rows_for)
-from maaracing_master.core.perf_sampler import (
-    build_perf_payload, ensure_perf_sampler_started, perf_sampler)
+from maaracing_master.core.perf_contract import all_missing, normalize, rows_for
+from maaracing_master.core.perf_sampler import build_perf_payload, ensure_perf_sampler_started, perf_sampler
+from maaracing_master.core.registry import (
+    MODULE_REGISTRY,
+    check_required_assets,
+    get_module_info,
+    load_plugin_ref,
+    module_expired,
+    plugin_declared_ref,
+    plugin_declared_value,
+)
 from maaracing_master.core.remote_meta import (
     CNB_REPO,
     EXTERNAL_TARGETS,
@@ -361,7 +361,7 @@ def _profile_path() -> Path:
 def _load_profile() -> dict:
     """安全读取 profile：文件缺失/损坏/非 dict/IO 异常，一律返回空 dict，不抛异常。"""
     try:
-        with open(_profile_path(), "r", encoding="utf-8") as f:
+        with open(_profile_path(), encoding="utf-8") as f:
             data = json.load(f)
         return data if isinstance(data, dict) else {}
     except Exception:  # noqa: BLE001 —— 容错：读不了就当作无偏好
@@ -2500,7 +2500,7 @@ class SidecarService:
         return (True, {"emergency_stop_enabled": enabled}, None)
 
     def set_click_mode(self, params):
-        """切换点击方式：real(前台=鼠标 SendInput) / gamepad(后台=手柄导航+A键)。
+        """切换点击方式：real / bg_winpos / bg_cursor（闭集见 core.clicker.CLICK_MODES）。
 
         模式持久化到 profile（debug.click_mode），下次启动由 _restore_profile 回填。
         """

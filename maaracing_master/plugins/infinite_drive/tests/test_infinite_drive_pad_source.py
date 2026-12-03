@@ -14,7 +14,6 @@ from maaracing_master.core.xinput import PadState
 from maaracing_master.plugins.infinite_drive import pad_source as ps
 
 
-
 def _state(index: int, *, lx: int = 0, ly: int = 0, lt: int = 0,
            rt: int = 0, buttons: int = 0) -> PadState:
     return PadState(index=index, packet=1, buttons=buttons,

@@ -18,10 +18,10 @@ from maaracing_master.core.config_ui_contract import (
 )
 from maaracing_master.plugins.infinite_drive import flow_data
 from maaracing_master.plugins.infinite_drive.module import (
+    _DRIVE_STAGES,
     REC_DRIVE_FPS,
     REC_NAV_FPS,
     InfiniteDriveModule,
-    _DRIVE_STAGES,
     _best_card_slot,
     _build_config_ui,
     _record_fps,
@@ -794,9 +794,9 @@ def test_debug_drive_saves_raw_frames(monkeypatch, tmp_path) -> None:
     布局走 session_layout 控制面（debug/<会话>/infinite_drive/drive/<局前缀>_p<阶段>/），
     索引 hud 指向实际叠加图，行为级索引在收尾重建。"""
     import json
+    from types import SimpleNamespace
 
     import numpy as np
-    from types import SimpleNamespace
 
     from maaracing_master.plugins.infinite_drive import module as m
 

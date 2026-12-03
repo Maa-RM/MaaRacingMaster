@@ -55,21 +55,20 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from maaracing_master import SOURCE_MODE
+from maaracing_master.core.advance import normalize_text
 from maaracing_master.core.base import ActivityContext, ActivityModule
 from maaracing_master.core.hall_return import return_to_hall
 from maaracing_master.core.logger import logger
 from maaracing_master.core.nav_graph import CORE_RES_DIR, NavGraph, ProbeOutcome
 from maaracing_master.core.ocr import RapidOcrEngine
-from maaracing_master.core.advance import normalize_text
 from maaracing_master.core.paths import debug_dir
 from maaracing_master.core.session_layout import fresh_session_dir
 from maaracing_master.core.step_machine import Command, StepMachine, Verdict
-from . import IMAGE_DIR, PIPELINE_DIR
-from . import dashboard_store
-from . import flow_data
+
+from . import IMAGE_DIR, PIPELINE_DIR, dashboard_store, flow_data
+from .debugview import DebugPairWriter
 from .driving import DRIVE_TICK_S, LaneDrive, drive_hud_visible
 from .hud import load_hud_regions, parse_int
-from .debugview import DebugPairWriter
 from .recorder import DriveRecorder, make_session_dir
 from .session_layout import (
     SOURCE_CONTROL,

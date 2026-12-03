@@ -20,6 +20,7 @@ repo_root = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(repo_root))
 
 import cv2  # noqa: E402
+
 from maaracing_master.core.yolo_detector import YOLODetector  # noqa: E402
 
 

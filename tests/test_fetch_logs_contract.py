@@ -6,8 +6,8 @@
 2. lines 字节兼容——与 get_lines_since 同写入序列输出一致（旧前端零感知）；
 3. 游标单次推进 + session_id/schema_version/gap 常在场。
 """
-from collections import deque
 import threading
+from collections import deque
 
 import pytest
 

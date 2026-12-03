@@ -32,8 +32,8 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Iterator
 
 __all__ = ["iter_rows", "load_stage", "stages", "sessions", "summary_rows",
            "pair_phases", "is_protocol_line"]
@@ -60,7 +60,7 @@ def is_protocol_line(rec: dict) -> bool:
 
 
 def _iter_records(path: str | Path) -> Iterator[dict]:
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         for ln in f:
             ln = ln.strip()
             if not ln:

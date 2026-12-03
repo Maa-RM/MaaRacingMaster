@@ -201,7 +201,7 @@ def test_available_phase_shows_dismiss_control_and_updates_dot(app_src: str):
 
 def test_available_error_keeps_a_download_retry(app_src: str):
     """取消下载 / 下载启动被拒后，宿主仍持有已确认目标：卡片要给「重试下载」，
-    不能只剩「重新检查」把玩家赶回检查流程（本轮 GPT 验收指出的回退）。"""
+    不能只剩「重新检查」把玩家赶回检查流程。"""
     branch = _case(_js_function_body(app_src, "function describe(snapshot)"), "available")
     assert "重试下载" in branch, "下载未完成时缺少重试入口"
     assert "downloadUpdate" in branch, "重试入口未接下载动作"

@@ -28,7 +28,6 @@ import pytest
 from maaracing_master.core.logger import Logger
 from tests import log_sites as L
 
-
 # ---------------------------------------------------------------------------
 #  N1 / N2 / N9：静态登记完备性
 # ---------------------------------------------------------------------------

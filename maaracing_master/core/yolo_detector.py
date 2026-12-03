@@ -13,8 +13,8 @@ import ast
 import time
 from pathlib import Path
 
-import numpy as np
 import cv2
+import numpy as np
 import onnxruntime as ort
 
 from maaracing_master.core import dml_lock
@@ -28,13 +28,13 @@ def _dml_cache_dir() -> Path:
     return cache_dir
 
 
-def build_session_options() -> "ort.SessionOptions":
+def build_session_options() -> ort.SessionOptions:
     """DirectML 会话选项（DirectML 官方要求：顺序执行 + 关闭内存模式）。
 
     **不要设置 ``optimized_model_filepath``**：设置它之后 DirectML 的运行期图融合
     会失效，整图退化成数百个算子逐个派发——本机实测（RTX 4060 Laptop）前向
     3.5 ms → 6.0 ms，且融合计数从 1 个节点变成 239 个。融合是否生效用
-    ``plugins/speedrush/tools/probe_infer.py`` 查，不要在生产启动路径里跑 profiler。
+    ``plugins/infinite_drive/tools/probe_infer.py`` 查，不要在生产启动路径里跑 profiler。
     """
     opts = ort.SessionOptions()
     opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
@@ -49,7 +49,7 @@ def build_session_options() -> "ort.SessionOptions":
     return opts
 
 
-def _names_from_metadata(session: "ort.InferenceSession") -> dict[int, str] | None:
+def _names_from_metadata(session: ort.InferenceSession) -> dict[int, str] | None:
     """读 Ultralytics ONNX 导出内嵌的 names 元数据；无或格式异常返回 None"""
     raw = session.get_modelmeta().custom_metadata_map.get("names")
     if not raw:

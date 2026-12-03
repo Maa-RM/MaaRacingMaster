@@ -22,8 +22,8 @@ import cv2
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from maaracing_master.core.debug import NavigationDebugger  # noqa: E402
 from maaracing_master.core import nav_graph as ng  # noqa: E402
+from maaracing_master.core.debug import NavigationDebugger  # noqa: E402
 from maaracing_master.core.nav_graph import NavGraph, WgcapController  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[3]

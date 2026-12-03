@@ -43,7 +43,7 @@ def extract(log_text, version):
                 done = True
                 printing = True
                 if title:
-                    out.append("**{}**".format(title))
+                    out.append(f"**{title}**")
                 continue
             printing = False
             continue
@@ -72,13 +72,13 @@ def main(argv=None):
 
     path = Path(args.log)
     if not path.is_file():
-        print("更新说明不存在：{}".format(path), file=sys.stderr)
+        print(f"更新说明不存在：{path}", file=sys.stderr)
         return 1
 
     body = extract(path.read_text(encoding="utf-8"), args.version)
     if not body:
         print(
-            "未在 {} 找到 v{} 小节，Release 将回退 git log".format(path, args.version),
+            f"未在 {path} 找到 v{args.version} 小节，Release 将回退 git log",
             file=sys.stderr,
         )
         return 0

@@ -107,7 +107,7 @@ def audit(model: Path, entries: list[dict], conf: float) -> dict:
             samples["bad_format"].append({"image": image_path.name, "issues": issues[:5]})
 
         seen: list[tuple[int, tuple]] = []
-        for index, (cls, box) in enumerate(boxes):
+        for _index, (cls, box) in enumerate(boxes):
             if any(cls == other_cls and iou(box, other) > 0.9
                    for other_cls, other in seen):
                 counts["duplicate"] += 1
@@ -162,7 +162,7 @@ def render(report: dict, out_dir: Path, limit: int) -> int:
             break
         vis = item["image"].copy()
         width, height = item["size"]
-        for cls, box in item["boxes"]:
+        for _cls, box in item["boxes"]:
             cv2.rectangle(vis, (int(box[0] * width), int(box[1] * height)),
                           (int(box[2] * width), int(box[3] * height)), (0, 255, 0), 2)
         for kind, det, _center in item["issues"]:

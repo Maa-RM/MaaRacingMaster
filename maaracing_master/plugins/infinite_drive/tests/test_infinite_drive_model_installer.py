@@ -277,8 +277,8 @@ def test_source_order_follows_host_update_preference(monkeypatch, tmp_path):
     for preference, first_host in (("cnb", "https://cnb.cool"), ("github", "https://github.com")):
         calls: list[str] = []
 
-        def _record(url, *_args, **_kwargs):
-            calls.append(str(url))
+        def _record(url, *_args, _sink=calls, **_kwargs):
+            _sink.append(str(url))
             raise OSError("模拟失败")
 
         monkeypatch.setattr(model_installer, "download_file", _record)

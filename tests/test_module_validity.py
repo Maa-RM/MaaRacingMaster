@@ -10,7 +10,7 @@ plugins/* 的重依赖扫描（原因见 tests/conftest.py 顶部说明）。
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from maaracing_master.core.module_validity import (
     GAME_TZ,
@@ -65,8 +65,8 @@ class TestExpiryPredicate:
 
     def test_aware_now_other_timezone_agrees(self):
         # 04:59:59+08:00 == 2026-09-22T20:59:59Z
-        utc_end = datetime(2026, 9, 22, 20, 59, 59, tzinfo=timezone.utc)
-        utc_next = datetime(2026, 9, 22, 21, 0, 0, tzinfo=timezone.utc)
+        utc_end = datetime(2026, 9, 22, 20, 59, 59, tzinfo=UTC)
+        utc_next = datetime(2026, 9, 22, 21, 0, 0, tzinfo=UTC)
         assert is_expired(_WINDOW_END, utc_end) is False
         assert is_expired(_WINDOW_END, utc_next) is True
 
@@ -83,11 +83,11 @@ class TestWindowPredicate:
         assert in_window(_WINDOW_START, _WINDOW_END, _WINDOW_END + timedelta(seconds=1)) is False
 
     def test_unbounded_sides(self):
-        far_future = datetime(2050, 1, 1, tzinfo=timezone.utc)
+        far_future = datetime(2050, 1, 1, tzinfo=UTC)
         assert in_window(None, None, far_future) is True
         assert in_window(None, _WINDOW_END, _WINDOW_END) is True
         assert in_window(_WINDOW_START, None, _WINDOW_START) is True
 
     def test_game_now_normalizes_naive_to_game_tz(self):
         assert game_now(datetime(2026, 9, 23, 4, 0, 0)).utcoffset() == timedelta(hours=8)
-        assert game_now(_WINDOW_END.astimezone(timezone.utc)) == _WINDOW_END
+        assert game_now(_WINDOW_END.astimezone(UTC)) == _WINDOW_END

@@ -229,7 +229,7 @@ def _first_diff(expected: Any, actual: Any, path: str = "") -> str:
     if isinstance(expected, list):
         if len(expected) != len(actual):
             return f"{path}：数组长度不同（期望 {len(expected)}，实际 {len(actual)}）"
-        for index, (exp, act) in enumerate(zip(expected, actual)):
+        for index, (exp, act) in enumerate(zip(expected, actual, strict=True)):
             diff = _first_diff(exp, act, f"{path}[{index}]")
             if diff:
                 return diff

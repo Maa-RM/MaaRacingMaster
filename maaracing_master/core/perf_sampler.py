@@ -36,8 +36,9 @@ import subprocess
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from maaracing_master.core.thread_probe import ThreadProbe, beat
 

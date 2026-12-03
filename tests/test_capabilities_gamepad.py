@@ -6,11 +6,11 @@ right_trigger）与 BUTTON_A/BUTTON_B 常量，用假 pad 隔离 vgamepad 依赖
 """
 from __future__ import annotations
 
-import pytest
-
 import sys
 import types
 from pathlib import Path
+
+import pytest
 
 _PROJ = Path(__file__).resolve().parent.parent
 if str(_PROJ) not in sys.path:

@@ -23,7 +23,6 @@ from maaracing_master.plugins.infinite_drive.session_layout import (
 )
 
 
-
 def _frame(w: int = 64, h: int = 48) -> np.ndarray:
     return np.zeros((h, w, 3), dtype=np.uint8)
 
