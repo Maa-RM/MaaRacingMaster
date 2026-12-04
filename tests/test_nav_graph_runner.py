@@ -333,6 +333,10 @@ for img_path, entry, add_motorcade in (
     )
     assert g.load()
     clicks = []
+    logs = []
+    orig_log = g._log
+    g._log = lambda msg, level="INFO": (logs.append((level, msg)), orig_log(msg, level))[1]
+
     def _record_click(cx, cy, box, timeout_s=20.0):
         clicks.append((cx, cy, box))
         return True
@@ -348,21 +352,33 @@ for img_path, entry, add_motorcade in (
 
     # 识别回调抛异常场景：MaaFW 带零框进动作，必须拒点并判失败
     clicks.clear()
-    crash_reco = type("_CrashReco", (ng.CustomRecognition,), {
-        "analyze": lambda self, context, argv: (_ for _ in ()).throw(RuntimeError("boom"))
-    })()
-    g._resource.unregister_custom_recognition(ng.RECOGNIZER_NAME)
-    g._resource.register_custom_recognition(ng.RECOGNIZER_NAME, crash_reco)
+    logs.clear()
+    crash_calls = []
+
+    class _CrashReco(ng.CustomRecognition):
+        def analyze(self, context, argv):
+            crash_calls.append(argv.node_name)
+            raise RuntimeError("boom")
+
+    crash_reco = _CrashReco()
+    assert g._resource.unregister_custom_recognition(ng.RECOGNIZER_NAME)
+    assert g._resource.register_custom_recognition(ng.RECOGNIZER_NAME, crash_reco)
     job_fail = g._tasker.post_task(
         entry,
         pipeline_override={entry: {"next": [], "on_error": []}},
     ).wait()
+    assert crash_calls and all(n == entry for n in crash_calls), (
+        f"{entry} 异常识别回调未实际执行: {crash_calls}"
+    )
     assert clicks == [], f"{entry} 识别异常时仍触发了点击: {clicks}"
+    assert any(lvl == "ERROR" and "识别框为空" in msg for lvl, msg in logs), (
+        f"{entry} 未触发零面积框守卫: {logs}"
+    )
     assert not job_fail.succeeded, f"{entry} 识别异常时不应判任务成功"
     assert g.shutdown() is True
 """
     proc = subprocess.run(
-        [sys.executable, "-c", script],
+        [sys.executable, "-X", "utf8", "-c", script],
         cwd=str(repo),
         capture_output=True,
         text=True,
