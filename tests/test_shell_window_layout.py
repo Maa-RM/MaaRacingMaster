@@ -140,14 +140,23 @@ def test_frontend_scales_from_shell_not_from_viewport():
     assert "WindowLayout.Decide(" in main, "窗口重算没有走统一决策"
     assert "IsZoomed(hwnd)" in main, "最大化窗口在重算时没有被排除（会被目标尺寸缩回来）"
     assert "DwmGetWindowAttribute" in main, "越界判定仍在用含隐形边框的 GetWindowRect"
-    assert "if (fit.PostScale) PostUiScale(hwnd)" in main, (
-        "尺寸已达标就提前返回了：换屏后倍率不会按新屏重算"
+    assert "if (fit.PostScale || forcePost) PostUiScale(hwnd)" in main, (
+        "尺寸已达标就提前返回了：换屏后倍率不会按新屏重算，还原后也补不回来"
     )
     assert "ApplyStartupSizing(hwnd, fit.Recenter)" in main, "回收只改了尺寸，没有把越界窗口挪回来"
     # 最小化期间客户区是 0×0：既不重算也不推倍率，还原后补一次
     assert "if (IsIconic(hwnd)) return;" in main, "最小化状态下仍在改窗口/推倍率"
     assert "widthPx < 64 || heightPx < 64" in main, "退化客户区仍会推出 0 倍率"
-    assert "SIZE_RESTORED" in main, "从最小化还原时没有补一次对齐"
+    # 还原有两条路径：普通还原（SIZE_RESTORED）与最小化前已最大化（SIZE_MAXIMIZED）
+    assert "SIZE_RESTORED" in main and "SIZE_MAXIMIZED" in main, (
+        "还原只接了普通形态：最小化前已最大化的窗口没有补算机会"
+    )
+    assert "_awayFromNormal" in main and "ReconcileSizing(hWnd, forcePost: true)" in main, (
+        "回到普通窗口时没有强制重推倍率（最大化期间的系数会残留）"
+    )
+    assert "SIZE_MAXIMIZED" in main and "_wasMinimized" in main, (
+        "最小化前已最大化的那条还原路径没有补算"
+    )
     # 拖动/缩放进行中不重排（跨屏拖动时 DPI 消息会在松手前到达）
     assert "WM_ENTERSIZEMOVE" in main and "if (!_inSizeMove)" in main, (
         "拖动过程中的显示设置变化没有延后到松手"

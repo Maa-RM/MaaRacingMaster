@@ -972,10 +972,10 @@ internal static class Program
         // 重新对齐的三条分支（换屏 / 改分辨率 / 拖动结束）
         var big = WindowLayout.Compute(Px(2048, 1.0), Px(1104, 1.0), 1.0);   // 大屏：目标 = 基线，未夹取
         var small = WindowLayout.Compute(1093, 582, 1.0);                    // 小屏：目标 765×407，夹取
-        Check("最大化：改分辨率不缩窗口，只在新屏刷新倍率",
+        Check("最大化：改分辨率不缩窗口（倍率随新屏刷新，还原时再按普通窗口重算）",
               WindowLayout.Decide(small, 2000, 1000, false, true, true, true)
               == new WindowLayout.Fit(false, false, true),
-              "最大化窗口被强行改尺寸");
+              "最大化窗口被强行改尺寸，或换屏后没有刷新倍率");
         Check("最大化：同屏拖动结束完全不动作",
               WindowLayout.Decide(small, 2000, 1000, false, true, false, true)
               == new WindowLayout.Fit(false, false, false),

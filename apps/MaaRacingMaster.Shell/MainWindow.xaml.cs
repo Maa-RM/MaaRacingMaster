@@ -308,6 +308,8 @@ public sealed partial class MainWindow : Window
     private const int WM_EXITSIZEMOVE = 0x0232;
     private const int SPI_SETWORKAREA = 0x002F;
     private const int SIZE_RESTORED = 0;
+    private const int SIZE_MINIMIZED = 1;
+    private const int SIZE_MAXIMIZED = 2;
     private const int GWLP_WNDPROC = -4;
     private readonly WndProcDelegate _wndProcHook;
     private readonly IntPtr _oldWndProc;
@@ -329,6 +331,10 @@ public sealed partial class MainWindow : Window
     private bool _inSizeMove;
     // 上次推给页面的倍率：同一倍率只在页面就绪时补推一次，其余重复推送直接跳过
     private double _lastUiScale = -1;
+    // 窗口状态：最小化时客户区是 0×0、最大化时客户区铺满，两者都不代表普通窗口的尺寸。
+    // 期间收到的显示设置变化只能等回到普通形态再补算，否则倍率会按 0 或最大化后的尺寸算。
+    private bool _wasMinimized;
+    private bool _awayFromNormal;
     // 标题栏可见高度（DIP）：由前端按当前缩放上报，原生拖动带跟着走
     private double _titleBarHeightDips = 52;
 
@@ -559,11 +565,39 @@ public sealed partial class MainWindow : Window
             _sizingDirty = true;
             ReconcileSizing(hWnd);
         }
-        // 从最小化还原：最小化期间客户区是 0×0，重算被跳过，这里补一次（含显示设置在此期间的变化）
-        else if (msg == WM_SIZE && wParam.ToInt64() == SIZE_RESTORED && !_inSizeMove)
+        // 窗口状态回到普通形态（从最大化/最小化还原）：期间跳过的显示变化在这里补一次，
+        // 并按还原后的客户区重推倍率——最大化期间算出的系数不能留到普通小窗上。
+        // 最大化本身不改倍率（只是多显示内容），最小化测不出客户区，两者都不主动推。
+        else if (msg == WM_SIZE)
         {
-            _sizingDirty = true;
-            DispatcherQueue.TryEnqueue(() => ReconcileSizing(hWnd));
+            var kind = wParam.ToInt64();
+            if (kind == SIZE_MINIMIZED)
+            {
+                _wasMinimized = true;
+                _awayFromNormal = true;
+            }
+            else if (kind == SIZE_MAXIMIZED)
+            {
+                // 最小化期间可能换过屏：补一次对齐（Decide 只在屏幕真变了时才刷新倍率）
+                if (_wasMinimized && !_inSizeMove)
+                {
+                    _wasMinimized = false;
+                    _sizingDirty = true;
+                    DispatcherQueue.TryEnqueue(() => ReconcileSizing(hWnd));
+                }
+                _awayFromNormal = true;
+            }
+            else if (kind == SIZE_RESTORED)
+            {
+                var resumed = _wasMinimized || _awayFromNormal;
+                _wasMinimized = false;
+                _awayFromNormal = false;
+                if (resumed && !_inSizeMove)
+                {
+                    _sizingDirty = true;
+                    DispatcherQueue.TryEnqueue(() => ReconcileSizing(hWnd, forcePost: true));
+                }
+            }
         }
         return CallWindowProc(_oldWndProc, hWnd, msg, wParam, lParam);
     }
@@ -582,8 +616,10 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>换屏 / 改分辨率 / 拖动结束 / 还原后的对齐：按 <see cref="WindowLayout.Decide"/>
-    /// 的三条分支决定改尺寸、挪位置、刷新倍率。最小化与最大化都不碰尺寸。</summary>
-    private void ReconcileSizing(IntPtr hwnd)
+    /// 的三条分支决定改尺寸、挪位置、刷新倍率。最小化与最大化都不碰尺寸。
+    /// <paramref name="forcePost"/>：窗口刚回到普通形态时，即使尺寸达标也要把倍率推一次
+    /// （否则最大化期间残留的系数会留在普通窗口上）。</summary>
+    private void ReconcileSizing(IntPtr hwnd, bool forcePost = false)
     {
         EnsureSizing(hwnd);
         // 最小化时客户区是 0×0，既量不出倍率也不该在这种状态下改窗口；还原后由 WM_SIZE 补一次
@@ -605,7 +641,7 @@ public sealed partial class MainWindow : Window
 
         if (!fit.Resize)
         {
-            if (fit.PostScale) PostUiScale(hwnd);
+            if (fit.PostScale || forcePost) PostUiScale(hwnd);
             return;
         }
         ApplyStartupSizing(hwnd, fit.Recenter);
