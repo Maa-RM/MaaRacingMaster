@@ -11,6 +11,7 @@
   <ItemGroup>
     <!-- 链接正式源码而非复制：探针断言永远针对当前实现 -->
     <Compile Include="..\..\AppRootResolver.cs" Link="AppRootResolver.cs" />
+    <Compile Include="..\..\WindowLayout.cs" Link="WindowLayout.cs" />
     <Compile Include="..\..\PythonSidecar.cs" Link="PythonSidecar.cs" />
     <Compile Include="..\..\ShellLog.cs" Link="ShellLog.cs" />
     <Compile Include="..\..\UpdateCoordinator.cs" Link="UpdateCoordinator.cs" />

@@ -575,12 +575,36 @@
       });
     window.chrome.webview.postMessage({
       type: 'drag-exclude',
-      rects, // CSS 像素（DIP）
+      // 标题栏可见高度：缩放后不是固定 52 DIP，原生拖动带要跟着它走
+      titleBarHeight: header.getBoundingClientRect().height,
+      rects, // CSS 像素（DIP，已含缩放）
     });
   }
-  reportDragExcludes();
-  // resize：重报拖拽区 + tab 滑块按当前激活 tab 重定位（窗口宽窄变化会改变 tab 的
-  // offsetLeft/offsetWidth，不重算滑块会留在旧位置造成视觉错位）
+  // ---------- 界面整体缩放 ----------
+  // 系数由壳层按「窗口尺寸 ÷ 设计客户区（986×694）」算好推过来：档位随屏幕变，
+  // 但用户把窗口拉大时系数不变，元素不会跟着放大。页面自己不从视口推算。
+  // 缩放不会改变 innerWidth/innerHeight（实测），但 getBoundingClientRect 会返回
+  // 缩放后的坐标——引导遮罩、更新弹窗这类浮层必须除以 window.__maarmUiScale 再定位。
+  window.__maarmUiScale = 1;
+
+  function applyUiScale(value) {
+    const raw = Number(value);
+    // 0 / 负数 / NaN 都不是有效倍率（最小化时壳层可能量到 0）：忽略，保持当前缩放，
+    // 不能当成 1——那会让小窗还原后按满倍率绘制，控件被裁掉。
+    if (!Number.isFinite(raw) || raw <= 0) return;
+    const k = Math.max(0.4, Math.min(1, raw));
+    window.__maarmUiScale = k;
+    document.documentElement.style.zoom = k < 1 ? String(k) : '';
+    // vh/vw 解析的是缩放前的视口：样式表里拿它当「占可见高度几成」的地方要除以系数
+    document.documentElement.style.setProperty('--maarm-ui-scale', String(k));
+    // 缩放变了，标题栏高度与交互区矩形都要按新坐标重报
+    reportDragExcludes();
+    moveTabSlider(TAB_ORDER[_curTabIdx]);
+    // 已打开的浮层（首次引导）要按新坐标系重算：倍率变化不一定伴随 resize
+    window.dispatchEvent(new CustomEvent('maarm:ui-scale', { detail: k }));
+  }
+
+  // 缩放随窗口尺寸变化（拖动边框松手后壳层会重推），故 resize 时只重报矩形
   window.addEventListener('resize', () => {
     reportDragExcludes();
     moveTabSlider(TAB_ORDER[_curTabIdx]);
@@ -597,6 +621,11 @@
       // PEEP 悬浮窗开/关：预览卡与占位符互换，帧消费权交接
       if (msg.type === 'peep-floating') {
         setPreviewFloating(Boolean(msg.value));
+        return;
+      }
+      // 壳层推来的界面缩放系数（窗口尺寸 ÷ 设计客户区）
+      if (msg.type === 'ui-scale') {
+        applyUiScale(msg.value);
         return;
       }
       if (msg.type !== 'maximized') return;

@@ -12,6 +12,23 @@
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var delay = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
 
+  // 整体缩放后 getBoundingClientRect 给的是缩放后坐标，而 style.left/top/width/height 按
+  // 布局坐标生效：凡是「量一个矩形再摆另一个元素」的地方都要先除回缩放系数，否则小屏上
+  // 位置与尺寸会一起被缩小（状态球、结束语都是这么摆的）。
+  function uiScale() { return window.__maarmUiScale || 1; }
+  function layoutRect(el) {
+    var r = el.getBoundingClientRect();
+    var z = uiScale();
+    return {
+      left: r.left / z, top: r.top / z, right: r.right / z,
+      bottom: r.bottom / z, width: r.width / z, height: r.height / z
+    };
+  }
+  function layoutViewport() {
+    var z = uiScale();
+    return { width: window.innerWidth / z, height: window.innerHeight / z };
+  }
+
   var state = {
     termsAccepted: false,
     launchSeen: false,
@@ -489,7 +506,7 @@
     if (window.StatusOrb) {
       try { window.StatusOrb.mount(clone); } catch (e) { /* 忽略 */ }
     }
-    var r = src.getBoundingClientRect();
+    var r = layoutRect(src);
     wrap.style.left = (r.left - 6) + 'px';
     wrap.style.top = (r.top - 6) + 'px';
     void wrap.offsetWidth; // 先落一帧，后面的位移才有过渡
@@ -514,7 +531,8 @@
       var y = r.top - 6;
       if (x < 8) x = r.right + pad;
       if (y < 8) y = 8;
-      if (y + size > window.innerHeight - 8) y = window.innerHeight - size - 8;
+      var vhLayout = window.innerHeight / (window.__maarmUiScale || 1);
+      if (y + size > vhLayout - 8) y = vhLayout - size - 8;
       orb.el.style.width = size + 'px';
       orb.el.style.height = size + 'px';
       orb.el.style.left = x + 'px';
@@ -536,7 +554,7 @@
     }
     var src = document.getElementById('status-dot');
     if (src) {
-      var r = src.getBoundingClientRect();
+      var r = layoutRect(src);
       orb.el.classList.add('is-returning');
       orb.el.style.width = r.width + 'px';
       orb.el.style.height = r.height + 'px';
@@ -557,28 +575,32 @@
   function speech(text) {
     var dot = document.getElementById('status-dot');
     if (!dot) return toast(text);
-    var r = dot.getBoundingClientRect();
+    var r = layoutRect(dot);
     var el = document.createElement('div');
     el.className = 'tour-speech';
     el.textContent = text;
     document.body.appendChild(el);
-    var left = Math.max(12, Math.min(r.left - 8, window.innerWidth - el.offsetWidth - 12));
+    var vw = layoutViewport().width;
+    var left = Math.max(12, Math.min(r.left - 8, vw - el.offsetWidth - 12));
     el.style.left = left + 'px';
-    el.style.bottom = (window.innerHeight - r.top + 12) + 'px';
+    el.style.bottom = (layoutViewport().height - r.top + 12) + 'px';
     setTimeout(function () { el.classList.add('is-out'); }, 3800);
     setTimeout(function () { el.remove(); }, 4300);
   }
 
   function layout(el) {
     if (!el) return;
-    var r = el.getBoundingClientRect();
+    var r = layoutRect(el);
     var pad = 6;
     var l = Math.max(0, r.left - pad);
     var t = Math.max(0, r.top - pad);
     var w = r.width + pad * 2;
     var h = r.height + pad * 2;
-    var vw = window.innerWidth;
-    var vh = window.innerHeight;
+    // 布局视口同样要除回缩放系数：整体缩放时布局宽 = innerWidth / z（实测 0.5 倍下
+    // 布局宽 1972，而 innerWidth 仍是 986），只换算目标矩形会让遮罩只盖住一部分。
+    var vp = layoutViewport();
+    var vw = vp.width;
+    var vh = vp.height;
 
     setBox($('[data-block="top"]'), { left: 0, top: 0, width: vw, height: Math.max(0, t) });
     setBox($('[data-block="left"]'), { left: 0, top: t, width: Math.max(0, l), height: h });
@@ -626,6 +648,9 @@
       pending = requestAnimationFrame(relayout);
     }
     window.addEventListener('resize', schedule);
+    // 倍率变化不一定伴随 resize（壳层可单独推新系数）：引导开着时必须重算，
+    // 否则遮罩与高亮框仍是旧坐标系，点击会落在遮罩上
+    window.addEventListener('maarm:ui-scale', schedule);
     // 捕获阶段监听，页面内部滚动容器也能触发
     document.addEventListener('scroll', schedule, true);
   }
@@ -818,14 +843,18 @@
       + '</div>';
     document.body.appendChild(launch);
 
-    // 球放在占位块的位置，文案紧跟其下，整体作为一组居中
-    var sp = $('#onb-launch-spacer').getBoundingClientRect();
-    var big = Math.round(sp.width);
+    // 球放在占位块的位置，文案紧跟其下，整体作为一组居中。
+    // 占位块的位置随窗口尺寸变，窗口被拖动 / 倍率重推时要重新贴一次。
+    function placeOrb() {
+      var sp = layoutRect($('#onb-launch-spacer'));
+      var big = Math.round(sp.width);
+      orb.el.style.width = big + 'px';
+      orb.el.style.height = big + 'px';
+      orb.el.style.left = sp.left + 'px';
+      orb.el.style.top = sp.top + 'px';
+    }
     orb.el.style.transition = 'none';
-    orb.el.style.width = big + 'px';
-    orb.el.style.height = big + 'px';
-    orb.el.style.left = sp.left + 'px';
-    orb.el.style.top = sp.top + 'px';
+    placeOrb();
     orb.started = true;
     void orb.el.offsetWidth;
     orb.el.classList.add('is-launch');
@@ -837,16 +866,30 @@
     setTimeout(function () { orb.el.classList.add('is-active'); }, 160);
     if (onShown) setTimeout(onShown, 460);
 
+    // 过渡页开着时窗口被拖动或改分辨率：占位块会随 CSS 重排，球必须重新贴上去
+    function onLaunchResize() {
+      if (!document.body.contains(launch) || launch.dataset.leaving) return;
+      placeOrb();
+    }
+    window.addEventListener('maarm:ui-scale', onLaunchResize);
+    window.addEventListener('resize', onLaunchResize);
+    function unbindLaunchResize() {
+      window.removeEventListener('maarm:ui-scale', onLaunchResize);
+      window.removeEventListener('resize', onLaunchResize);
+    }
+
     $('#onb-launch-start').addEventListener('click', function () {
       if (launch.dataset.leaving) return;
       launch.dataset.leaving = '1';
+      unbindLaunchResize();
       report('seen_launch').catch(function (e) { console.warn('[onboarding] 过渡页状态未保存', e); });
       launch.classList.add('is-leaving');
 
       var target = document.querySelector(STEPS[0].target);
-      var r = target ? target.getBoundingClientRect() : null;
-      var vw = window.innerWidth;
-      var vh = window.innerHeight;
+      var r = target ? layoutRect(target) : null;
+      var vp = layoutViewport();
+      var vw = vp.width;
+      var vh = vp.height;
       var size = 30;
       var pad = 10;
       var x = r ? r.left - size - pad : vw / 2 - size / 2;
@@ -861,6 +904,7 @@
 
       setTimeout(function () {
         launch.remove();
+        unbindLaunchResize();
         orb.el.classList.remove('is-launch');
         startTour(0);
       }, 720);

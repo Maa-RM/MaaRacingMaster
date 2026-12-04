@@ -30,7 +30,7 @@
 .onb-gate-inner h1 { font-size: 22px; font-weight: 600; letter-spacing: -.01em; margin-bottom: 18px; }
 .onb-gate-text {
   font-size: 13px; line-height: 1.95; color: var(--maarm-foreground-secondary);
-  max-height: 46vh; overflow-y: auto; padding-right: 8px; user-select: text;
+  max-height: calc(46vh / var(--maarm-ui-scale, 1)); overflow-y: auto; padding-right: 8px; user-select: text;
 }
 .onb-gate-text p { margin-bottom: 12px; }
 .onb-gate-note { color: var(--maarm-foreground-muted); font-size: 12.5px; }
