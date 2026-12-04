@@ -588,7 +588,11 @@
   window.__maarmUiScale = 1;
 
   function applyUiScale(value) {
-    const k = Math.max(0.4, Math.min(1, Number(value) || 1));
+    const raw = Number(value);
+    // 0 / 负数 / NaN 都不是有效倍率（最小化时壳层可能量到 0）：忽略，保持当前缩放，
+    // 不能当成 1——那会让小窗还原后按满倍率绘制，控件被裁掉。
+    if (!Number.isFinite(raw) || raw <= 0) return;
+    const k = Math.max(0.4, Math.min(1, raw));
     window.__maarmUiScale = k;
     document.documentElement.style.zoom = k < 1 ? String(k) : '';
     // vh/vw 解析的是缩放前的视口：样式表里拿它当「占可见高度几成」的地方要除以系数

@@ -299,12 +299,15 @@ public sealed partial class MainWindow : Window
     private bool _backendReady;
 
     // 窗口过程钩子（Win32 subclass）：钳制最小尺寸，并监听需要重算尺寸策略的系统消息
+    private const int WM_SIZE = 0x0005;
     private const int WM_GETMINMAXINFO = 0x0024;
     private const int WM_SETTINGCHANGE = 0x001A;
     private const int WM_DISPLAYCHANGE = 0x007E;
     private const int WM_DPICHANGED = 0x02E0;
+    private const int WM_ENTERSIZEMOVE = 0x0231;
     private const int WM_EXITSIZEMOVE = 0x0232;
     private const int SPI_SETWORKAREA = 0x002F;
+    private const int SIZE_RESTORED = 0;
     private const int GWLP_WNDPROC = -4;
     private readonly WndProcDelegate _wndProcHook;
     private readonly IntPtr _oldWndProc;
@@ -315,10 +318,15 @@ public sealed partial class MainWindow : Window
     private bool _sizingDirty = true;
     private RectInt32 _workArea;
     private bool _hasWorkArea;
-    // 上一次对齐用的工作区：用于识别「换了屏 / 改了分辨率」——此时把界面倍率按新屏重算，
-    // 而同屏手动拉大仍保持原倍率（元素不放大，只多显示内容）。
+    // 上一次对齐用的工作区与 DPI：用于识别「换了屏 / 改了分辨率 / 换了缩放」——此时把界面
+    // 倍率按新屏重算，而同屏手动拉大仍保持原倍率（元素不放大，只多显示内容）。
+    // DPI 单独记：改缩放比例时工作区的物理像素矩形不变，只看矩形会漏掉这类换屏。
     private RectInt32 _lastWorkArea;
     private bool _hasLastWorkArea;
+    private uint _lastDpi;
+    // 拖动 / 缩放循环中：此时改尺寸或挪位置会把窗口从鼠标底下挪走，
+    // 显示设置变化先记账，松手（WM_EXITSIZEMOVE）后再对齐。
+    private bool _inSizeMove;
     // 上次推给页面的倍率：同一倍率只在页面就绪时补推一次，其余重复推送直接跳过
     private double _lastUiScale = -1;
     // 标题栏可见高度（DIP）：由前端按当前缩放上报，原生拖动带跟着走
@@ -531,18 +539,31 @@ public sealed partial class MainWindow : Window
         }
         // 显示设置变化（分辨率 / 任务栏 / 显示器增删）与 DPI 变化都会让工作区变，
         // 但未必伴随窗口位置或 DPI 变化（RDP 改分辨率就是如此），必须单独监听。
-        // 变化后立即按新工作区重算；窗口装不下新目标就收进来并居中。
+        // 变化后按新工作区重算；窗口装不下新目标就收进来并居中。
+        // 拖动 / 缩放进行中只记账：跨屏拖动时 WM_DPICHANGED 会在松手前到达，
+        // 此刻改尺寸会把窗口从鼠标底下挪走，统一等 WM_EXITSIZEMOVE。
         if (msg == WM_DPICHANGED || msg == WM_DISPLAYCHANGE
             || (msg == WM_SETTINGCHANGE && wParam.ToInt64() == SPI_SETWORKAREA))
         {
             _sizingDirty = true;
-            DispatcherQueue.TryEnqueue(() => ReconcileSizing(hWnd));
+            if (!_inSizeMove) DispatcherQueue.TryEnqueue(() => ReconcileSizing(hWnd));
+        }
+        else if (msg == WM_ENTERSIZEMOVE)
+        {
+            _inSizeMove = true;
         }
         // 拖动结束再判断该用哪个尺寸（拖动中不跳），与「松开时判断」的口径一致
         else if (msg == WM_EXITSIZEMOVE)
         {
+            _inSizeMove = false;
             _sizingDirty = true;
             ReconcileSizing(hWnd);
+        }
+        // 从最小化还原：最小化期间客户区是 0×0，重算被跳过，这里补一次（含显示设置在此期间的变化）
+        else if (msg == WM_SIZE && wParam.ToInt64() == SIZE_RESTORED && !_inSizeMove)
+        {
+            _sizingDirty = true;
+            DispatcherQueue.TryEnqueue(() => ReconcileSizing(hWnd));
         }
         return CallWindowProc(_oldWndProc, hWnd, msg, wParam, lParam);
     }
@@ -560,24 +581,24 @@ public sealed partial class MainWindow : Window
             : WindowLayout.Fallback(scale);
     }
 
-    /// <summary>换屏 / 改分辨率 / 拖动结束后的对齐：按 <see cref="WindowLayout.Decide"/> 的三条分支
-    /// 决定改尺寸、挪位置、刷新倍率。最大化窗口不碰尺寸，只在新屏上刷新倍率。</summary>
+    /// <summary>换屏 / 改分辨率 / 拖动结束 / 还原后的对齐：按 <see cref="WindowLayout.Decide"/>
+    /// 的三条分支决定改尺寸、挪位置、刷新倍率。最小化与最大化都不碰尺寸。</summary>
     private void ReconcileSizing(IntPtr hwnd)
     {
         EnsureSizing(hwnd);
-        var screenChanged = false;
-        if (_hasWorkArea)
-        {
-            screenChanged = _hasLastWorkArea
-                && (_workArea.X != _lastWorkArea.X || _workArea.Y != _lastWorkArea.Y
-                    || _workArea.Width != _lastWorkArea.Width
-                    || _workArea.Height != _lastWorkArea.Height);
-            _lastWorkArea = _workArea;
-            _hasLastWorkArea = true;
-        }
+        // 最小化时客户区是 0×0，既量不出倍率也不该在这种状态下改窗口；还原后由 WM_SIZE 补一次
+        if (IsIconic(hwnd)) return;
+        // 拖动 / 缩放循环中不动手：排进队列的回调可能在松手前才跑到，松手时还会再来一次
+        if (_inSizeMove) return;
+
+        var dpi = GetDpiForWindow(hwnd);
+        var screenChanged = (_lastDpi != 0 && dpi != _lastDpi) || (_hasWorkArea && _hasLastWorkArea
+            && (_workArea.X != _lastWorkArea.X || _workArea.Y != _lastWorkArea.Y
+                || _workArea.Width != _lastWorkArea.Width || _workArea.Height != _lastWorkArea.Height));
+        RememberScreen(dpi);
 
         var size = AppWindow.Size;
-        var scale = GetDpiForWindow(hwnd) / 96.0;
+        var scale = dpi / 96.0;
         var fit = WindowLayout.Decide(
             _sizing, size.Width, size.Height, IsOutsideWorkArea(hwnd),
             IsZoomed(hwnd), screenChanged, _sizing.IsClamped(scale));
@@ -588,6 +609,15 @@ public sealed partial class MainWindow : Window
             return;
         }
         ApplyStartupSizing(hwnd, fit.Recenter);
+    }
+
+    /// <summary>记下这次对齐用的显示器特征（工作区 + DPI），下次用来判断是否换了屏。</summary>
+    private void RememberScreen(uint dpi)
+    {
+        _lastDpi = dpi;
+        if (!_hasWorkArea) return;
+        _lastWorkArea = _workArea;
+        _hasLastWorkArea = true;
     }
 
     /// <summary>把目标尺寸落到窗口上：夹取（小屏）或越界时按实际生效尺寸在工作区内居中，
@@ -607,20 +637,25 @@ public sealed partial class MainWindow : Window
                 _workArea.X + Math.Max(0, (_workArea.Width - size.Width) / 2),
                 _workArea.Y + Math.Max(0, (_workArea.Height - size.Height) / 2)));
         }
+        RememberScreen(GetDpiForWindow(hwnd));
         PostUiScale(hwnd);
     }
 
     /// <summary>界面缩放系数 = 客户区 ÷ 设计客户区（986×694），上限 1。
     /// 由壳层算好推给页面：拖大窗口时系数不变，元素不会跟着放大。
-    /// 同一倍率不重复推送；页面每次装载完必须强制补推一次（构造期推的那次会丢）。</summary>
+    /// 同一倍率不重复推送；页面每次装载完必须强制补推一次（构造期推的那次会丢）。
+    /// 客户区退化（最小化时是 0×0）一律不推：那会算出 0 倍率，还原后页面仍按它绘制。</summary>
     private void PostUiScale(IntPtr hwnd, bool force = false)
     {
         try
         {
             if (!GetClientRect(hwnd, out var client)) return;
+            var widthPx = client.Right - client.Left;
+            var heightPx = client.Bottom - client.Top;
+            if (widthPx < 64 || heightPx < 64) return;
             var scale = GetDpiForWindow(hwnd) / 96.0;
-            var widthDips = (client.Right - client.Left) / scale;
-            var heightDips = (client.Bottom - client.Top) / scale;
+            var widthDips = widthPx / scale;
+            var heightDips = heightPx / scale;
             var zoom = Math.Min(1.0, Math.Min(widthDips / 986.0, heightDips / 694.0));
             // 默认窗口的客户区正好是 986×694，浮点误差不应让它变成 0.999
             var value = zoom >= 0.995 ? 1.0 : Math.Round(zoom, 3);
@@ -732,6 +767,9 @@ public sealed partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool IsZoomed(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hwnd);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out RECT value, int size);

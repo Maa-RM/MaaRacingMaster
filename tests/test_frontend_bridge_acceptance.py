@@ -20,7 +20,9 @@
 12. firstrun    —— 首次启动：声明门在预热遮罩撤下后接管界面，不得直接进聚光灯；
 13. tourscale   —— 小屏整体缩放后，引导高亮孔要跟着目标走（目标中心点得动、不被挡板盖住）；
 14. launchscale —— 过渡页的状态球要正好落在占位块上（缩放前后都成立）；
-15. logscale    —— 主控页日志栏要吃掉「可见高度 − 顶栏/底栏/留白」，缩放后不留半屏空白。
+15. logscale    —— 主控页日志栏要吃掉「可见高度 − 顶栏/底栏/留白」，缩放后不留半屏空白，
+                  非法倍率（最小化时的 0）要被忽略；
+16. popoverscale —— 更新设置弹层在倍率单独变化后仍贴住入口按钮。
 
 浏览器用本机已有的 Edge/Chrome（Windows）或 CI runner 自带的 Chrome/Chromium；
 都没有时本地跳过、CI 直接失败（不再静默跳过）。不引入任何第三方依赖。
@@ -460,8 +462,52 @@ _PROBE = r"""
         logScale.scale = window.__maarmUiScale || 0;
         logScale.zoom = document.documentElement.style.zoom || '';
         logScale.after = measureLogRail();
+        // 非法倍率（最小化时壳层会量到 0×0 客户区）：必须忽略，不能当成 1
+        window.__native({ data: { type: 'ui-scale', value: 0 } });
+        setTimeout(function () {
+          logScale.afterZero = {
+            scale: window.__maarmUiScale,
+            zoom: document.documentElement.style.zoom || ''
+          };
+        }, 150);
       }, 300);
     }, 6000);
+  }
+  // 更新设置弹层：倍率单独变化（窗口尺寸不变）时，已打开的弹层要重新贴住入口按钮
+  var popScale = null;
+  function measurePop() {
+    var pop = document.getElementById('update-settings-popover');
+    var trigger = document.getElementById('btn-update-settings');
+    if (!pop || !trigger || pop.hidden) return null;
+    var a = pop.getBoundingClientRect();
+    var b = trigger.getBoundingClientRect();
+    return { pop: [a.left, a.top, a.right, a.bottom], trigger: [b.left, b.right, b.bottom], vw: window.innerWidth };
+  }
+  if (scen === 'popoverscale') {
+    popScale = { at: 0, before: null, after: null, scale: 0, zoom: '' };
+    var style4 = document.createElement('style');
+    style4.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }';
+    document.head.appendChild(style4);
+    var t0 = performance.now();
+    var pollPop = setInterval(function () {
+      if (performance.now() - t0 < 2500) return;
+      var about = document.querySelector('.maarm-tab[data-tab="about"]');
+      if (about && !about.classList.contains('maarm-tab--active')) { about.click(); return; }
+      var trig = document.getElementById('btn-update-settings');
+      if (!trig) return;
+      clearInterval(pollPop);
+      popScale.at = Math.round(performance.now() - start);
+      trig.click();
+      setTimeout(function () {
+        popScale.before = measurePop();
+        window.__native({ data: { type: 'ui-scale', value: 0.6 } });
+        setTimeout(function () {
+          popScale.scale = window.__maarmUiScale || 0;
+          popScale.zoom = document.documentElement.style.zoom || '';
+          popScale.after = measurePop();
+        }, 300);
+      }, 200);
+    }, 200);
   }
   setTimeout(function () {
     // 遮罩撤下后 tab 必须可点：热启动没有遮罩，若「已放行」标志没初始化，切页会被一直挡住
@@ -511,6 +557,7 @@ _PROBE = r"""
       tourScale: tourScale,
       launchScale: launchScale,
       logScale: logScale,
+      popScale: popScale,
       announceCalls: countCalls('fetch_announcement'),
       announceBeforeSwitch: announceBeforeSwitch,
       logs: (window.__logs || []).slice(-12)
@@ -795,6 +842,30 @@ def test_log_rail_fills_window_after_ui_scale(tmp_path):
         assert abs(m["height"] - expected) <= 8, (
             f"{phase} 阶段日志栏没有铺满窗口：高 {m['height']:.1f}，可见高 {m['ih']}，"
             f"应为 {expected:.1f}（差异超过留白容差就是 vh 没除回缩放系数）")
+
+    # 最小化时壳层会量到 0 倍率：页面必须忽略，不能当成 1（还原后控件会被裁掉）
+    zero = ls.get("afterZero") or {}
+    assert zero.get("scale") == pytest.approx(0.54, abs=1e-6) and zero.get("zoom") == "0.54", (
+        f"0 倍率被当成有效值应用了：{zero}（应保持 0.54）")
+
+
+@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
+def test_update_popover_follows_ui_scale(tmp_path):
+    """窗口尺寸不变、只有倍率变化时，已打开的更新设置弹层要重新贴住入口按钮。"""
+    out = _run(tmp_path, "popoverscale", window_size="765,510")
+    ps = out.get("popScale") or {}
+    assert ps.get("at"), "弹层没有被打开，场景不成立"
+    assert ps.get("scale") == pytest.approx(0.6, abs=1e-6), (
+        f"壳层推的倍率没有落到页面：__maarmUiScale={ps.get('scale')}")
+    for phase in ("before", "after"):
+        m = ps.get(phase) or {}
+        assert m, f"{phase} 阶段没有量到弹层"
+        pop, trig = m["pop"], m["trigger"]
+        # 容差 10px：入口按钮离卡片右沿本来就有几像素残留偏移，这里要抓的是
+        # 「倍率变了但弹层没重算」那种上百像素的漂移
+        assert abs(pop[2] - trig[1]) <= 10, (
+            f"{phase} 阶段弹层右沿没有对齐入口按钮：弹层 {pop}，按钮 {trig}")
+        assert pop[0] >= -1 and pop[2] <= m["vw"] + 1, f"{phase} 阶段弹层跑出窗口：{pop}"
 
 
 @pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")

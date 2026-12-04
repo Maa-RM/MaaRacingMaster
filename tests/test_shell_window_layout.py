@@ -118,6 +118,12 @@ def test_frontend_scales_from_shell_not_from_viewport():
     assert "rect.bottom / z" in about and "(window.innerWidth - rect.right) / z" in about, (
         "更新设置弹窗的坐标没有整段按缩放归一化"
     )
+    # 最小化时壳层会推 0 倍率：页面必须忽略，不能当成 1
+    assert "raw <= 0) return;" in app, "页面把非法倍率（0）当成有效值，小窗还原后会被裁切"
+    # 倍率单独变化（不伴随 resize）时，已打开的更新设置弹层要重新贴住入口按钮
+    assert "window.addEventListener('maarm:ui-scale', placeUpdateSettings)" in about, (
+        "更新设置弹层没有响应倍率变化，换屏后会偏离按钮"
+    )
     # 冷启动：构造期推给页面的缩放会丢，页面就绪时必须补推（同一倍率不重复推）
     assert "PostUiScale(WindowNative.GetWindowHandle(this), force: true)" in main, (
         "导航完成后没有补推缩放系数（小屏冷启动会按 1.0 绘制）"
@@ -138,6 +144,16 @@ def test_frontend_scales_from_shell_not_from_viewport():
         "尺寸已达标就提前返回了：换屏后倍率不会按新屏重算"
     )
     assert "ApplyStartupSizing(hwnd, fit.Recenter)" in main, "回收只改了尺寸，没有把越界窗口挪回来"
+    # 最小化期间客户区是 0×0：既不重算也不推倍率，还原后补一次
+    assert "if (IsIconic(hwnd)) return;" in main, "最小化状态下仍在改窗口/推倍率"
+    assert "widthPx < 64 || heightPx < 64" in main, "退化客户区仍会推出 0 倍率"
+    assert "SIZE_RESTORED" in main, "从最小化还原时没有补一次对齐"
+    # 拖动/缩放进行中不重排（跨屏拖动时 DPI 消息会在松手前到达）
+    assert "WM_ENTERSIZEMOVE" in main and "if (!_inSizeMove)" in main, (
+        "拖动过程中的显示设置变化没有延后到松手"
+    )
+    # 换屏判定要同时看工作区与 DPI：改缩放比例时工作区的像素矩形不变
+    assert "_lastDpi" in main, "换屏判定只看工作区矩形，漏掉 DPI 变化"
     # 不做重排：样式表里不得出现宽度断点
     css = (SHELL / "frontend" / "style.css").read_text(encoding="utf-8")
     # vh 解析的是缩放前的视口：拿它当「占可见高度几成」的地方必须除回系数

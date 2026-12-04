@@ -107,17 +107,26 @@
     }
   }
 
+  // 弹层跟着入口按钮定位：整体缩放后矩形是缩放后坐标，弹窗按布局坐标定位，
+  // 先整段除回缩放系数。倍率变化不一定伴随 resize（换屏 / 改分辨率时窗口尺寸可能不变），
+  // 已打开的弹层要重算一次，否则右沿会偏离按钮。
+  function placeUpdateSettings() {
+    const pop = $('update-settings-popover');
+    const trigger = $('btn-update-settings');
+    if (!pop || !trigger || pop.hidden) return;
+    const rect = trigger.getBoundingClientRect();
+    const z = window.__maarmUiScale || 1;
+    pop.style.top = Math.round(rect.bottom / z + 6) + 'px';
+    pop.style.right = Math.max(8, Math.round((window.innerWidth - rect.right) / z)) + 'px';
+  }
+
   function openUpdateSettings() {
     const pop = $('update-settings-popover');
     const trigger = $('btn-update-settings');
     if (!pop || !trigger) return;
-    const rect = trigger.getBoundingClientRect();
-    // 整体缩放后矩形是缩放后坐标，弹窗按布局坐标定位，先整段除回缩放系数
-    const z = window.__maarmUiScale || 1;
-    pop.style.top = Math.round(rect.bottom / z + 6) + 'px';
-    pop.style.right = Math.max(8, Math.round((window.innerWidth - rect.right) / z)) + 'px';
     renderUpdateSettings();
     pop.hidden = false;
+    placeUpdateSettings();
     pop.setAttribute('aria-modal', 'true');
     trigger.setAttribute('aria-expanded', 'true');
     if (focusablesIn(pop)[0]) focusablesIn(pop)[0].focus();
@@ -830,6 +839,8 @@
       });
       window.addEventListener('resize', closeUpdateSettings);
       window.addEventListener('scroll', closeUpdateSettings, true);
+      // 倍率变化不一定伴随 resize：弹层留在原地会偏离入口按钮，重新贴一次
+      window.addEventListener('maarm:ui-scale', placeUpdateSettings);
     }
     renderUpdateSettings();
     const autoCheck = $('upd-auto-check');
