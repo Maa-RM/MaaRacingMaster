@@ -1001,27 +1001,31 @@ internal static class Program
               == new WindowLayout.Fit(true, true, true),
               "夹取时没有居中");
 
-        // 倍率推送：客户区退化 / 页面未就绪只记账，同值不重复推
+        // 倍率推送：客户区退化 / 页面未就绪 / 补发时窗口不普通都只记账，同值不重复推
         Check("最小化（客户区 0×0）：不推倍率，记待发",
-              WindowLayout.DecideUiScaleSend(0, 0, true, true, 0, -1)
+              WindowLayout.DecideUiScaleSend(0, 0, true, false, true, true, 0, -1)
               == new WindowLayout.UiScaleSend(false, true),
               "退化客户区仍会发出 0 倍率");
         Check("页面未就绪：不推倍率，记待发（装载完成前推送必丢）",
-              WindowLayout.DecideUiScaleSend(986, 694, false, true, 0.538, -1)
+              WindowLayout.DecideUiScaleSend(986, 694, false, true, true, false, 0.538, -1)
               == new WindowLayout.UiScaleSend(false, true),
               "页面未就绪时仍记为已发送，之后同值会被去重吞掉");
         Check("同值且非强制：不推、也不记待发（同屏拉大后的倍率保持不变）",
-              WindowLayout.DecideUiScaleSend(986, 694, true, false, 0.538, 0.538)
+              WindowLayout.DecideUiScaleSend(986, 694, true, true, false, false, 0.538, 0.538)
               == new WindowLayout.UiScaleSend(false, false),
               "同值被重复推送");
-        Check("同值但强制：仍要推（页面每次装载都要收到一次）",
-              WindowLayout.DecideUiScaleSend(986, 694, true, true, 0.538, 0.538)
+        Check("新文档拿到与旧页面相同的倍率：装载补发不受同值判断影响",
+              WindowLayout.DecideUiScaleSend(986, 694, true, true, true, false, 0.538, 0.538)
               == new WindowLayout.UiScaleSend(true, false),
-              "强制补推被同值判断吞掉");
+              "新页面与旧页面倍率相同时补发被吞（新页面会停在 1.0）");
         Check("值变了且页面就绪：推",
-              WindowLayout.DecideUiScaleSend(986, 694, true, false, 0.681, 0.538)
+              WindowLayout.DecideUiScaleSend(986, 694, true, true, false, false, 0.681, 0.538)
               == new WindowLayout.UiScaleSend(true, false),
               "换屏后的新倍率没有推出去");
+        Check("还原补发时窗口又变成最大化：不发送，继续记待发",
+              WindowLayout.DecideUiScaleSend(2000, 1000, true, false, true, true, 0.681, 0.538)
+              == new WindowLayout.UiScaleSend(false, true),
+              "排队的回调把最大化客户区的倍率发了出去");
 
         // 回到普通窗口：同屏还原沿用现有倍率，只有「页面没拿到」或「上次按最大化几何算」才重推
         Check("同屏还原（页面已有普通窗口的倍率）：只补算，不重推",

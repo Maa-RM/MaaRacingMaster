@@ -47,15 +47,20 @@ internal static class WindowLayout
     private const int MinClientPx = 64;
 
     /// <summary>
-    /// 倍率推送判定：客户区退化（最小化 0×0）与页面未就绪都只记账不发送；
-    /// 同值不重复发送——页面每次装载会带 force 强制重发一次。
+    /// 倍率推送判定。三种「先别发」的情况都只记账（<see cref="UiScaleSend.Pending"/>），等条件具备再补：
+    /// 客户区退化（最小化是 0×0）、页面未就绪、补发时窗口还不普通（还原回调可能排在窗口又变最大化之后）。
+    /// 同值不重复发送——但页面每次装载要带 force 强制发一次：新文档对旧页面拿到的倍率一无所知，
+    /// 缓存只代表上一个文档。
     /// </summary>
     public static UiScaleSend DecideUiScaleSend(int clientWidthPx, int clientHeightPx,
-                                                bool pageReady, bool forceEnable, double value, double lastSent)
+                                                bool pageReady, bool windowNormal,
+                                                bool force, bool requireNormal,
+                                                double value, double lastSent)
     {
         if (clientWidthPx < MinClientPx || clientHeightPx < MinClientPx)
             return new UiScaleSend(false, true);
-        if (!forceEnable && Math.Abs(value - lastSent) < 0.0005) return new UiScaleSend(false, false);
+        if (requireNormal && !windowNormal) return new UiScaleSend(false, true);
+        if (!force && Math.Abs(value - lastSent) < 0.0005) return new UiScaleSend(false, false);
         if (!pageReady) return new UiScaleSend(false, true);
         return new UiScaleSend(true, false);
     }

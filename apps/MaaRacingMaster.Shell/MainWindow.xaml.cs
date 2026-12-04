@@ -458,6 +458,9 @@ public sealed partial class MainWindow : Window
         {
             web.Focus(FocusState.Programmatic);
             SendMaximizedState();
+            // 新文档对上一个页面收到的倍率一无所知：先忘掉已发缓存，再强制补推一次，
+            // 否则同值判断会把这次补发吞掉（新页面停在默认 1.0）。
+            _lastUiScale = -1;
             // 页面就绪后补推缩放系数：构造期 WebView2 还没初始化，推过去会丢，
             // 小屏冷启动就会按 1.0 绘制（窗口只有 70% 大，内容必然溢出）。
             // 强制推一次：同一倍率可能已经推过（这次装载的页面没收到）。
@@ -647,7 +650,9 @@ public sealed partial class MainWindow : Window
 
         if (!fit.Resize)
         {
-            if (fit.PostScale || forcePost) PostUiScale(hwnd);
+            // forcePost 是「还原后补发」：要求窗口真的回到普通形态再发，
+            // 否则排队的回调可能读到已经最大化的客户区
+            if (fit.PostScale || forcePost) PostUiScale(hwnd, requireNormal: forcePost);
             return;
         }
         ApplyStartupSizing(hwnd, fit.Recenter);
@@ -685,10 +690,11 @@ public sealed partial class MainWindow : Window
 
     /// <summary>界面缩放系数 = 客户区 ÷ 设计客户区（986×694），上限 1。
     /// 由壳层算好推给页面：拖大窗口时系数不变，元素不会跟着放大。
-    /// 客户区退化（最小化 0×0）或页面还没就绪时只记账（<see cref="_pageScalePending"/>），
-    /// 等窗口回到普通形态再补；只有真正推成功才更新 <see cref="_lastUiScale"/> 与
-    /// <see cref="_scaleForNormalWindow"/>——没送到页面就登记，会让后续同值判断把这一份吞掉。</summary>
-    private void PostUiScale(IntPtr hwnd, bool force = false)
+    /// 客户区退化（最小化 0×0）、页面还没就绪、或补发时窗口还不普通，都只记待发
+    /// （<see cref="_pageScalePending"/>）等条件具备再补；只有真正推成功才更新
+    /// <see cref="_lastUiScale"/> 与 <see cref="_scaleForNormalWindow"/>——没送到页面就登记，
+    /// 会让后续同值判断把这一份吞掉。</summary>
+    private void PostUiScale(IntPtr hwnd, bool force = false, bool requireNormal = false)
     {
         try
         {
@@ -701,9 +707,10 @@ public sealed partial class MainWindow : Window
             var zoom = Math.Min(1.0, Math.Min(widthDips / 986.0, heightDips / 694.0));
             // 默认窗口的客户区正好是 986×694，浮点误差不应让它变成 0.999
             var value = zoom >= 0.995 ? 1.0 : Math.Round(zoom, 3);
+            var windowNormal = !IsZoomed(hwnd) && !IsIconic(hwnd);
 
             var send = WindowLayout.DecideUiScaleSend(widthPx, heightPx,
-                web.CoreWebView2 is not null, force, value, _lastUiScale);
+                web.CoreWebView2 is not null, windowNormal, force, requireNormal, value, _lastUiScale);
             if (send.Pending)
             {
                 _pageScalePending = true;
@@ -715,7 +722,7 @@ public sealed partial class MainWindow : Window
             web.CoreWebView2!.PostWebMessageAsJson(json);
             _lastUiScale = value;
             _pageScalePending = false;
-            _scaleForNormalWindow = !IsZoomed(hwnd) && !IsIconic(hwnd);
+            _scaleForNormalWindow = windowNormal;
         }
         catch (Exception ex)
         {
