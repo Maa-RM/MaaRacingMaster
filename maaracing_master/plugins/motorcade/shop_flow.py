@@ -17,6 +17,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Protocol
 
 from maaracing_master.core.hall_return import return_to_hall
 from maaracing_master.core.nav_graph import ProbeOutcome
@@ -65,6 +66,12 @@ _RESULT_STOPPED = "stopped"
 _DIGITS_RE = re.compile(r"\d+")
 
 
+class LogFn(Protocol):
+    """日志回调：等级缺省 INFO，与模块的 `_tlog` 签名一致。"""
+
+    def __call__(self, msg: str, level: str = "INFO") -> None: ...
+
+
 @dataclass(frozen=True)
 class ShopFlowConfig:
     """本次商店段的用户配置（由模块配置面折算而来）。"""
@@ -81,7 +88,7 @@ class ShopBuyer:
     """
 
     def __init__(self, *, graph, ctx, params: dict, cfg: ShopFlowConfig,
-                 log: Callable[[str, str], None], ocr: RapidOcrEngine | None = None,
+                 log: LogFn, ocr: RapidOcrEngine | None = None,
                  sleep: Callable[[float], None] = time.sleep) -> None:
         self._graph = graph
         self._ctx = ctx

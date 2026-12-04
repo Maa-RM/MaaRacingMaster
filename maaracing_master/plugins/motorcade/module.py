@@ -245,22 +245,24 @@ class MotorcadeModule(ActivityModule):
         正常结束。
         """
         self._open_grp("[车队经营] 商店购买", "session")
+        ctx = self.ctx
+        assert ctx is not None, "离线模式（ctx=None）不可调用商店段"
         try:
             params = load_scan_params()
             buyer = shop_flow.ShopBuyer(
                 graph=graph,
-                ctx=self.ctx,
+                ctx=ctx,
                 params=params,
                 cfg=shop_flow.ShopFlowConfig(scope=self._buy_scope),
                 log=self._tlog,
             )
             buyer.run()
-            if not self.ctx.lifecycle.running:
+            if not ctx.lifecycle.running:
                 return False
             return True
         except Exception as exc:  # noqa: BLE001 —— 商店段故障不拖垮已完成的收菜
             self._tlog(f"[车队经营] 商店段异常，已跳过：{type(exc).__name__}: {exc}", "ERROR")
-            return self.ctx.lifecycle.running
+            return ctx.lifecycle.running
         finally:
             self._end_grp()
 
