@@ -37,6 +37,45 @@ internal static class WindowLayout
     /// <summary>重新对齐时要做的三件事：改尺寸、挪位置、刷新倍率。</summary>
     public readonly record struct Fit(bool Resize, bool Recenter, bool PostScale);
 
+    /// <summary>回到普通窗口时要做的两件事：补算对齐、强制重推倍率。</summary>
+    public readonly record struct Resume(bool Reconcile, bool ForcePost);
+
+    /// <summary>这一次要不要把倍率推给页面，以及是否只记账等下次。</summary>
+    public readonly record struct UiScaleSend(bool Send, bool Pending);
+
+    /// <summary>客户区低于这个边长的像素数就没法量了（最小化时是 0×0）。</summary>
+    private const int MinClientPx = 64;
+
+    /// <summary>
+    /// 倍率推送判定：客户区退化（最小化 0×0）与页面未就绪都只记账不发送；
+    /// 同值不重复发送——页面每次装载会带 force 强制重发一次。
+    /// </summary>
+    public static UiScaleSend DecideUiScaleSend(int clientWidthPx, int clientHeightPx,
+                                                bool pageReady, bool forceEnable, double value, double lastSent)
+    {
+        if (clientWidthPx < MinClientPx || clientHeightPx < MinClientPx)
+            return new UiScaleSend(false, true);
+        if (!forceEnable && Math.Abs(value - lastSent) < 0.0005) return new UiScaleSend(false, false);
+        if (!pageReady) return new UiScaleSend(false, true);
+        return new UiScaleSend(true, false);
+    }
+
+    /// <summary>
+    /// 页面上的倍率是否需要重新对齐到普通窗口：页面还没拿到过（装载时窗口不可用），
+    /// 或上次推的是最大化/最小化时的几何。
+    /// </summary>
+    public static bool ScaleNeedsResync(bool pageScalePending, bool scaleForNormalWindow)
+        => pageScalePending || !scaleForNormalWindow;
+
+    /// <summary>
+    /// 回到普通窗口（从最大化/最小化还原）时的判定。
+    /// 同屏手动拉大之后只是最小化/最大化再还原：页面上的倍率就是用户该看到的那份，不能重推——
+    /// 按更大的客户区重算会把字号放大。只有两种情况要重推：页面还没拿到过倍率（装载时窗口不可用），
+    /// 或上次推的是最大化/最小化时的几何（客户区不代表普通窗口）。
+    /// </summary>
+    public static Resume OnReturnToNormal(bool leftNormalState, bool pageScalePending, bool scaleForNormalWindow)
+        => new(leftNormalState || pageScalePending, ScaleNeedsResync(pageScalePending, scaleForNormalWindow));
+
     /// <summary>
     /// 重新对齐的决策（换屏 / 改分辨率 / 拖动结束）。三条分支各有明确来源：
     /// <list type="bullet">

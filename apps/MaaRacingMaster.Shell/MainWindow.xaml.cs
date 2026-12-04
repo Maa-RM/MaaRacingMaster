@@ -331,6 +331,10 @@ public sealed partial class MainWindow : Window
     private bool _inSizeMove;
     // 上次推给页面的倍率：同一倍率只在页面就绪时补推一次，其余重复推送直接跳过
     private double _lastUiScale = -1;
+    // 页面还没拿到过倍率（装载时窗口不可用 / 客户区退化）：回到普通形态时必须强制补推
+    private bool _pageScalePending;
+    // 上次推的倍率是不是按普通窗口的客户区算的：最大化/最小化期间的几何不代表普通窗口
+    private bool _scaleForNormalWindow = true;
     // 窗口状态：最小化时客户区是 0×0、最大化时客户区铺满，两者都不代表普通窗口的尺寸。
     // 期间收到的显示设置变化只能等回到普通形态再补算，否则倍率会按 0 或最大化后的尺寸算。
     private bool _wasMinimized;
@@ -558,12 +562,13 @@ public sealed partial class MainWindow : Window
         {
             _inSizeMove = true;
         }
-        // 拖动结束再判断该用哪个尺寸（拖动中不跳），与「松开时判断」的口径一致
+        // 拖动结束再判断该用哪个尺寸（拖动中不跳），与「松开时判断」的口径一致。
+        // 页面还没拿到倍率时（装载时窗口最小化 / 未就绪）这里也要补推，否则会一直按 1.0 绘制
         else if (msg == WM_EXITSIZEMOVE)
         {
             _inSizeMove = false;
             _sizingDirty = true;
-            ReconcileSizing(hWnd);
+            ReconcileSizing(hWnd, WindowLayout.ScaleNeedsResync(_pageScalePending, _scaleForNormalWindow));
         }
         // 窗口状态回到普通形态（从最大化/最小化还原）：期间跳过的显示变化在这里补一次，
         // 并按还原后的客户区重推倍率——最大化期间算出的系数不能留到普通小窗上。
@@ -592,10 +597,11 @@ public sealed partial class MainWindow : Window
                 var resumed = _wasMinimized || _awayFromNormal;
                 _wasMinimized = false;
                 _awayFromNormal = false;
-                if (resumed && !_inSizeMove)
+                var resume = WindowLayout.OnReturnToNormal(resumed, _pageScalePending, _scaleForNormalWindow);
+                if (resume.Reconcile && !_inSizeMove)
                 {
                     _sizingDirty = true;
-                    DispatcherQueue.TryEnqueue(() => ReconcileSizing(hWnd, forcePost: true));
+                    DispatcherQueue.TryEnqueue(() => ReconcileSizing(hWnd, resume.ForcePost));
                 }
             }
         }
@@ -679,8 +685,9 @@ public sealed partial class MainWindow : Window
 
     /// <summary>界面缩放系数 = 客户区 ÷ 设计客户区（986×694），上限 1。
     /// 由壳层算好推给页面：拖大窗口时系数不变，元素不会跟着放大。
-    /// 同一倍率不重复推送；页面每次装载完必须强制补推一次（构造期推的那次会丢）。
-    /// 客户区退化（最小化时是 0×0）一律不推：那会算出 0 倍率，还原后页面仍按它绘制。</summary>
+    /// 客户区退化（最小化 0×0）或页面还没就绪时只记账（<see cref="_pageScalePending"/>），
+    /// 等窗口回到普通形态再补；只有真正推成功才更新 <see cref="_lastUiScale"/> 与
+    /// <see cref="_scaleForNormalWindow"/>——没送到页面就登记，会让后续同值判断把这一份吞掉。</summary>
     private void PostUiScale(IntPtr hwnd, bool force = false)
     {
         try
@@ -688,17 +695,27 @@ public sealed partial class MainWindow : Window
             if (!GetClientRect(hwnd, out var client)) return;
             var widthPx = client.Right - client.Left;
             var heightPx = client.Bottom - client.Top;
-            if (widthPx < 64 || heightPx < 64) return;
             var scale = GetDpiForWindow(hwnd) / 96.0;
             var widthDips = widthPx / scale;
             var heightDips = heightPx / scale;
             var zoom = Math.Min(1.0, Math.Min(widthDips / 986.0, heightDips / 694.0));
             // 默认窗口的客户区正好是 986×694，浮点误差不应让它变成 0.999
             var value = zoom >= 0.995 ? 1.0 : Math.Round(zoom, 3);
-            if (!force && Math.Abs(value - _lastUiScale) < 0.0005) return;
-            _lastUiScale = value;
+
+            var send = WindowLayout.DecideUiScaleSend(widthPx, heightPx,
+                web.CoreWebView2 is not null, force, value, _lastUiScale);
+            if (send.Pending)
+            {
+                _pageScalePending = true;
+                return;
+            }
+            if (!send.Send) return;
+
             var json = JsonSerializer.Serialize(new { type = "ui-scale", value });
-            web.CoreWebView2?.PostWebMessageAsJson(json);
+            web.CoreWebView2!.PostWebMessageAsJson(json);
+            _lastUiScale = value;
+            _pageScalePending = false;
+            _scaleForNormalWindow = !IsZoomed(hwnd) && !IsIconic(hwnd);
         }
         catch (Exception ex)
         {

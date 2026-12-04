@@ -1000,6 +1000,46 @@ internal static class Program
               WindowLayout.Decide(small, 400, 300, false, false, false, true)
               == new WindowLayout.Fit(true, true, true),
               "夹取时没有居中");
+
+        // 倍率推送：客户区退化 / 页面未就绪只记账，同值不重复推
+        Check("最小化（客户区 0×0）：不推倍率，记待发",
+              WindowLayout.DecideUiScaleSend(0, 0, true, true, 0, -1)
+              == new WindowLayout.UiScaleSend(false, true),
+              "退化客户区仍会发出 0 倍率");
+        Check("页面未就绪：不推倍率，记待发（装载完成前推送必丢）",
+              WindowLayout.DecideUiScaleSend(986, 694, false, true, 0.538, -1)
+              == new WindowLayout.UiScaleSend(false, true),
+              "页面未就绪时仍记为已发送，之后同值会被去重吞掉");
+        Check("同值且非强制：不推、也不记待发（同屏拉大后的倍率保持不变）",
+              WindowLayout.DecideUiScaleSend(986, 694, true, false, 0.538, 0.538)
+              == new WindowLayout.UiScaleSend(false, false),
+              "同值被重复推送");
+        Check("同值但强制：仍要推（页面每次装载都要收到一次）",
+              WindowLayout.DecideUiScaleSend(986, 694, true, true, 0.538, 0.538)
+              == new WindowLayout.UiScaleSend(true, false),
+              "强制补推被同值判断吞掉");
+        Check("值变了且页面就绪：推",
+              WindowLayout.DecideUiScaleSend(986, 694, true, false, 0.681, 0.538)
+              == new WindowLayout.UiScaleSend(true, false),
+              "换屏后的新倍率没有推出去");
+
+        // 回到普通窗口：同屏还原沿用现有倍率，只有「页面没拿到」或「上次按最大化几何算」才重推
+        Check("同屏还原（页面已有普通窗口的倍率）：只补算，不重推",
+              WindowLayout.OnReturnToNormal(true, false, true)
+              == new WindowLayout.Resume(true, false),
+              "同屏还原重推了倍率，把用户手动拉大后的字号放大了");
+        Check("页面从未拿到倍率（装载时窗口不可用）：补算并强制重推",
+              WindowLayout.OnReturnToNormal(true, true, true)
+              == new WindowLayout.Resume(true, true),
+              "页面首次就绪的补发没有发生，界面会一直按 1.0 绘制");
+        Check("上次推的是最大化几何：还原时补算并强制重推",
+              WindowLayout.OnReturnToNormal(true, false, false)
+              == new WindowLayout.Resume(true, true),
+              "最大化期间的倍率留到了普通窗口上");
+        Check("没离开过普通形态：什么都不做",
+              WindowLayout.OnReturnToNormal(false, false, true)
+              == new WindowLayout.Resume(false, false),
+              "普通窗口的尺寸变化被当成了还原");
     }
 
     /// <summary>DIP→物理像素：与 WindowLayout 内部同一口径（四舍五入）。</summary>
