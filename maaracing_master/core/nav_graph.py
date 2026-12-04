@@ -579,6 +579,95 @@ class ProbeAction(CustomAction):
         return True
 
 
+def _resolve_frame_size(graph) -> tuple[int, int] | None:
+    """取有效帧尺寸 (W, H)；未缓存时补取一帧，不可用或非二元组返回 None。"""
+    size = graph.frame_size()
+    if not (isinstance(size, tuple) and len(size) == 2):
+        return None
+    w, h = size
+    if not (isinstance(w, (int, float)) and isinstance(h, (int, float))):
+        return None
+    if w <= 0 or h <= 0:
+        # v4 识别走 argv.image（注入帧），从不触 graph.frame()，_last_frame
+        # 无更新方——这里补取一帧只为尺寸（WGC 缓存同源同尺寸，归一化不偏移）。
+        graph.frame()
+        size = graph.frame_size()
+        if not (isinstance(size, tuple) and len(size) == 2):
+            return None
+        w, h = size
+    if not (isinstance(w, (int, float)) and isinstance(h, (int, float))) or w <= 0 or h <= 0:
+        return None
+    return int(w), int(h)
+
+
+def _dispatch_click(
+    graph,
+    node_name: str,
+    cx: float,
+    cy: float,
+    box_norm: tuple[float, float] | None,
+    *,
+    timeout_s: float,
+    frame_size: tuple[int, int] | None,
+) -> bool:
+    """统一发布点击意图、派发 Clicker 并归类失败原因（ClickAction 与 InputAction 共用）。"""
+    if frame_size is not None:
+        w, h = frame_size
+        graph._publish_intent(node_name, cx * w, cy * h, "pending")
+    graph.last_click_sent = True
+    ok = graph.click(cx, cy, box_norm, timeout_s=timeout_s)
+    if frame_size is not None:
+        w, h = frame_size
+        graph._publish_intent(node_name, cx * w, cy * h, "ok" if ok else "failed")
+    if not ok:
+        reason = graph.last_click_error
+        if reason == "gamepad_unbound":
+            # 模式是 gamepad 却拿不到绑定：点击通路整体不可用，重试没有意义。
+            graph.report_fatal("手柄未绑定而点击方式为 gamepad")
+        # 模板逐字保留（日志归属机检锁定了这句），原因单独一行便于定位。
+        graph._log(f"[跳转图] 节点「{node_name}」点击未到位", "WARNING")
+        if reason:
+            graph._log(f"[跳转图] 节点「{node_name}」点击失败原因: {reason}", "DEBUG")
+    return ok
+
+
+def _extract_reco_box(raw_box) -> tuple[float, float, float, float] | None:
+    """从 MaaFW Rect / 4 元序列解出 (x, y, w, h)；测试未桩 box 时返回 None。"""
+    try:
+        rx, ry, rw, rh = raw_box
+    except (TypeError, ValueError):
+        return None
+    vals = (rx, ry, rw, rh)
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in vals):
+        return None
+    return vals
+
+
+def _check_reco_box(
+    graph, argv, *, allow_inverse: bool = False,
+) -> tuple[bool, tuple[float, float, float, float] | None]:
+    """校验识别命中框非空；回调异常时 MaaFW 会带着零面积框 (0,0,0,0) 进动作。
+
+    allow_inverse=True 时允许故意反相命中（`reco_detail.hit is False` 且零框），
+    其余情况遇到零面积框一律拒绝点击并记 ERROR，避免盲点。
+    """
+    box = _extract_reco_box(getattr(argv, "box", None))
+    if box is None:
+        return True, None
+    rx, ry, rw, rh = box
+    if rw <= 0 or rh <= 0:
+        if allow_inverse and getattr(getattr(argv, "reco_detail", None), "hit", None) is False:
+            return True, box
+        # 零面积框不是合法识别结果（匹配引擎保证 w/h ≥4），只可能是识别链
+        # 断裂（如回调异常时框架仍走动作、rect 保持初值）。此时点击会盲落
+        # 错位或无依据的屏幕位置——拒绝执行，节点走 on_error，故障留在日志里。
+        graph._log(
+            f"[v4] 「{argv.node_name}」识别框为空 (rect=({rx},{ry},{rw},{rh}))，"
+            "拒绝点击——请排查识别链路", "ERROR")
+        return False, None
+    return True, box
+
+
 class ClickAction(CustomAction):
     """动作桥：识别框中心 → Clicker 点击（前台鼠标 / 后台手柄导航+A / 意图）。
 
@@ -604,48 +693,26 @@ class ClickAction(CustomAction):
 
     def run(self, context, argv):
         p = _parse(argv.custom_action_param)
-        rx, ry, rw, rh = argv.box  # MaaFW rect 契约 (x, y, w, h)
-        if rw <= 0 or rh <= 0:
-            # 零面积框不是合法识别结果（匹配引擎保证 w/h ≥4），只可能是识别链
-            # 断裂（如回调异常时框架仍走动作、rect 保持初值）。此时点击会盲落
-            # 屏幕左上角——拒绝执行，节点走 on_error，故障留在日志里。
-            self._graph._log(f"[v4] 「{argv.node_name}」识别框为空 (rect=({rx},{ry},{rw},{rh}))，"
-                             "拒绝点击——请排查识别链路", "ERROR")
+        ok_box, box = _check_reco_box(self._graph, argv)
+        if not ok_box or box is None:
             return False
-        W, H = self._graph.frame_size()
-        if W <= 0 or H <= 0:
-            # v4 识别走 argv.image（注入帧），从不触 graph.frame()，_last_frame
-            # 无更新方——这里补取一帧只为尺寸（WGC 缓存同源同尺寸，归一化不偏移）。
-            self._graph.frame()
-            W, H = self._graph.frame_size()
-        if W <= 0 or H <= 0:
+        rx, ry, rw, rh = box  # MaaFW rect 契约 (x, y, w, h)
+        size = _resolve_frame_size(self._graph)
+        if size is None:
             # 拿不到帧尺寸 = 截图链路已经不工作了，不是「这一帧没认出来」。
             self._graph.report_fatal("取不到截图帧尺寸，采集链路中断")
             return False
+        W, H = size
         cx, cy = (rx + rw / 2) / W, (ry + rh / 2) / H
         box_norm = (rw / W, rh / H)
-        self._graph._publish_intent(argv.node_name, rx + rw / 2, ry + rh / 2,
-                                    "pending")
         self._graph._log(f"[v4] 「{argv.node_name}」点击 rect=({rx},{ry},{rw},{rh}) "
                          f"帧 {W}x{H} 归一化=({cx:.3f},{cy:.3f})", "DEBUG")
-
-        self._graph.last_click_sent = True
-        ok = self._graph.click(
-            cx, cy, box_norm,
+        ok = _dispatch_click(
+            self._graph, argv.node_name, cx, cy, box_norm,
             timeout_s=float(p.get("timeout_s", 20.0)),
+            frame_size=size,
         )
-        self._graph._publish_intent(argv.node_name, rx + rw / 2, ry + rh / 2,
-                                    "ok" if ok else "failed")
         self._graph.last_click_landed = self._wait_after_click(p, argv.node_name)
-        if not ok:
-            reason = self._graph.last_click_error
-            if reason == "gamepad_unbound":
-                # 模式是 gamepad 却拿不到绑定：点击通路整体不可用，重试没有意义。
-                self._graph.report_fatal("手柄未绑定而点击方式为 gamepad")
-            # 模板逐字保留（日志归属机检锁定了这句），原因单独一行便于定位。
-            self._graph._log(f"[跳转图] 节点「{argv.node_name}」点击未到位", "WARNING")
-            if reason:
-                self._graph._log(f"[跳转图] 节点「{argv.node_name}」点击失败原因: {reason}", "DEBUG")
         return ok
 
     def _wait_after_click(self, p: dict, node_name: str) -> bool | None:
@@ -765,10 +832,11 @@ class InputAction(CustomAction):
             self._graph._log(f"[v4] 「{argv.node_name}」MaaRM_Input 参数非法：point 与 "
                              f"button 必须且只能给一个（收到 {p!r}）", "ERROR")
             return False
-        ok = (self._run_point(argv, point, p) if point is not None
-              else self._run_button(argv, button, p))
+        return (self._run_point(argv, point, p) if point is not None
+                else self._run_button(argv, button, p))
+
+    def _sleep_after(self, p: dict) -> None:
         self._graph.ctx.lifecycle.sleep(float(p.get("wait_after_ms", 800)) / 1000.0)
-        return ok
 
     def _run_point(self, argv, point, p) -> bool:
         try:
@@ -781,9 +849,17 @@ class InputAction(CustomAction):
             self._graph._log(f"[v4] 「{argv.node_name}」point 越界 {point!r}（口径 0..1）",
                              "ERROR")
             return False
+        ok_box, _box = _check_reco_box(self._graph, argv, allow_inverse=True)
+        if not ok_box:
+            return False
         self._graph._log(f"[v4] 「{argv.node_name}」固定坐标点击 ({cx:.3f},{cy:.3f})", "DEBUG")
-        return self._graph.click(cx, cy, None,
-                                 timeout_s=float(p.get("timeout_s", 20.0)))
+        ok = _dispatch_click(
+            self._graph, argv.node_name, cx, cy, None,
+            timeout_s=float(p.get("timeout_s", 20.0)),
+            frame_size=_resolve_frame_size(self._graph),
+        )
+        self._sleep_after(p)
+        return ok
 
     def _run_button(self, argv, button, p) -> bool:
         key = button.upper() if isinstance(button, str) else ""
@@ -804,6 +880,7 @@ class InputAction(CustomAction):
         if not ok:
             self._graph._log(f"[v4] 「{argv.node_name}」按 {key} 未执行（手柄未绑定或仅 "
                              "gamepad 模式可用）", "WARNING")
+        self._sleep_after(p)
         return ok
 
 

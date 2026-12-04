@@ -226,6 +226,23 @@ def test_login_click_has_no_gamepad_override():
 
 
 @pytest.mark.skipif(not PIPELINE.is_file(), reason="启动链真源不存在")
+def test_reward_popup_continue_clicks_bottom_zone():
+    """奖励结算页认「奖励」标题后点底部「点击屏幕继续」区，不点标题框中心。"""
+    graph, _ = _graph()
+    node = graph["startup.popup.continue"]
+    assert node["recognition"]["param"]["custom_recognition_param"]["templates"] == [
+        "common_popup_reward_title.png"
+    ]
+    action = node["action"]["param"]
+    assert action["custom_action"] == "MaaRM_Input"
+    x, y = action["custom_action_param"]["point"]
+    assert 0.45 <= x <= 0.55 and 0.91 <= y <= 0.96, f"落点不在底部继续提示带: {x}, {y}"
+    # 其余依赖命中框的弹窗节点保持 MaaRM_Click（正常路径回归）
+    assert graph["startup.popup.claim_daily"]["action"]["param"]["custom_action"] == "MaaRM_Click"
+    assert graph["startup.popup.close_x"]["action"]["param"]["custom_action"] == "MaaRM_Click"
+
+
+@pytest.mark.skipif(not PIPELINE.is_file(), reason="启动链真源不存在")
 def test_pipeline_is_valid_json_object():
     data = json.loads(PIPELINE.read_text(encoding="utf-8"))
     assert isinstance(data, dict) and data

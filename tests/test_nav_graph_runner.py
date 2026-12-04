@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import json
 import math
+import subprocess
+import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -225,6 +228,165 @@ def test_input_action_point_goes_through_click_with_no_box(pure_maa):
     assert act.run(None, argv) is True
     assert graph.click.call_args[0] == (0.0, 0.0, None)
     assert graph.click.call_args[1] == {"timeout_s": 20.0}
+    assert graph.last_click_sent is True
+
+
+def test_input_action_point_publishes_intent_and_warns_on_failure(pure_maa):
+    """固定坐标点击与框点击共用意图发布与失败日志：Studio 准星落在真实点位，失败不静默。"""
+    graph = MagicMock()
+    graph.frame_size.return_value = (1280, 720)
+    graph.click.return_value = True
+    act = ng.InputAction(graph)
+    argv = MagicMock()
+    argv.node_name = "motorcade.奖励弹窗"
+    argv.custom_action_param = json.dumps({"point": [0.5, 0.94], "wait_after_ms": 0})
+    assert act.run(None, argv) is True
+    assert graph._publish_intent.call_args_list[0][0] == (
+        "motorcade.奖励弹窗", 640.0, pytest.approx(0.94 * 720), "pending"
+    )
+    assert graph._publish_intent.call_args_list[1][0] == (
+        "motorcade.奖励弹窗", 640.0, pytest.approx(0.94 * 720), "ok"
+    )
+
+    graph.reset_mock()
+    graph.frame_size.return_value = (1280, 720)
+    graph.click.return_value = False
+    graph.last_click_error = "not_foreground"
+    assert act.run(None, argv) is False
+    assert graph._publish_intent.call_args_list[1][0][-1] == "failed"
+    assert any("点击未到位" in str(c) for c in graph._log.call_args_list)
+
+
+def test_input_action_point_rejects_zero_box_unless_inverse(pure_maa):
+    """识别回调异常时 MaaFW 仍以零面积框进动作；固定坐标点击必须同 ClickAction 拒点。"""
+    from maa.define import Rect
+
+    graph = MagicMock()
+    graph.frame_size.return_value = (1280, 720)
+    graph.click.return_value = True
+    act = ng.InputAction(graph)
+
+    for bad_box in ((0, 0, 0, 0), Rect(0, 0, 0, 0)):
+        graph.reset_mock()
+        graph.frame_size.return_value = (1280, 720)
+        argv = MagicMock()
+        argv.node_name = "motorcade.奖励弹窗"
+        argv.custom_action_param = json.dumps({"point": [0.5, 0.94], "wait_after_ms": 1500})
+        argv.box = bad_box
+        argv.reco_detail = SimpleNamespace(hit=True)
+        assert act.run(None, argv) is False
+        graph.click.assert_not_called()
+        graph.ctx.lifecycle.sleep.assert_not_called()
+        assert any("识别框为空" in str(c) for c in graph._log.call_args_list)
+
+    # 正常命中（非空框）与故意反相命中（inverse=True -> hit=False）放行点击
+    for ok_box, hit in ((Rect(595, 191, 89, 46), True), (Rect(0, 0, 0, 0), False)):
+        graph.reset_mock()
+        graph.frame_size.return_value = (1280, 720)
+        graph.click.return_value = True
+        argv = MagicMock()
+        argv.node_name = "motorcade.奖励弹窗"
+        argv.custom_action_param = json.dumps({"point": [0.5, 0.94], "wait_after_ms": 0})
+        argv.box = ok_box
+        argv.reco_detail = SimpleNamespace(hit=hit)
+        assert act.run(None, argv) is True
+        assert graph.click.call_args[0] == (0.5, 0.94, None)
+
+
+def test_reward_nodes_reject_click_when_template_callback_crashes():
+    """真实 MaaFW 回归：模板识别回调抛异常时，两处奖励弹窗节点不得盲点底部。
+
+    独立子进程构造原生句柄，避免把 Maa C 句柄析构带进主 pytest 进程。
+    """
+    repo = Path(__file__).resolve().parents[1]
+    script = """
+import json
+from pathlib import Path
+from unittest.mock import MagicMock
+import cv2
+from maaracing_master.core import nav_graph as ng
+
+for img_path, entry, add_motorcade in (
+    ("tests/fixtures/claim_popup_0609.png", "startup.popup.continue", False),
+    ("tests/fixtures/reward_popup_1128_grid.png", "motorcade.奖励弹窗", True),
+):
+    bgr = cv2.imread(img_path)
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    ctx = MagicMock()
+    ctx.lifecycle.running = True
+    ctx.lifecycle.sleep.return_value = True
+    ctx.click_mode = "real"
+    ctx.intent_mode = False
+    ctx.debug = None
+    ctx.capture.frame_with_age.return_value = (rgb, 1, 0.0, 0.0)
+    ctx.capture.screenshot.return_value = bgr
+    ctx.bind_tasker = lambda tasker, resource: tasker.bind(resource, ng.WgcapController(ctx.capture))
+    g = ng.NavGraph(ctx)
+    if add_motorcade:
+        g.add_plugin(
+            Path("maaracing_master/plugins/motorcade/resources/pipeline"),
+            Path("maaracing_master/plugins/motorcade/resources/image"),
+        )
+    g.add_plugin(
+        Path("maaracing_master/core/resources/startup/pipeline.json"),
+        Path("maaracing_master/core/resources/startup/image"),
+    )
+    assert g.load()
+    clicks = []
+    logs = []
+    orig_log = g._log
+    g._log = lambda msg, level="INFO": (logs.append((level, msg)), orig_log(msg, level))[1]
+
+    def _record_click(cx, cy, box, timeout_s=20.0):
+        clicks.append((cx, cy, box))
+        return True
+    g.click = _record_click
+
+    # 正常命中场景：识别「奖励」标题并点击底部
+    job_ok = g._tasker.post_task(
+        entry,
+        pipeline_override={entry: {"next": [], "on_error": []}},
+    ).wait()
+    assert job_ok.succeeded, f"{entry} 正常命中未完成"
+    assert clicks == [(0.5, 0.94, None)]
+
+    # 识别回调抛异常场景：MaaFW 带零框进动作，必须拒点并判失败
+    clicks.clear()
+    logs.clear()
+    crash_calls = []
+
+    class _CrashReco(ng.CustomRecognition):
+        def analyze(self, context, argv):
+            crash_calls.append(argv.node_name)
+            raise RuntimeError("boom")
+
+    crash_reco = _CrashReco()
+    assert g._resource.unregister_custom_recognition(ng.RECOGNIZER_NAME)
+    assert g._resource.register_custom_recognition(ng.RECOGNIZER_NAME, crash_reco)
+    job_fail = g._tasker.post_task(
+        entry,
+        pipeline_override={entry: {"next": [], "on_error": []}},
+    ).wait()
+    assert crash_calls and all(n == entry for n in crash_calls), (
+        f"{entry} 异常识别回调未实际执行: {crash_calls}"
+    )
+    assert clicks == [], f"{entry} 识别异常时仍触发了点击: {clicks}"
+    assert any(lvl == "ERROR" and "识别框为空" in msg for lvl, msg in logs), (
+        f"{entry} 未触发零面积框守卫: {logs}"
+    )
+    assert not job_fail.succeeded, f"{entry} 识别异常时不应判任务成功"
+    assert g.shutdown() is True
+"""
+    proc = subprocess.run(
+        [sys.executable, "-X", "utf8", "-c", script],
+        cwd=str(repo),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+    )
+    assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
 
 
 def test_input_action_requires_exactly_one_of_point_and_button(pure_maa):
