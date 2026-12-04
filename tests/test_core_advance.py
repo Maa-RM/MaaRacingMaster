@@ -113,6 +113,23 @@ def test_same_rank_different_text_abstains():
     assert sorted(ambiguous) == ["领取奖励", "领取礼包"]
 
 
+def test_team_invite_popup_is_never_advanced():
+    """组队邀请弹窗不得被推进器点中。
+
+    回归锁（2026-12-04 真机）：按钮副文案「稍后进入房间」含白名单词「进入」，
+    被推进器点中，实际落在「接受」上——陌生人邀请变成了实际入队。
+    """
+    popup = [
+        _block("邀请参加", (0.38, 0.49, 0.47, 0.53)),
+        _block("拒绝", (0.33, 0.55, 0.41, 0.60)),
+        _block("接受", (0.46, 0.55, 0.54, 0.60)),
+        _block("稍后进入房间", (0.46, 0.60, 0.55, 0.63)),
+        _block("加入", (0.59, 0.55, 0.66, 0.60)),
+    ]
+    assert _pick(popup) is None
+    assert _pick([_block("稍后进入房间", (0.46, 0.60, 0.55, 0.63))]) is None
+
+
 def test_blocklist_covers_high_risk_button_texts():
     """词表覆盖回归：高风险按钮文案来自游戏本地化表，不许靠人记着补词。
 

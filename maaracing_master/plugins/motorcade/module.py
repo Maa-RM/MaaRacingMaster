@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 from maaracing_master.core.base import ActivityContext, ActivityModule
+from maaracing_master.core.hall_return import return_to_hall
 from maaracing_master.core.logger import logger
 from maaracing_master.core.nav_graph import CORE_RES_DIR, NavGraph
 
@@ -21,6 +22,10 @@ from .shop import load_scan_params
 # 单轮收菜总时限（秒，兜底墙钟）：全流程 = 清场 + 三槽收取 + 一键派遣 + ≤12 位
 # 造访候选的逐个判换，典型 2~3 分钟；取十分钟量级给弹窗插队留余量。
 RUN_DEADLINE_S = 900.0
+
+# 收菜出口：地图主界面标题在位即判任务走完，停在地图交给商店段（不再先退大厅再进图）。
+# 关着自动购买时，退回大厅由本模块调用 core 的退路完成，图本身不再点返回。
+_MAP_EXIT = "motorcade.__exit.经营地图"
 
 # 商店购买范围 → 任务卡摘要文案（值域与 resources/calibration/shop_scan.json 的 scope 段一致）
 _SCOPE_LABELS = {"epic": "只史诗", "epic_high": "史诗+高级", "all": "全品质"}
@@ -202,12 +207,28 @@ class MotorcadeModule(ActivityModule):
             if not graph.load():
                 self._tlog("[车队经营] 导航图加载失败，模块终止", "ERROR")
                 return False
-            ok = graph.run("motorcade.boot", reached="startup.anchor.hall_race",
+            ok = graph.run("motorcade.boot", reached=_MAP_EXIT,
+                           terminals={"startup.anchor.hall_race": "hall_fallback"},
                            deadline_s=RUN_DEADLINE_S)
-            if ok:
-                self._tlog("[车队经营] 收菜完成：已回到大厅")
-            else:
+            at_map = ok
+            if not ok and graph.last_outcome == "hall_fallback":
+                # 出口没认到、图按老路经「点返回」退回了大厅：任务走完了，按完成
+                # 处理，但如实记降级——这一步没停在预期位置，商店段会走大厅入口。
+                self._tlog("[车队经营] 地图出口未认到，已按原路退回大厅", "WARNING")
+                ok = True
+                at_map = False
+            if not ok:
                 self._tlog(f"[车队经营] 收菜未完成（{graph.last_outcome}）", "ERROR")
+            elif at_map and not self._auto_buy_parts:
+                # 收菜停在地图主界面；关着自动购买时，退回大厅是本模块的收尾责任。
+                if return_to_hall(graph, shop_flow.HALL_ANCHOR):
+                    self._tlog("[车队经营] 收菜完成：已回到大厅")
+                else:
+                    self._tlog("[车队经营] 收菜完成，但退回大厅未确认", "WARNING")
+            elif at_map:
+                self._tlog("[车队经营] 收菜完成：任务已走完，停在地图交给商店段")
+            else:
+                self._tlog("[车队经营] 收菜完成：已退回大厅")
         finally:
             self._end_grp()
         if not ok:

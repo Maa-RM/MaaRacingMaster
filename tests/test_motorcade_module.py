@@ -56,10 +56,15 @@ class _FakeGraph:
         self.load_called = True
         return True
 
-    def run(self, entry, reached=None, *, deadline_s=None, save=None) -> bool:
+    def run(self, entry, reached=None, *, deadline_s=None, save=None,
+            terminals=None, stall_s=None) -> bool:
         self.run_args = (entry, reached, deadline_s)
+        self.terminals = terminals
         self.last_outcome = self.outcome
         return self.run_result
+
+    def probe(self, node):
+        return "hit"    # 退路判大厅：桩一律当「已在大厅」，不点任何控件
 
     def request_stop(self) -> None:
         self.stop_called = True
@@ -89,7 +94,7 @@ def test_start_reached_returns_true(env):
     mod = m.MotorcadeModule(ctx)
     assert mod.start() is True
     g = graphs[0]
-    assert g.run_args == ("motorcade.boot", "startup.anchor.hall_race", m.RUN_DEADLINE_S)
+    assert g.run_args == ("motorcade.boot", "motorcade.__exit.经营地图", m.RUN_DEADLINE_S)
     assert mod.current_stage is None        # finally 收尾清阶段
     # 装配两份真源：插件图 + 启动链（大厅锚点引用源）
     assert len(g.plugins) == 2
@@ -246,6 +251,58 @@ def test_shop_phase_runs_only_after_collection_returns_to_hall(env, monkeypatch)
     assert graphs[-1].run_args[0] == "motorcade.boot"
 
 
+def test_collection_stops_at_map_and_closes_to_hall_itself(env, monkeypatch):
+    """关商店时收菜停在地图，退回大厅由模块完成（图的正常出口不再点返回）。"""
+    ctx, graphs = env
+    calls = []
+    monkeypatch.setattr(m, "return_to_hall",
+                        lambda graph, anchor: calls.append(anchor) or True)
+    mod = m.MotorcadeModule(ctx)
+    assert mod.start() is True
+    assert calls == [m.shop_flow.HALL_ANCHOR]
+    assert graphs[-1].run_args[1] == m._MAP_EXIT
+
+
+def test_map_exit_miss_falls_back_to_hall_without_failing(env, monkeypatch):
+    """地图出口没认到、图按老路退回大厅时，收菜按完成处理，不把整轮判失败。"""
+    ctx, graphs = env
+    original = _FakeGraph.run
+
+    def _run(self, entry, reached=None, **kwargs):
+        if kwargs.get("terminals"):
+            self.run_args = (entry, reached, kwargs.get("deadline_s"))
+            self.last_outcome = "hall_fallback"
+            return False
+        return original(self, entry, reached, **kwargs)
+
+    monkeypatch.setattr(_FakeGraph, "run", _run)
+    mod = m.MotorcadeModule(ctx)
+    assert mod.start() is True
+
+
+def test_collection_hands_over_at_map_without_closing_when_shop_on(env, monkeypatch):
+    """开商店时模块不提前退回大厅——买完由商店段自己退。"""
+    ctx, graphs = env
+    calls = []
+    monkeypatch.setattr(m, "return_to_hall",
+                        lambda graph, anchor: calls.append(anchor) or True)
+    monkeypatch.setattr(m, "load_scan_params", lambda: {}, raising=False)
+
+    class _Buyer:
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        def run(self) -> bool:
+            return True
+
+    monkeypatch.setattr(m.shop_flow, "ShopBuyer", _Buyer)
+    mod = m.MotorcadeModule(ctx)
+    mod.set_module_config({"auto_buy_parts": True})
+    assert mod.start() is True
+    assert calls == []
+    assert graphs[-1].run_args[1] == m._MAP_EXIT
+
+
 def test_shop_phase_does_not_mask_user_stop(env, monkeypatch):
     """商店段遇用户停止必须让 start 返回 False——不能当成「降级成功」。"""
     ctx, _ = env
@@ -278,6 +335,24 @@ def test_shop_phase_failure_keeps_collection_result(env, monkeypatch):
     mod = m.MotorcadeModule(ctx)
     mod.set_module_config({"auto_buy_parts": True})
     assert mod.start() is True
+
+
+def test_collection_exits_at_map_after_all_tasks():
+    """收菜任务走完后必须就地交棒，不能还挂着「点返回」。
+
+    回归锁（2026-12-04 真机两次）：下一节点只执行第一个命中的，完赛探针一旦命中
+    就带走整个分支——它 next 里排着「点返回」时，新出口永远轮不到，收菜照样退回
+    大厅。出口必须挂在完赛探针（赛事全绿、派遣无需再做）之后。
+    """
+    import json
+
+    from maaracing_master.plugins.motorcade import RES_DIR
+
+    graph = json.loads(
+        (RES_DIR / "pipeline" / "motorcade.json").read_text(encoding="utf-8"))
+    assert graph["motorcade.完赛探针"]["next"] == [
+        "motorcade.金pin门", "motorcade.__exit.经营地图"]
+    assert "motorcade.__exit.经营地图" not in graph["motorcade.地图门"]["next"]
 
 
 def test_cover_points_to_a_file_in_its_own_resources():

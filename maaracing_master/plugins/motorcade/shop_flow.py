@@ -43,13 +43,14 @@ NODE_REWARD = "motorcade._shop.奖励"
 
 # 时限（秒）与轮次：这些是节奏旋钮，不是屏幕事实
 ENTRY_HALL_S = 25.0
+MAP_PROBE_S = 1.0
 ENTRY_SHOP_S = 40.0
 SHOP_DEADLINE_S = 300.0
 CLICK_S = 5.0
 NODE_SHORT_S = 4.0
 DIALOG_WAIT_S = 8.0
 OUTCOME_WAIT_S = 8.0
-RECONCILE_WAIT_S = 3.0
+RECONCILE_WAIT_S = 0.8
 FRAME_AGE_MAX_MS = 400.0
 MAX_PURCHASES = 12
 MAX_RESCAN = 1
@@ -107,15 +108,19 @@ class ShopBuyer:
         return bool(getattr(self._ctx.lifecycle, "running", True))
 
     def _enter(self) -> bool:
-        """大厅 → 经营地图 → 交易中心 → 经营商店。任一步不到即放弃本段。
+        """经营地图 → 交易中心 → 经营商店。任一步不到即放弃本段。
+
+        收菜段现在停在地图主界面交棒，所以先探测「交易中心」铭牌：命中就直接往
+        交易中心走，不再从大厅重新进图；探不到才回退到原来的大厅入口。
 
         全部走 `_module_driven` 单发节点：图里带 next 的节点会把流程带进收菜轮询表，
         所以这里一步一点一确认，超时由本文件兜。
         """
-        if not (self._graph.run(NODE_OPEN_HALL, deadline_s=ENTRY_HALL_S)
-                and self._wait_probe(NODE_CONFIRM_MAP, ENTRY_HALL_S)):
-            self._log("[商店] 未能进入经营地图，跳过商店段", "WARNING")
-            return False
+        if not self._wait_probe(NODE_MARKET, MAP_PROBE_S):
+            if not (self._graph.run(NODE_OPEN_HALL, deadline_s=ENTRY_HALL_S)
+                    and self._wait_probe(NODE_CONFIRM_MAP, ENTRY_HALL_S)):
+                self._log("[商店] 未能进入经营地图，跳过商店段", "WARNING")
+                return False
         for attempt in range(2):
             if not self._running():
                 return False
@@ -313,10 +318,14 @@ class ShopBuyer:
         self._graph.run(NODE_BACK, deadline_s=NODE_SHORT_S)
 
     def _reconcile(self, before: shop.Selection) -> None:
-        """买后对账：先确认两帧读数覆盖可比，再比全表剩余总量。"""
+        """买后对账：先确认两帧读数覆盖可比，再比全表剩余总量。
+
+        可比性只看格子数：买掉一张后它那条限购行会消失（实测 8→7→6），
+        把限购行数也当可比性依据会让每次对账都判「不可比」，白等一轮。
+        """
         self._sleep(RECONCILE_WAIT_S)
         after = self._scan()
-        if after is None or before.cells != after.cells or before.limit_rows != after.limit_rows:
+        if after is None or before.cells != after.cells:
             self._log("[商店] 购买结果未核实（两次扫卡的读数覆盖不可比），继续", "WARNING")
             return
         if before.remaining_total is None or after.remaining_total is None:

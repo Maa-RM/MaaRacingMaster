@@ -6,12 +6,12 @@
 
 ## 模块形态
 
-单 dwell 收敛图 + 薄壳宿主，外加可选的第二段「商店购买」：
+单 dwell 收敛图 + 薄壳宿主，收菜就地停在地图交棒给可选的第二段「商店购买」：
 
-- `module.py`：装配插件图与启动链 bundle（`startup.anchor.hall_race` 是 `motorcade.点返回` 的终点，按引用取自启动链）→ 单次 `run("motorcade.boot", reached="startup.anchor.hall_race", deadline_s=900)`；收菜回到大厅后**仅当配置开关 `auto_buy_parts` 为真**才跑商店段（`shop_flow.ShopBuyer`），商店段故障只降级为 WARNING，用户停止仍如实返回 `False`；`stop` 双通道（lifecycle + graph.request_stop），`cleanup` 销毁框架。
+- `module.py`：装配插件图与启动链 bundle（`startup.anchor.hall_race` 是 `motorcade.点返回` 的终点，按引用取自启动链）→ 单次 `run("motorcade.boot", reached="motorcade.__exit.经营地图", deadline_s=900)`。收菜正常出口是地图主界面的 `__exit`（认顶部标题，挂在「完赛探针 → 金pin门」之后——赛事全绿、人才也处理完才是任务走完），**不再先退大厅再进图**：开关开时直接交给商店段（`shop_flow.ShopBuyer`，买完自己退大厅），关时由本模块调 `return_to_hall` 退大厅。商店段故障只降级为 WARNING，用户停止仍如实返回 `False`；`stop` 双通道（lifecycle + graph.request_stop），`cleanup` 销毁框架。
 - 配置面（`CONFIG_UI` v2）：`auto_buy_parts`（开关，默认关）与 `buy_scope`（只史诗 / 史诗+高级 / 全品质，`visible_if` 开关）；摘要只在开关打开时给「配件购买：<范围>」。开关关着时全链路与改造前逐字一致。
 - `resources/pipeline/motorcade.json`：节点清单以该文件为真源（数量不抄进文档）。boot 每 ~600ms 按序轮询；**页面门**（地图门 / 造访门 / 替换门，均 DoNothing 路由器）把动作按屏分组，防面板态串屏误命中（面板上槽位白块可达 1592~2842px，裸窗口全过 400 阈值）。
-- 商店段节点统一是 `_module_driven` 单发节点（`motorcade._shop.*`，`_anchor_only` 无路由），由 `shop_flow.py` 一步一步驱动；`点经营` 另有单发版 `motorcade._shop.点经营`——原节点带 next 通往收菜链，直接跑会跑进 boot 轮询表。
+- 商店段节点统一是 `_module_driven` 单发节点（`motorcade._shop.*`，`_anchor_only` 无路由），由 `shop_flow.py` 一步一步驱动；`点经营` 另有单发版 `motorcade._shop.点经营`——原节点带 next 通往收菜链，直接跑会跑进 boot 轮询表。入口先探测「交易中心」铭牌：命中说明收菜已就地交棒、人在地图，直接往交易中心走；探不到才回退大厅入口。
 - 扫卡识别与过滤在 `shop.py`（纯函数，吃一帧 + 文字块）；屏幕事实（货架区、边缘阈值、卡宽卡距、关键词、弹窗四块 ROI）在 `resources/calibration/shop_scan.json`，加载时自检坐标与必需字段。
 
 ## 六层动作（boot.next 优先级即步序）

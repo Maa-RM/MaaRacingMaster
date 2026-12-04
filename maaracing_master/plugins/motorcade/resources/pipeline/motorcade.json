@@ -15,6 +15,7 @@
         },
         "next": [
             "motorcade.奖励弹窗",
+            "motorcade.邀请弹窗",
             "motorcade.驱赶弹窗",
             "motorcade.点关闭弹窗",
             "motorcade.地图门",
@@ -71,6 +72,47 @@
         "pre_delay": 0,
         "post_delay": 0,
         "timeout": 3000,
+        "rate_limit": 0
+    },
+    "motorcade.邀请弹窗": {
+        "attach": {
+            "_label": "清场层：陌生人的组队邀请（按钮为拒绝/接受/加入）。只点「拒绝」——推进器曾把按钮副文案「稍后进入房间」当推进词，实际点中「接受」把玩家拉进队伍"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": [
+                        "拒绝"
+                    ],
+                    "roi": [
+                        0.325,
+                        0.54,
+                        0.42,
+                        0.61
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {
+                    "wait_after_ms": 1200
+                }
+            }
+        },
+        "next": [
+            "motorcade.boot"
+        ],
+        "on_error": [
+            "motorcade.boot"
+        ],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2500,
         "rate_limit": 0
     },
     "motorcade.驱赶弹窗": {
@@ -194,6 +236,37 @@
         "on_error": [
             "motorcade.boot"
         ],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 1500,
+        "rate_limit": 0
+    },
+    "motorcade.__exit.经营地图": {
+        "attach": {
+            "_end": true,
+            "_label": "收菜出口（就地）：地图主界面标题在位即判任务全部走完。留在地图交给商店段；关着自动购买时由模块自己退回大厅——不再先退大厅再进图"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": [
+                        "车队经营"
+                    ],
+                    "roi": [
+                        0.17,
+                        0.005,
+                        0.28,
+                        0.065
+                    ]
+                }
+            }
+        },
+        "action": {
+            "type": "DoNothing",
+            "param": {}
+        },
         "pre_delay": 0,
         "post_delay": 0,
         "timeout": 1500,
@@ -405,7 +478,7 @@
         },
         "next": [
             "motorcade.金pin门",
-            "motorcade.点返回"
+            "motorcade.__exit.经营地图"
         ],
         "on_error": [
             "motorcade.boot"

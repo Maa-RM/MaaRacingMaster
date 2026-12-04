@@ -87,6 +87,7 @@ def env(monkeypatch):
     monkeypatch.setattr(shop_flow, "OUTCOME_WAIT_S", 0.01)
     monkeypatch.setattr(shop_flow, "RECONCILE_WAIT_S", 0.0)
     monkeypatch.setattr(shop_flow, "ENTRY_HALL_S", 0.01)
+    monkeypatch.setattr(shop_flow, "MAP_PROBE_S", 0.01)
     return scans, leaves
 
 
@@ -108,6 +109,16 @@ def test_entry_failure_gives_up_without_buying(env):
     assert _buyer(graph, _Ctx()).run() is False
     assert graph.clicks == []
     assert leaves == []
+
+
+def test_enter_skips_hall_when_already_in_map(env):
+    """收菜停在地图交棒时，进店不再从大厅重新进图。"""
+    scans, _ = env
+    scans.append(_selection())
+    graph = _Graph(hits=_ENTERED | {shop_flow.NODE_MARKET})
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    assert shop_flow.NODE_OPEN_HALL not in graph.runs
 
 
 def test_empty_shelf_finishes_and_returns_to_hall(env):
@@ -192,3 +203,20 @@ def test_reconcile_reports_unverified_when_scans_are_not_comparable(env):
     assert buyer.run() is True
     buyer._log.assert_any_call(
         "[商店] 购买结果未核实（两次扫卡的读数覆盖不可比），继续", "WARNING")
+
+
+def test_reconcile_treats_fewer_limit_rows_as_comparable(env):
+    """买掉一张后限购行会自然减少（真机实测 8→7），不能因此判不可比。
+
+    回归锁：可比性原先连限购行数一起比，导致每次购买后都白等一轮再报未核实。
+    """
+    scans, _ = env
+    scans.extend([
+        _selection([_item()], remaining=7, limit_rows=8),
+        _selection(remaining=5, limit_rows=7),   # 格数没变、限购行少一条 → 可比
+        _selection(remaining=5, limit_rows=7),
+    ])
+    graph = _Graph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG, shop_flow.NODE_REWARD})
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    assert not any("未核实" in str(c.args) for c in buyer._log.call_args_list)
