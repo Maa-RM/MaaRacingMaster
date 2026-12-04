@@ -96,7 +96,22 @@ def test_round_total_normalize_clamps_and_coerces() -> None:
     assert normalize({"round_total": "7"})["round_total"] == 7
     assert normalize({"round_total": "垃圾"})["round_total"] == 0
     assert normalize({"round_total": None})["round_total"] == 0
-    assert normalize({})["round_total"] == 0
+    # 空输入不造键：缺键由 core 按默认值补齐，这里补默认值会覆盖 GUI 的单字段提交
+    assert normalize({}) == {}
+
+
+def test_partial_patch_does_not_reset_other_fields() -> None:
+    """GUI 每次只提交改动的那个键：归一化不能给缺失键造值。
+
+    回归锁：曾补轮数默认值，导致点「驾驶模式」把用户设的轮数重置为不限。
+    """
+    normalize = InfiniteDriveModule.normalize_config
+    assert normalize({"drive_mode": "depth"}) == {"drive_mode": "depth"}
+    assert normalize({"record_mode": True}) == {"record_mode": True}
+    assert normalize({"round_total": 5}) == {"round_total": 5}
+    # 档位不变量仍生效：直行档必须撤销录制态
+    assert normalize({"drive_mode": "straight", "record_mode": True}) == {
+        "drive_mode": "straight", "record_mode": False}
 
 
 def test_round_total_config_roundtrip() -> None:

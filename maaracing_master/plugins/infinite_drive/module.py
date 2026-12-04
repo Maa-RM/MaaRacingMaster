@@ -364,16 +364,19 @@ class InfiniteDriveModule(ActivityModule):
 
         core 在读回存档与接收 GUI 写入前各调一次；类判据与实例写入同样共用
         它，让「界面藏起开关」与「功能确实关闭」出于同一条判据，不靠各处补检查。
+
+        轮数只处理**实际提交的键**：GUI 每次只提交改动的那一个字段，缺失键由
+        core 按默认值补齐；在这里补默认值会把用户刚设的轮数重置掉。
         """
         out = dict(config)
         if out.get("drive_mode") == "straight":
             out["record_mode"] = False
-        raw = out.get("round_total", _ROUND_TOTAL_DEFAULT)
-        try:
-            total = int(raw)
-        except (TypeError, ValueError):
-            total = _ROUND_TOTAL_DEFAULT
-        out["round_total"] = min(_ROUND_TOTAL_MAX, max(0, total))
+        if "round_total" in out:
+            try:
+                total = int(out["round_total"])
+            except (TypeError, ValueError):
+                total = _ROUND_TOTAL_DEFAULT
+            out["round_total"] = min(_ROUND_TOTAL_MAX, max(0, total))
         return out
 
     # 线程名 → 中文别名（core 嗅探线程后按此贴标签）
