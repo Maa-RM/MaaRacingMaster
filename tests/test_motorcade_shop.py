@@ -13,8 +13,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PIL import Image
 
+from maaracing_master.core.image_io import read_rgb
 from maaracing_master.core.ocr import OcrBlock
 from maaracing_master.plugins.motorcade import shop
 
@@ -30,7 +30,9 @@ def _params_for_crop() -> dict:
 
 
 def _load_frame(name: str) -> np.ndarray:
-    return np.asarray(Image.open(FIXTURES / name).convert("RGB"))
+    frame = read_rgb(FIXTURES / name)
+    assert frame is not None, f"读不到夹具帧: {name}"
+    return frame
 
 
 def _load_blocks(name: str) -> list[OcrBlock]:
