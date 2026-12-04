@@ -33,7 +33,7 @@
     },
     "motorcade.奖励弹窗": {
         "attach": {
-            "_label": "清场层：收取/派遣结果聚合弹窗（「奖励」标题晋升模板，点标题任意处继续；分页由下一轮覆盖）"
+            "_label": "清场层：收取/派遣结果聚合弹窗（认「奖励」标题，点底部「点击屏幕继续」区而非标题框——多行弹窗展开时标题上移、原坐标落入卡片区会点开详情卡；分页由下一轮覆盖）"
         },
         "recognition": {
             "type": "Custom",
@@ -56,8 +56,12 @@
         "action": {
             "type": "Custom",
             "param": {
-                "custom_action": "MaaRM_Click",
+                "custom_action": "MaaRM_Input",
                 "custom_action_param": {
+                    "point": [
+                        0.5,
+                        0.94
+                    ],
                     "wait_after_ms": 1500
                 }
             }
