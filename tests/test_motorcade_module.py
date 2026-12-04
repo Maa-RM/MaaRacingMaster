@@ -56,10 +56,15 @@ class _FakeGraph:
         self.load_called = True
         return True
 
-    def run(self, entry, reached=None, *, deadline_s=None, save=None) -> bool:
+    def run(self, entry, reached=None, *, deadline_s=None, save=None,
+            terminals=None, stall_s=None) -> bool:
         self.run_args = (entry, reached, deadline_s)
+        self.terminals = terminals
         self.last_outcome = self.outcome
         return self.run_result
+
+    def probe(self, node):
+        return "hit"    # 退路判大厅：桩一律当「已在大厅」，不点任何控件
 
     def request_stop(self) -> None:
         self.stop_called = True
@@ -89,7 +94,7 @@ def test_start_reached_returns_true(env):
     mod = m.MotorcadeModule(ctx)
     assert mod.start() is True
     g = graphs[0]
-    assert g.run_args == ("motorcade.boot", "startup.anchor.hall_race", m.RUN_DEADLINE_S)
+    assert g.run_args == ("motorcade.boot", "motorcade.__exit.经营地图", m.RUN_DEADLINE_S)
     assert mod.current_stage is None        # finally 收尾清阶段
     # 装配两份真源：插件图 + 启动链（大厅锚点引用源）
     assert len(g.plugins) == 2
@@ -168,17 +173,186 @@ def test_unknown_breakpoint_raises(env):
 
 
 def test_zero_config_offers_no_summary_and_no_stage(env):
-    """任务卡不挂摘要、不列阶段：零配置且流程非线性可分。
+    """任务卡默认不挂摘要、不列阶段：商店开关默认关，流程仍是单 dwell 收敛图。
 
-    摘要是「可选项的快速提示」，没有可调项就没有可提示的内容；
-    单 dwell 图没有可插入的线性起点，硬拆阶段只会得到一个假断点。
+    摘要是「可选项的快速提示」：开关关着就没有可提示的内容；单 dwell 图没有可插入
+    的线性起点，硬拆阶段只会得到一个假断点。
     """
     ctx, _ = env
     mod = m.MotorcadeModule(ctx)
-    assert m.MotorcadeModule.DEFAULT_MODULE_CONFIG == {}
+    assert m.MotorcadeModule.DEFAULT_MODULE_CONFIG["auto_buy_parts"] is False
     assert m.MotorcadeModule.config_summary({}) == []
     assert mod.start() is True
     assert mod.current_stage is None
+
+
+def test_summary_and_scope_follow_the_switch():
+    assert m.MotorcadeModule.config_summary({"auto_buy_parts": True}) == ["配件购买：史诗+高级"]
+    assert m.MotorcadeModule.config_summary(
+        {"auto_buy_parts": True, "buy_scope": "all"}) == ["配件购买：全品质"]
+    assert m.MotorcadeModule.config_summary(
+        {"auto_buy_parts": True, "buy_scope": "bogus"}) == ["配件购买：史诗+高级"]
+    assert m.MotorcadeModule.normalize_config(
+        {"auto_buy_parts": 1, "buy_scope": "epic"}) == {"auto_buy_parts": True, "buy_scope": "epic"}
+
+
+def test_partial_patch_does_not_reset_the_other_field():
+    """GUI 每次只提交改动的那个键：归一化不能给缺失键造值。
+
+    回归锁：曾无条件补默认值，导致点「购买范围」把「自动购买配件」关掉、
+    点开关又把范围重置回默认。
+    """
+    assert m.MotorcadeModule.normalize_config({"buy_scope": "epic"}) == {"buy_scope": "epic"}
+    assert m.MotorcadeModule.normalize_config({"auto_buy_parts": True}) == {
+        "auto_buy_parts": True}
+    # 提交了才校验：非法范围仍折回默认，缺键仍不出现
+    assert m.MotorcadeModule.normalize_config({"buy_scope": "bogus"}) == {
+        "buy_scope": "epic_high"}
+    assert m.MotorcadeModule.normalize_config({"auto_buy_parts": 1}) == {
+        "auto_buy_parts": True}
+    assert m.MotorcadeModule.normalize_config({}) == {}
+
+
+def test_config_roundtrip_and_unknown_keys_ignored(env):
+    ctx, _ = env
+    mod = m.MotorcadeModule(ctx)
+    assert mod.get_module_config() == {"auto_buy_parts": False, "buy_scope": "epic_high"}
+    out = mod.set_module_config({"auto_buy_parts": True, "buy_scope": "all"})
+    assert out == {"auto_buy_parts": True, "buy_scope": "all"}
+    assert mod.set_module_config("not-a-dict")["auto_buy_parts"] is True
+    assert mod.set_module_config({"buy_scope": "nope"})["buy_scope"] == "epic_high"
+
+
+def test_shop_phase_runs_only_after_collection_returns_to_hall(env, monkeypatch):
+    """两段顺序：先收菜到大厅，再进店。开关关着时商店段一次都不碰。"""
+    ctx, graphs = env
+    calls: list[str] = []
+
+    class _StubBuyer:
+        def __init__(self, **kwargs) -> None:
+            calls.append("buyer")
+
+        def run(self) -> bool:
+            calls.append("run")
+            return True
+
+    monkeypatch.setattr(m.shop_flow, "ShopBuyer", _StubBuyer)
+    monkeypatch.setattr(m, "load_scan_params", lambda: {}, raising=False)
+
+    mod = m.MotorcadeModule(ctx)
+    mod.set_module_config({"auto_buy_parts": False})
+    assert mod.start() is True
+    assert calls == []
+
+    mod2 = m.MotorcadeModule(ctx)
+    mod2.set_module_config({"auto_buy_parts": True})
+    assert mod2.start() is True
+    assert calls == ["buyer", "run"]
+    assert graphs[-1].run_args[0] == "motorcade.boot"
+
+
+def test_collection_stops_at_map_and_closes_to_hall_itself(env, monkeypatch):
+    """关商店时收菜停在地图，退回大厅由模块完成（图的正常出口不再点返回）。"""
+    ctx, graphs = env
+    calls = []
+    monkeypatch.setattr(m, "return_to_hall",
+                        lambda graph, anchor: calls.append(anchor) or True)
+    mod = m.MotorcadeModule(ctx)
+    assert mod.start() is True
+    assert calls == [m.shop_flow.HALL_ANCHOR]
+    assert graphs[-1].run_args[1] == m._MAP_EXIT
+
+
+def test_map_exit_miss_falls_back_to_hall_without_failing(env, monkeypatch):
+    """地图出口没认到、图按老路退回大厅时，收菜按完成处理，不把整轮判失败。"""
+    ctx, graphs = env
+    original = _FakeGraph.run
+
+    def _run(self, entry, reached=None, **kwargs):
+        if kwargs.get("terminals"):
+            self.run_args = (entry, reached, kwargs.get("deadline_s"))
+            self.last_outcome = "hall_fallback"
+            return False
+        return original(self, entry, reached, **kwargs)
+
+    monkeypatch.setattr(_FakeGraph, "run", _run)
+    mod = m.MotorcadeModule(ctx)
+    assert mod.start() is True
+
+
+def test_collection_hands_over_at_map_without_closing_when_shop_on(env, monkeypatch):
+    """开商店时模块不提前退回大厅——买完由商店段自己退。"""
+    ctx, graphs = env
+    calls = []
+    monkeypatch.setattr(m, "return_to_hall",
+                        lambda graph, anchor: calls.append(anchor) or True)
+    monkeypatch.setattr(m, "load_scan_params", lambda: {}, raising=False)
+
+    class _Buyer:
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        def run(self) -> bool:
+            return True
+
+    monkeypatch.setattr(m.shop_flow, "ShopBuyer", _Buyer)
+    mod = m.MotorcadeModule(ctx)
+    mod.set_module_config({"auto_buy_parts": True})
+    assert mod.start() is True
+    assert calls == []
+    assert graphs[-1].run_args[1] == m._MAP_EXIT
+
+
+def test_shop_phase_does_not_mask_user_stop(env, monkeypatch):
+    """商店段遇用户停止必须让 start 返回 False——不能当成「降级成功」。"""
+    ctx, _ = env
+
+    class _StopBuyer:
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        def run(self) -> bool:
+            ctx.lifecycle.running = False
+            return False
+
+    monkeypatch.setattr(m.shop_flow, "ShopBuyer", _StopBuyer)
+    monkeypatch.setattr(m, "load_scan_params", lambda: {}, raising=False)
+    mod = m.MotorcadeModule(ctx)
+    mod.set_module_config({"auto_buy_parts": True})
+    assert mod.start() is False
+
+
+def test_shop_phase_failure_keeps_collection_result(env, monkeypatch):
+    """商店段自身故障只降级：收菜已经完成，不能让整轮变成失败。"""
+    ctx, _ = env
+
+    class _BrokenBuyer:
+        def __init__(self, **kwargs) -> None:
+            raise RuntimeError("弹窗没识别出来")
+
+    monkeypatch.setattr(m.shop_flow, "ShopBuyer", _BrokenBuyer)
+    monkeypatch.setattr(m, "load_scan_params", lambda: {}, raising=False)
+    mod = m.MotorcadeModule(ctx)
+    mod.set_module_config({"auto_buy_parts": True})
+    assert mod.start() is True
+
+
+def test_collection_exits_at_map_after_all_tasks():
+    """收菜任务走完后必须就地交棒，不能还挂着「点返回」。
+
+    回归锁（2026-12-04 真机两次）：下一节点只执行第一个命中的，完赛探针一旦命中
+    就带走整个分支——它 next 里排着「点返回」时，新出口永远轮不到，收菜照样退回
+    大厅。出口必须挂在完赛探针（赛事全绿、派遣无需再做）之后。
+    """
+    import json
+
+    from maaracing_master.plugins.motorcade import RES_DIR
+
+    graph = json.loads(
+        (RES_DIR / "pipeline" / "motorcade.json").read_text(encoding="utf-8"))
+    assert graph["motorcade.完赛探针"]["next"] == [
+        "motorcade.金pin门", "motorcade.__exit.经营地图"]
+    assert "motorcade.__exit.经营地图" not in graph["motorcade.地图门"]["next"]
 
 
 def test_cover_points_to_a_file_in_its_own_resources():

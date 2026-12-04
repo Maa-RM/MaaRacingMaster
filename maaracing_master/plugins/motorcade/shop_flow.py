@@ -1,0 +1,343 @@
+# -*- coding: utf-8 -*-
+"""车队经营 · 经营商店购买流程（状态机）。
+
+分层约定：
+- **识别与判定**在 `shop.py`（纯函数，吃一帧 + 文字块）；
+- **动作与页面**全在本文件，且一律通过图节点执行——进退商店、点卡、最大、购买、
+  关弹窗都是 `motorcade._shop.*` 的 `_module_driven` 单发节点，读写位置由 pipeline
+  真源持有；
+- **稳定等待归图**：页面切换点的 `pre_wait_freezes` 由节点承担，本文件只校验帧龄。
+
+买卖一次的开支判断只看购买弹窗里的「消耗」；货架价格会读错十倍，不参与决策。
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Protocol
+
+from maaracing_master.core.hall_return import return_to_hall
+from maaracing_master.core.nav_graph import ProbeOutcome
+from maaracing_master.core.ocr import OcrBlock, RapidOcrEngine, get_det_engine
+
+from . import shop
+
+HALL_ANCHOR = "startup.anchor.hall_race"
+
+# 单发节点（识别 + 动作一次，无路由）
+NODE_OPEN_HALL = "motorcade._shop.点经营"
+NODE_CONFIRM_MAP = "motorcade.__confirm.经营主页"
+NODE_MARKET = "motorcade._shop.点交易中心"
+NODE_MARKET_DETAIL = "motorcade._shop.__确认详情"
+NODE_ENTER_SHOP = "motorcade._shop.点前往兑换"
+NODE_SHOP_READY = "motorcade._shop.__确认商店"
+NODE_BUY_DIALOG = "motorcade._shop.购买弹窗"
+NODE_MAX = "motorcade._shop.点最大"
+NODE_BUY = "motorcade._shop.点购买"
+NODE_CLOSE = "motorcade._shop.点关闭叉"
+NODE_BACK = "motorcade._shop.点返回"
+NODE_NO_MONEY = "motorcade._shop.资金不足"
+NODE_REWARD = "motorcade._shop.奖励"
+
+# 时限（秒）与轮次：这些是节奏旋钮，不是屏幕事实
+ENTRY_HALL_S = 25.0
+MAP_PROBE_S = 1.0
+ENTRY_SHOP_S = 40.0
+SHOP_DEADLINE_S = 300.0
+CLICK_S = 5.0
+NODE_SHORT_S = 4.0
+DIALOG_WAIT_S = 8.0
+OUTCOME_WAIT_S = 8.0
+RECONCILE_WAIT_S = 0.8
+FRAME_AGE_MAX_MS = 400.0
+MAX_PURCHASES = 12
+MAX_RESCAN = 1
+RESCAN_GAP_S = 0.6
+POLL_S = 0.25
+
+_RESULT_BOUGHT = "bought"
+_RESULT_NO_MONEY = "unaffordable"
+_RESULT_UNKNOWN = "unknown"
+_RESULT_STOPPED = "stopped"
+
+_DIGITS_RE = re.compile(r"\d+")
+
+
+class LogFn(Protocol):
+    """日志回调：等级缺省 INFO，与模块的 `_tlog` 签名一致。"""
+
+    def __call__(self, msg: str, level: str = "INFO") -> None: ...
+
+
+@dataclass(frozen=True)
+class ShopFlowConfig:
+    """本次商店段的用户配置（由模块配置面折算而来）。"""
+
+    scope: str = "epic_high"
+    max_purchases: int = MAX_PURCHASES
+
+
+class ShopBuyer:
+    """进店 → 扫卡 → 买 → 对账 → 退店的完整流程。
+
+    构造注入依赖，便于离线单测：`graph` 只需实现 run/probe/click，`ctx` 只需
+    lifecycle.running，`log(msg, level)` 记日志。
+    """
+
+    def __init__(self, *, graph, ctx, params: dict, cfg: ShopFlowConfig,
+                 log: LogFn, ocr: RapidOcrEngine | None = None,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        self._graph = graph
+        self._ctx = ctx
+        self._params = params
+        self._cfg = cfg
+        self._log = log
+        self._ocr = ocr if ocr is not None else RapidOcrEngine()
+        self._sleep = sleep
+        self.purchased = 0
+
+    # ------------------------------------------------------------------ 主流程
+
+    def run(self) -> bool:
+        """跑完一整段商店购买。返回 False = 被用户停止或基础设施失败。"""
+        if not self._enter():
+            return False
+        try:
+            self._buy_loop()
+        finally:
+            self._leave()
+        return self._running()
+
+    def _running(self) -> bool:
+        return bool(getattr(self._ctx.lifecycle, "running", True))
+
+    def _enter(self) -> bool:
+        """经营地图 → 交易中心 → 经营商店。任一步不到即放弃本段。
+
+        收菜段现在停在地图主界面交棒，所以先探测「交易中心」铭牌：命中就直接往
+        交易中心走，不再从大厅重新进图；探不到才回退到原来的大厅入口。
+
+        全部走 `_module_driven` 单发节点：图里带 next 的节点会把流程带进收菜轮询表，
+        所以这里一步一点一确认，超时由本文件兜。
+        """
+        if not self._wait_probe(NODE_MARKET, MAP_PROBE_S):
+            if not (self._graph.run(NODE_OPEN_HALL, deadline_s=ENTRY_HALL_S)
+                    and self._wait_probe(NODE_CONFIRM_MAP, ENTRY_HALL_S)):
+                self._log("[商店] 未能进入经营地图，跳过商店段", "WARNING")
+                return False
+        for attempt in range(2):
+            if not self._running():
+                return False
+            if (self._graph.run(NODE_MARKET, deadline_s=NODE_SHORT_S)
+                    and self._wait_probe(NODE_MARKET_DETAIL, DIALOG_WAIT_S)
+                    and self._graph.run(NODE_ENTER_SHOP, deadline_s=NODE_SHORT_S)
+                    and self._wait_probe(NODE_SHOP_READY, DIALOG_WAIT_S)):
+                self._log("[商店] 已进入经营商店")
+                return True
+            self._log(f"[商店] 进店第 {attempt + 1} 次未到位，重试", "WARNING")
+            self._sleep(RESCAN_GAP_S)
+        self._log("[商店] 交易中心入口未打通，跳过商店段", "WARNING")
+        return False
+
+    def _wait_probe(self, node: str, timeout_s: float) -> bool:
+        """反复只读探测某节点，直到命中或超时。只读探测不改图状态。"""
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if not self._running():
+                return False
+            if self._graph.probe(node) is ProbeOutcome.HIT:
+                return True
+            self._sleep(POLL_S)
+        return False
+
+    def _leave(self) -> None:
+        if not self._running():
+            return
+        if not return_to_hall(self._graph, HALL_ANCHOR):
+            self._log("[商店] 退回大厅未确认，交由后续模块自行落位", "WARNING")
+
+    # ------------------------------------------------------------------ 购买循环
+
+    def _buy_loop(self) -> None:
+        deadline = time.monotonic() + SHOP_DEADLINE_S
+        rescanned = False
+        while time.monotonic() < deadline and self.purchased < self._cfg.max_purchases:
+            if not self._running():
+                return
+            before = self._scan()
+            if before is None:
+                self._log("[商店] 本帧没取到货架，结束购买", "WARNING")
+                return
+            self._log(self._summary(before))
+            if not before.candidates:
+                if before.uncertain and not rescanned:
+                    rescanned = True
+                    self._log("[商店] 有卡没读明白，重扫一次", "WARNING")
+                    self._sleep(RESCAN_GAP_S)
+                    continue
+                self._log("[商店] 未确认扫全，退出商店" if before.uncertain
+                          else "[商店] 无可买项", "WARNING" if before.uncertain else "INFO")
+                return
+            rescanned = False
+            item = before.candidates[0]
+            result = self._buy_one(item)
+            if result == _RESULT_STOPPED:
+                return
+            if result == _RESULT_BOUGHT:
+                self.purchased += 1
+                self._reconcile(before)
+                continue
+            if result == _RESULT_NO_MONEY:
+                self._log(f"[商店] {item.name} 余额不足，继续看后面的卡", "WARNING")
+                continue
+            self._log("[商店] 购买结果不明确，结束购买", "WARNING")
+            return
+        self._log(f"[商店] 本轮购买结束（{self.purchased} 笔）")
+
+    def _scan(self) -> shop.Selection | None:
+        frame, _fid, _ts, age_ms = self._ctx.capture.frame_with_age()
+        if frame is None:
+            return None
+        if age_ms > FRAME_AGE_MAX_MS:
+            self._log(f"[商店] 取到旧帧（{age_ms:.0f}ms），先丢掉这次扫描", "WARNING")
+        blocks: list[OcrBlock] | None = get_det_engine().recognize_blocks_in(
+            frame, self._params["shelf_zone"],
+            min_score=float(self._params["text"]["block_min_score"]))
+        if blocks is None:
+            self._log("[商店] 文字检测引擎不可用，跳过商店段", "ERROR")
+            return None
+        return shop.scan(frame, blocks, self._params, scope=self._cfg.scope)
+
+    @staticmethod
+    def _summary(selection: shop.Selection) -> str:
+        skipped = "、".join(f"{k}{v}" for k, v in sorted(selection.skipped.items())) or "无"
+        return (f"[商店] 扫卡：{selection.cells} 格 / 限购行 {selection.limit_rows}"
+                f" / 可买 {len(selection.candidates)} / 未确认 {selection.uncertain}"
+                f" / 未读全 {selection.truncated}；跳过 {skipped}")
+
+    def _buy_one(self, item: shop.ShopItem) -> str:
+        """买一张卡。返回 bought / unaffordable / unknown / stopped。"""
+        cx, cy = item.cell.center
+        if not self._graph.click(cx, cy, item.cell.rect, CLICK_S):
+            return _RESULT_STOPPED if not self._running() else _RESULT_UNKNOWN
+        if not self._wait_dialog():
+            self._log(f"[商店] 点卡后购买弹窗没出现：{item.name}", "WARNING")
+            self._close_dialog()
+            return _RESULT_UNKNOWN
+
+        dialog = self._read_dialog()
+        if dialog["name"] and not self._dialog_matches(item, dialog):
+            self._log(f"[商店] 弹窗与目标卡不符：期望 {item.name}，实读 {dialog['name']}", "WARNING")
+            self._close_dialog()
+            return _RESULT_UNKNOWN
+
+        if (item.remaining or 0) > 1:
+            if not self._graph.run(NODE_MAX, deadline_s=NODE_SHORT_S):
+                self._log("[商店] 「最大」没点到，按当前数量继续", "WARNING")
+        if not self._graph.run(NODE_BUY, deadline_s=NODE_SHORT_S):
+            self._log("[商店] 「购买」没点到", "WARNING")
+            self._close_dialog()
+            return _RESULT_UNKNOWN
+
+        outcome = self._wait_outcome()
+        if outcome == "reward":
+            self._claim_reward()
+            self._log(f"[商店] 已购买 {item.name} · 消耗 {dialog['consume']}", "INFO")
+            return _RESULT_BOUGHT
+        if outcome == "no_money":
+            self._close_dialog()
+            return _RESULT_NO_MONEY
+        if outcome == "stopped":
+            return _RESULT_STOPPED
+        self._log("[商店] 点购买后既没奖励也没不足提示", "WARNING")
+        self._close_dialog()
+        return _RESULT_UNKNOWN
+
+    def _wait_dialog(self) -> bool:
+        deadline = time.monotonic() + DIALOG_WAIT_S
+        while time.monotonic() < deadline:
+            if not self._running():
+                return False
+            if self._graph.probe(NODE_BUY_DIALOG) is ProbeOutcome.HIT:
+                return True
+            self._sleep(POLL_S)
+        return False
+
+    def _read_dialog(self) -> dict:
+        """读弹窗里的品名 / 限购 / 消耗。读不到给 None，不猜。"""
+        frame, _fid, _ts, _age = self._ctx.capture.frame_with_age()
+        out: dict = {"name": "", "consume": None, "limit": None}
+        if frame is None:
+            return out
+        dialog = self._params["dialog"]
+        name_text = self._ocr.recognize(frame, dialog["name_roi"])
+        if name_text is not None:
+            out["name"] = name_text.text
+        consume_text = self._ocr.recognize(frame, dialog["consume_roi"])
+        if consume_text is not None:
+            digits = _DIGITS_RE.findall(consume_text.text)
+            if digits:
+                out["consume"] = int(digits[0])
+        limit_text = self._ocr.recognize(frame, dialog["limit_roi"])
+        if limit_text is not None:
+            out["limit"] = shop.parse_limit(limit_text.text, self._params)
+        return out
+
+    def _dialog_matches(self, item: shop.ShopItem, dialog: dict) -> bool:
+        """弹窗里读到的品名是否与目标卡一致。读不到名字不算不符（交给限购行兜底）。"""
+        name = str(dialog.get("name") or "")
+        if not name:
+            return True
+        if any(str(word) in name for word in self._params["text"]["skip_words"]):
+            return False
+        if item.quality is None:
+            return True
+        return shop.quality_of(name, self._params) == item.quality
+
+    def _wait_outcome(self) -> str:
+        """购买后的三选一：奖励弹窗 / 资金不足 / 超时。"""
+        deadline = time.monotonic() + OUTCOME_WAIT_S
+        while time.monotonic() < deadline:
+            if not self._running():
+                return "stopped"
+            if self._graph.probe(NODE_REWARD) is ProbeOutcome.HIT:
+                return "reward"
+            if self._graph.probe(NODE_NO_MONEY) is ProbeOutcome.HIT:
+                return "no_money"
+            self._sleep(POLL_S)
+        return "timeout"
+
+    def _claim_reward(self) -> None:
+        """点掉奖励弹窗（可能多页），直到它不在。"""
+        for _ in range(3):
+            if not self._graph.run(NODE_REWARD, deadline_s=NODE_SHORT_S):
+                return
+            if self._graph.probe(NODE_REWARD) is not ProbeOutcome.HIT:
+                return
+
+    def _close_dialog(self) -> None:
+        """关掉当前弹窗：先按关闭叉，认不出再退回一层。"""
+        if self._graph.run(NODE_CLOSE, deadline_s=NODE_SHORT_S):
+            return
+        self._graph.run(NODE_BACK, deadline_s=NODE_SHORT_S)
+
+    def _reconcile(self, before: shop.Selection) -> None:
+        """买后对账：先确认两帧读数覆盖可比，再比全表剩余总量。
+
+        可比性只看格子数：买掉一张后它那条限购行会消失（实测 8→7→6），
+        把限购行数也当可比性依据会让每次对账都判「不可比」，白等一轮。
+        """
+        self._sleep(RECONCILE_WAIT_S)
+        after = self._scan()
+        if after is None or before.cells != after.cells:
+            self._log("[商店] 购买结果未核实（两次扫卡的读数覆盖不可比），继续", "WARNING")
+            return
+        if before.remaining_total is None or after.remaining_total is None:
+            self._log("[商店] 购买结果未核实（剩余量读不全），继续", "WARNING")
+            return
+        if after.remaining_total >= before.remaining_total:
+            self._log(f"[商店] 购买后剩余量没有下降"
+                      f"（{before.remaining_total}→{after.remaining_total}）", "WARNING")

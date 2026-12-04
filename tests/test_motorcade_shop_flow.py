@@ -1,0 +1,222 @@
+# -*- coding: utf-8 -*-
+"""商店购买流程：分段行为与停机语义。
+
+这里不跑 OCR、不碰真图——`shop.scan` 与取帧按脚本给结果，验的是「先看什么、什么
+时候收手、什么时候必须报失败」。
+"""
+from __future__ import annotations
+
+from unittest.mock import MagicMock
+
+import numpy as np
+import pytest
+
+from maaracing_master.core.nav_graph import ProbeOutcome
+from maaracing_master.plugins.motorcade import shop, shop_flow
+
+
+class _Lifecycle:
+    def __init__(self) -> None:
+        self.running = True
+
+    def request_stop(self) -> None:
+        self.running = False
+
+
+class _Ctx:
+    def __init__(self) -> None:
+        self.lifecycle = _Lifecycle()
+        self.capture = MagicMock()
+        self.capture.frame_with_age = MagicMock(
+            return_value=(np.zeros((32, 32, 3), dtype=np.uint8), 1, 0, 0.0))
+
+
+class _Graph:
+    def __init__(self, *, hits=(), run_ok=True, on_click=None) -> None:
+        self.hits = set(hits)
+        self.run_ok = run_ok
+        self.on_click = on_click
+        self.runs: list[str] = []
+        self.clicks: list[tuple] = []
+
+    def run(self, entry, reached=None, *, deadline_s=None, save=None, terminals=None,
+            stall_s=None) -> bool:
+        self.runs.append(entry)
+        return self.run_ok
+
+    def probe(self, node, *, budget_s=None):
+        return ProbeOutcome.HIT if node in self.hits else ProbeOutcome.MISS
+
+    def click(self, cx, cy, box_norm, timeout_s) -> bool:
+        self.clicks.append((cx, cy, box_norm))
+        if self.on_click is not None:
+            self.on_click()
+        return True
+
+
+def _item(**over) -> shop.ShopItem:
+    base = dict(
+        cell=shop.Cell(0, 0, (0.2, 0.1, 0.4, 0.3)),
+        name="史诗零件-车架", quality="epic", price=2000,
+        bought=0, limit=7, has_limit_row=True,
+    )
+    base.update(over)
+    return shop.ShopItem(**base)
+
+
+def _selection(candidates=(), *, uncertain=0, cells=10, limit_rows=9, remaining=7):
+    return shop.Selection(candidates=list(candidates), skipped={}, cells=cells,
+                          limit_rows=limit_rows, uncertain=uncertain,
+                          remaining_total=remaining)
+
+
+@pytest.fixture
+def env(monkeypatch):
+    """把扫卡与退大厅都换成桩，只留流程逻辑本身。"""
+    scans: list[shop.Selection] = []
+    leaves: list[int] = []
+
+    monkeypatch.setattr(shop_flow, "get_det_engine",
+                        lambda: MagicMock(recognize_blocks_in=lambda *a, **k: []))
+    monkeypatch.setattr(shop_flow.shop, "scan", lambda *a, **k: scans.pop(0))
+    monkeypatch.setattr(shop_flow, "return_to_hall", lambda graph, anchor: leaves.append(1) or True)
+    monkeypatch.setattr(shop_flow.ShopBuyer, "_read_dialog",
+                        lambda self: {"name": "", "consume": 2000, "limit": (0, 7)})
+    # 等待窗口压到毫秒级：sleep 被换成空实现时，真实墙钟会拖慢用例
+    monkeypatch.setattr(shop_flow, "DIALOG_WAIT_S", 0.01)
+    monkeypatch.setattr(shop_flow, "OUTCOME_WAIT_S", 0.01)
+    monkeypatch.setattr(shop_flow, "RECONCILE_WAIT_S", 0.0)
+    monkeypatch.setattr(shop_flow, "ENTRY_HALL_S", 0.01)
+    monkeypatch.setattr(shop_flow, "MAP_PROBE_S", 0.01)
+    return scans, leaves
+
+
+_ENTERED = {shop_flow.NODE_CONFIRM_MAP, shop_flow.NODE_MARKET_DETAIL,
+            shop_flow.NODE_SHOP_READY}
+
+
+def _buyer(graph, ctx, sleeps=None):
+    return shop_flow.ShopBuyer(
+        graph=graph, ctx=ctx, params=shop.load_scan_params(),
+        cfg=shop_flow.ShopFlowConfig(), log=MagicMock(),
+        ocr=MagicMock(), sleep=(sleeps.append if sleeps is not None else (lambda _s: None)),
+    )
+
+
+def test_entry_failure_gives_up_without_buying(env):
+    scans, leaves = env
+    graph = _Graph(run_ok=False)
+    assert _buyer(graph, _Ctx()).run() is False
+    assert graph.clicks == []
+    assert leaves == []
+
+
+def test_enter_skips_hall_when_already_in_map(env):
+    """收菜停在地图交棒时，进店不再从大厅重新进图。"""
+    scans, _ = env
+    scans.append(_selection())
+    graph = _Graph(hits=_ENTERED | {shop_flow.NODE_MARKET})
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    assert shop_flow.NODE_OPEN_HALL not in graph.runs
+
+
+def test_empty_shelf_finishes_and_returns_to_hall(env):
+    scans, leaves = env
+    scans.append(_selection(remaining=0))
+    graph = _Graph(hits=_ENTERED)
+    assert _buyer(graph, _Ctx()).run() is True
+    assert leaves == [1]
+    assert shop_flow.NODE_BUY not in graph.runs
+
+
+def test_uncertain_page_is_resent_once_then_given_up(env):
+    scans, _ = env
+    scans.extend([_selection(uncertain=2), _selection(uncertain=2)])
+    graph = _Graph(hits=_ENTERED)
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    assert scans == []
+    assert buyer.purchased == 0
+
+
+def test_successful_purchase_claims_reward_and_reconciles(env):
+    scans, leaves = env
+    scans.extend([
+        _selection([_item()], remaining=7),
+        _selection(remaining=0),      # 买后对账：总量下降
+        _selection(remaining=0),      # 下一轮：没有可买
+    ])
+    graph = _Graph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG, shop_flow.NODE_REWARD})
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    assert buyer.purchased == 1
+    assert graph.clicks and graph.clicks[0][:2] == pytest.approx((0.3, 0.2))
+    assert shop_flow.NODE_MAX in graph.runs and shop_flow.NODE_BUY in graph.runs
+    assert leaves == [1]
+
+
+def test_insufficient_money_closes_dialog_and_keeps_trying(env):
+    scans, _ = env
+    scans.extend([
+        _selection([_item()], remaining=7),
+        _selection(remaining=7),     # 下一轮仍在，但脚本里已无可买
+    ])
+    graph = _Graph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG, shop_flow.NODE_NO_MONEY})
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    assert buyer.purchased == 0
+    assert shop_flow.NODE_CLOSE in graph.runs
+
+
+def test_unclear_outcome_stops_buying(env):
+    scans, _ = env
+    scans.extend([_selection([_item()], remaining=7), _selection(remaining=7)])
+    graph = _Graph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG})
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    assert buyer.purchased == 0
+    assert shop_flow.NODE_CLOSE in graph.runs
+
+
+def test_user_stop_during_purchase_returns_false(env):
+    scans, leaves = env
+    scans.append(_selection([_item()], remaining=7))
+    ctx = _Ctx()
+    graph = _Graph(hits=_ENTERED,
+                   on_click=ctx.lifecycle.request_stop)
+    # 点卡时用户叫停：不出现购买弹窗，流程应立刻收手
+    graph.hits.add(shop_flow.NODE_BUY_DIALOG)
+    assert _buyer(graph, ctx).run() is False
+    assert leaves == []
+
+
+def test_reconcile_reports_unverified_when_scans_are_not_comparable(env):
+    scans, _ = env
+    scans.extend([
+        _selection([_item()], remaining=7),
+        _selection(uncertain=1, remaining=7, cells=9),   # 格数变了 → 不可比
+        _selection(remaining=7),
+    ])
+    graph = _Graph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG, shop_flow.NODE_REWARD})
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    buyer._log.assert_any_call(
+        "[商店] 购买结果未核实（两次扫卡的读数覆盖不可比），继续", "WARNING")
+
+
+def test_reconcile_treats_fewer_limit_rows_as_comparable(env):
+    """买掉一张后限购行会自然减少（真机实测 8→7），不能因此判不可比。
+
+    回归锁：可比性原先连限购行数一起比，导致每次购买后都白等一轮再报未核实。
+    """
+    scans, _ = env
+    scans.extend([
+        _selection([_item()], remaining=7, limit_rows=8),
+        _selection(remaining=5, limit_rows=7),   # 格数没变、限购行少一条 → 可比
+        _selection(remaining=5, limit_rows=7),
+    ])
+    graph = _Graph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG, shop_flow.NODE_REWARD})
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    assert not any("未核实" in str(c.args) for c in buyer._log.call_args_list)
