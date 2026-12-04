@@ -168,17 +168,116 @@ def test_unknown_breakpoint_raises(env):
 
 
 def test_zero_config_offers_no_summary_and_no_stage(env):
-    """任务卡不挂摘要、不列阶段：零配置且流程非线性可分。
+    """任务卡默认不挂摘要、不列阶段：商店开关默认关，流程仍是单 dwell 收敛图。
 
-    摘要是「可选项的快速提示」，没有可调项就没有可提示的内容；
-    单 dwell 图没有可插入的线性起点，硬拆阶段只会得到一个假断点。
+    摘要是「可选项的快速提示」：开关关着就没有可提示的内容；单 dwell 图没有可插入
+    的线性起点，硬拆阶段只会得到一个假断点。
     """
     ctx, _ = env
     mod = m.MotorcadeModule(ctx)
-    assert m.MotorcadeModule.DEFAULT_MODULE_CONFIG == {}
+    assert m.MotorcadeModule.DEFAULT_MODULE_CONFIG["auto_buy_parts"] is False
     assert m.MotorcadeModule.config_summary({}) == []
     assert mod.start() is True
     assert mod.current_stage is None
+
+
+def test_summary_and_scope_follow_the_switch():
+    assert m.MotorcadeModule.config_summary({"auto_buy_parts": True}) == ["配件购买：史诗+高级"]
+    assert m.MotorcadeModule.config_summary(
+        {"auto_buy_parts": True, "buy_scope": "all"}) == ["配件购买：全品质"]
+    assert m.MotorcadeModule.config_summary(
+        {"auto_buy_parts": True, "buy_scope": "bogus"}) == ["配件购买：史诗+高级"]
+    assert m.MotorcadeModule.normalize_config(
+        {"auto_buy_parts": 1, "buy_scope": "epic"}) == {"auto_buy_parts": True, "buy_scope": "epic"}
+
+
+def test_partial_patch_does_not_reset_the_other_field():
+    """GUI 每次只提交改动的那个键：归一化不能给缺失键造值。
+
+    回归锁：曾无条件补默认值，导致点「购买范围」把「自动购买配件」关掉、
+    点开关又把范围重置回默认。
+    """
+    assert m.MotorcadeModule.normalize_config({"buy_scope": "epic"}) == {"buy_scope": "epic"}
+    assert m.MotorcadeModule.normalize_config({"auto_buy_parts": True}) == {
+        "auto_buy_parts": True}
+    # 提交了才校验：非法范围仍折回默认，缺键仍不出现
+    assert m.MotorcadeModule.normalize_config({"buy_scope": "bogus"}) == {
+        "buy_scope": "epic_high"}
+    assert m.MotorcadeModule.normalize_config({"auto_buy_parts": 1}) == {
+        "auto_buy_parts": True}
+    assert m.MotorcadeModule.normalize_config({}) == {}
+
+
+def test_config_roundtrip_and_unknown_keys_ignored(env):
+    ctx, _ = env
+    mod = m.MotorcadeModule(ctx)
+    assert mod.get_module_config() == {"auto_buy_parts": False, "buy_scope": "epic_high"}
+    out = mod.set_module_config({"auto_buy_parts": True, "buy_scope": "all"})
+    assert out == {"auto_buy_parts": True, "buy_scope": "all"}
+    assert mod.set_module_config("not-a-dict")["auto_buy_parts"] is True
+    assert mod.set_module_config({"buy_scope": "nope"})["buy_scope"] == "epic_high"
+
+
+def test_shop_phase_runs_only_after_collection_returns_to_hall(env, monkeypatch):
+    """两段顺序：先收菜到大厅，再进店。开关关着时商店段一次都不碰。"""
+    ctx, graphs = env
+    calls: list[str] = []
+
+    class _StubBuyer:
+        def __init__(self, **kwargs) -> None:
+            calls.append("buyer")
+
+        def run(self) -> bool:
+            calls.append("run")
+            return True
+
+    monkeypatch.setattr(m.shop_flow, "ShopBuyer", _StubBuyer)
+    monkeypatch.setattr(m, "load_scan_params", lambda: {}, raising=False)
+
+    mod = m.MotorcadeModule(ctx)
+    mod.set_module_config({"auto_buy_parts": False})
+    assert mod.start() is True
+    assert calls == []
+
+    mod2 = m.MotorcadeModule(ctx)
+    mod2.set_module_config({"auto_buy_parts": True})
+    assert mod2.start() is True
+    assert calls == ["buyer", "run"]
+    assert graphs[-1].run_args[0] == "motorcade.boot"
+
+
+def test_shop_phase_does_not_mask_user_stop(env, monkeypatch):
+    """商店段遇用户停止必须让 start 返回 False——不能当成「降级成功」。"""
+    ctx, _ = env
+
+    class _StopBuyer:
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        def run(self) -> bool:
+            ctx.lifecycle.running = False
+            return False
+
+    monkeypatch.setattr(m.shop_flow, "ShopBuyer", _StopBuyer)
+    monkeypatch.setattr(m, "load_scan_params", lambda: {}, raising=False)
+    mod = m.MotorcadeModule(ctx)
+    mod.set_module_config({"auto_buy_parts": True})
+    assert mod.start() is False
+
+
+def test_shop_phase_failure_keeps_collection_result(env, monkeypatch):
+    """商店段自身故障只降级：收菜已经完成，不能让整轮变成失败。"""
+    ctx, _ = env
+
+    class _BrokenBuyer:
+        def __init__(self, **kwargs) -> None:
+            raise RuntimeError("弹窗没识别出来")
+
+    monkeypatch.setattr(m.shop_flow, "ShopBuyer", _BrokenBuyer)
+    monkeypatch.setattr(m, "load_scan_params", lambda: {}, raising=False)
+    mod = m.MotorcadeModule(ctx)
+    mod.set_module_config({"auto_buy_parts": True})
+    assert mod.start() is True
 
 
 def test_cover_points_to_a_file_in_its_own_resources():

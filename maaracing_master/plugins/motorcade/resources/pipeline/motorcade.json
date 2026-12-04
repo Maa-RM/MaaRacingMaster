@@ -1231,5 +1231,338 @@
         "post_delay": 0,
         "timeout": 4000,
         "rate_limit": 0
+    },
+    "motorcade._shop.点经营": {
+        "attach": {
+            "_anchor_only": true,
+            "_module_driven": true,
+            "_label": "商店段入口第一步：大厅底栏「经营」点击。识别按名引用 motorcade.点经营，动作另起单发——原节点带 next 通往收菜链，直接跑会一路跑进 boot 轮询表"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["motorcade.点经营"]
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {
+                    "wait_after_ms": 2000
+                }
+            }
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 4000,
+        "rate_limit": 0
+    },
+    "motorcade._shop.点交易中心": {
+        "attach": {
+            "_anchor_only": true,
+            "_module_driven": true,
+            "_label": "商店段入口：地图「交易中心」铭牌 OCR 点击（地图为固定 2D 图，不需要机位守卫）。单发节点，路由由模块驱动，不进 boot 汇总表"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["交易中心"],
+                    "roi": [0.715, 0.378, 0.795, 0.432]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {
+                    "wait_after_ms": 1500
+                }
+            }
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 3000,
+        "rate_limit": 0
+    },
+    "motorcade._shop.__确认详情": {
+        "attach": {
+            "_anchor_only": true,
+            "_module_driven": true,
+            "_label": "落地确认：交易中心详情面板的红色「前往兑换」在位（面板已开、尚未进店）。pre_wait_freezes 承担面板滑出动画的稳定等待"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["前往兑换"],
+                    "roi": [0.255, 0.560, 0.372, 0.635]
+                }
+            }
+        },
+        "action": {
+            "type": "DoNothing",
+            "param": {}
+        },
+        "pre_wait_freezes": {
+            "time": 200,
+            "timeout": 1200
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2500,
+        "rate_limit": 0
+    },
+    "motorcade._shop.点前往兑换": {
+        "attach": {
+            "_anchor_only": true,
+            "_module_driven": true,
+            "_label": "进店：详情面板「前往兑换」点击（此后商店面板叠加在详情面板之上，返回只退一层）"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["前往兑换"],
+                    "roi": [0.255, 0.560, 0.372, 0.635]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {
+                    "wait_after_ms": 2000
+                }
+            }
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2500,
+        "rate_limit": 0
+    },
+    "motorcade._shop.__确认商店": {
+        "attach": {
+            "_anchor_only": true,
+            "_module_driven": true,
+            "_label": "落地确认：商店总面板左下「经营商店」页签在位（从「前往兑换」进来恒落此页）。pre_wait_freezes 承担进店后的稳定等待——扫卡函数只吃一帧，前摇归图不归 Python"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["经营商店"],
+                    "roi": [0.02, 0.795, 0.105, 0.85]
+                }
+            }
+        },
+        "action": {
+            "type": "DoNothing",
+            "param": {}
+        },
+        "pre_wait_freezes": {
+            "time": 300,
+            "timeout": 2000
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 3000,
+        "rate_limit": 0
+    },
+    "motorcade._shop.购买弹窗": {
+        "attach": {
+            "_anchor_only": true,
+            "_module_driven": true,
+            "_label": "页面锚点：购买弹窗左上标题（与底部红色购买按钮分属不同 ROI，防止同名文字互相命中）"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["购买"],
+                    "roi": [0.175, 0.235, 0.255, 0.292]
+                }
+            }
+        },
+        "action": {
+            "type": "DoNothing",
+            "param": {}
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 3000,
+        "rate_limit": 0
+    },
+    "motorcade._shop.点最大": {
+        "attach": {
+            "_anchor_only": true,
+            "_module_driven": true,
+            "_label": "购买弹窗：数量条「最大」（剩余可买 > 1 时点满；等于 1 时数量控件隐藏，不点）"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["最大"],
+                    "roi": [0.435, 0.680, 0.495, 0.730]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {
+                    "wait_after_ms": 600
+                }
+            }
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2000,
+        "rate_limit": 0
+    },
+    "motorcade._shop.点购买": {
+        "attach": {
+            "_anchor_only": true,
+            "_module_driven": true,
+            "_label": "购买弹窗：底部红色「购买」按钮（紧 ROI 避开标题里的同名文字）"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["购买"],
+                    "roi": [0.615, 0.670, 0.695, 0.740]
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {
+                    "wait_after_ms": 800
+                }
+            }
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2000,
+        "rate_limit": 0
+    },
+    "motorcade._shop.点关闭叉": {
+        "attach": {
+            "_anchor_only": true,
+            "_module_driven": true,
+            "_label": "退路：弹窗右上标准关闭叉（按名引用启动链规格 startup.spec.close_x，叉随弹窗尺寸浮动，不复制参数）"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["startup.spec.close_x"]
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {
+                    "wait_after_ms": 800
+                }
+            }
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2000,
+        "rate_limit": 0
+    },
+    "motorcade._shop.点返回": {
+        "attach": {
+            "_anchor_only": true,
+            "_module_driven": true,
+            "_label": "退路：左上返回键（按名引用 startup.spec.back）。关闭叉认不出时的第二选择，只退一层"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["startup.spec.back"]
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {
+                    "wait_after_ms": 800
+                }
+            }
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2000,
+        "rate_limit": 0
+    },
+    "motorcade._shop.资金不足": {
+        "attach": {
+            "_anchor_only": true,
+            "_module_driven": true,
+            "_label": "页面锚点：资金不足提示（「……不足」文案落在面板中部大区）。面板本体未实机触发过，关闭叉位置未核实，退路走关闭叉→返回键"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["不足"],
+                    "roi": [0.28, 0.24, 0.76, 0.62]
+                }
+            }
+        },
+        "action": {
+            "type": "DoNothing",
+            "param": {}
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2000,
+        "rate_limit": 0
+    },
+    "motorcade._shop.奖励": {
+        "attach": {
+            "_anchor_only": true,
+            "_module_driven": true,
+            "_label": "结算：购买后全屏「奖励」弹窗（按名引用 motorcade.奖励弹窗 的识别规格，动作点底部继续区，不复制模板参数）"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["motorcade.奖励弹窗"]
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Input",
+                "custom_action_param": {
+                    "point": [0.5, 0.94],
+                    "wait_after_ms": 1200
+                }
+            }
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2500,
+        "rate_limit": 0
     }
 }

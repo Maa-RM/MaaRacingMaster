@@ -1,0 +1,41 @@
+{
+  "说明": "车队经营·经营商店扫卡的屏幕事实。卡宽/卡高类比例均相对货架区自身尺寸；改动后跑 tools/pipeline/truth.py 与 tests/test_motorcade_shop.py。",
+  "shelf_zone": [0.24, 0.02, 1.0, 0.98],
+  "edge": {
+    "std_k": 3.0,
+    "close_px": 9,
+    "min_run_height_ratio": 0.16
+  },
+  "card": {
+    "width_ratio": 0.195,
+    "width_tol": 0.012,
+    "y_overlap": 0.8,
+    "row_gap": 0.05
+  },
+  "truncation": {
+    "short_ratio": 0.9,
+    "touch_ratio": 0.005
+  },
+  "text": {
+    "limit_keyword": "限购",
+    "skip_words": ["越野组"],
+    "quality_words": {"史诗": "epic", "高级": "high", "低级": "low"},
+    "quality_order": ["epic", "high", "low"],
+    "price_min_digits": 3,
+    "price_max_digits": 5,
+    "name_min_len": 3,
+    "name_center_tol": 0.010,
+    "block_min_score": 0.4
+  },
+  "scope": {
+    "epic": ["epic"],
+    "epic_high": ["epic", "high"],
+    "all": ["epic", "high", "low"]
+  },
+  "dialog": {
+    "name_roi": [0.205, 0.375, 0.390, 0.450],
+    "limit_roi": [0.710, 0.308, 0.820, 0.362],
+    "consume_roi": [0.585, 0.615, 0.720, 0.675],
+    "quantity_roi": [0.345, 0.680, 0.400, 0.730]
+  }
+}

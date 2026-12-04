@@ -6,11 +6,13 @@
 
 ## 模块形态
 
-单 dwell 收敛图 + 薄壳宿主（无状态机、无流程分支）：
+单 dwell 收敛图 + 薄壳宿主，外加可选的第二段「商店购买」：
 
-- `module.py`：装配插件图与启动链 bundle（`startup.anchor.hall_race` 是 `motorcade.点返回` 的终点，按引用取自启动链）→ 单次 `run("motorcade.boot", reached="startup.anchor.hall_race", deadline_s=900)`；`stop` 双通道（lifecycle + graph.request_stop），`cleanup` 销毁框架。
-- 任务卡形态：零配置、无阶段——单 dwell 图没有可线性插入的起点，`STAGE_ORDER` 留空（GUI 不显示断点列表、也不接受断点起点）；摘要是「可选项的快速提示」，无选项即不返回摘要。封面 `resources/cover.jpg` 由模块声明、`core/covers.py` 解析下发。
+- `module.py`：装配插件图与启动链 bundle（`startup.anchor.hall_race` 是 `motorcade.点返回` 的终点，按引用取自启动链）→ 单次 `run("motorcade.boot", reached="startup.anchor.hall_race", deadline_s=900)`；收菜回到大厅后**仅当配置开关 `auto_buy_parts` 为真**才跑商店段（`shop_flow.ShopBuyer`），商店段故障只降级为 WARNING，用户停止仍如实返回 `False`；`stop` 双通道（lifecycle + graph.request_stop），`cleanup` 销毁框架。
+- 配置面（`CONFIG_UI` v2）：`auto_buy_parts`（开关，默认关）与 `buy_scope`（只史诗 / 史诗+高级 / 全品质，`visible_if` 开关）；摘要只在开关打开时给「配件购买：<范围>」。开关关着时全链路与改造前逐字一致。
 - `resources/pipeline/motorcade.json`：节点清单以该文件为真源（数量不抄进文档）。boot 每 ~600ms 按序轮询；**页面门**（地图门 / 造访门 / 替换门，均 DoNothing 路由器）把动作按屏分组，防面板态串屏误命中（面板上槽位白块可达 1592~2842px，裸窗口全过 400 阈值）。
+- 商店段节点统一是 `_module_driven` 单发节点（`motorcade._shop.*`，`_anchor_only` 无路由），由 `shop_flow.py` 一步一步驱动；`点经营` 另有单发版 `motorcade._shop.点经营`——原节点带 next 通往收菜链，直接跑会跑进 boot 轮询表。
+- 扫卡识别与过滤在 `shop.py`（纯函数，吃一帧 + 文字块）；屏幕事实（货架区、边缘阈值、卡宽卡距、关键词、弹窗四块 ROI）在 `resources/calibration/shop_scan.json`，加载时自检坐标与必需字段。
 
 ## 六层动作（boot.next 优先级即步序）
 

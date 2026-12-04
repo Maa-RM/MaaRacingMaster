@@ -3,8 +3,10 @@
 
 流程全在 resources/pipeline/motorcade.json：boot 驻留轮询（清场 → 收取 → 派遣 →
 人才 → 出口，页面门把动作按屏分组），boot 重判即失败恢复，大厅锚点为唯一终点。
-本文件只做三件事——装配图真源、run(deadline)、stop/cleanup——无状态机、无流程
-分支；游戏把入口挪了位置 = 改 JSON 节点参数，不动这里。
+本文件只做装配图真源、run(deadline)、stop/cleanup，以及「收菜 → 商店」两段编排。
+
+商店段默认关闭：关着时全链路与现状逐字一致；打开时在收菜回到大厅之后再进经营商店，
+购买逻辑在 `shop_flow.py`（识别判定在 `shop.py`，屏幕事实在 calibration 数据文件）。
 """
 
 from __future__ import annotations
@@ -13,11 +15,15 @@ from maaracing_master.core.base import ActivityContext, ActivityModule
 from maaracing_master.core.logger import logger
 from maaracing_master.core.nav_graph import CORE_RES_DIR, NavGraph
 
-from . import RES_DIR
+from . import RES_DIR, shop_flow
+from .shop import load_scan_params
 
 # 单轮收菜总时限（秒，兜底墙钟）：全流程 = 清场 + 三槽收取 + 一键派遣 + ≤12 位
 # 造访候选的逐个判换，典型 2~3 分钟；取十分钟量级给弹窗插队留余量。
 RUN_DEADLINE_S = 900.0
+
+# 商店购买范围 → 任务卡摘要文案（值域与 resources/calibration/shop_scan.json 的 scope 段一致）
+_SCOPE_LABELS = {"epic": "只史诗", "epic_high": "史诗+高级", "all": "全品质"}
 
 
 class MotorcadeModule(ActivityModule):
@@ -39,18 +45,88 @@ class MotorcadeModule(ActivityModule):
     REQUIRED_ASSETS: tuple[str, ...] = (
         "resources/pipeline/motorcade.json",
         "resources/image/motorcade_visit_upgrade_arrow.png",
+        "resources/calibration/shop_scan.json",
     )
 
     # 统一调试流的存盘档位：导航段要图（UI 导航，帧率低）
     DEBUG_SAVE = "on"
 
-    # 零配置模块：无用户可调项
-    DEFAULT_MODULE_CONFIG: dict = {}
+    # ---------- 配置面（契约见 core/config_ui_contract.py） ----------
+
+    DEFAULT_MODULE_CONFIG: dict = {"auto_buy_parts": False, "buy_scope": "epic_high"}
+    CONFIG_UI_CONTRACT = 2
+    CONFIG_UI = {
+        "groups": [{
+            "title": "商店",
+            "fields": [
+                {
+                    "key": "auto_buy_parts",
+                    "type": "switch",
+                    "label": "自动购买配件",
+                    "description": "收菜与派遣完成、回到大厅后，再进经营商店购买有限购的"
+                                   "车架配件。越野组与无限购商品永不购买。",
+                },
+                {
+                    "key": "buy_scope",
+                    "type": "segmented",
+                    "label": "购买范围",
+                    "options": [{"value": key, "label": label}
+                                for key, label in _SCOPE_LABELS.items()],
+                    "visible_if": {"key": "auto_buy_parts", "op": "equals", "value": True},
+                },
+            ],
+        }],
+    }
+
+    @classmethod
+    def normalize_config(cls, config: dict) -> dict:
+        """施加档位不变量：非法范围折回默认，开关强制成布尔。
+
+        只处理**实际提交的键**。GUI 每次只提交改动的那一个字段，缺失键由 core
+        按默认值补齐；在这里补默认值会把用户刚改的另一个字段覆盖掉（选购买范围
+        会关掉开关，点开关会重置范围）。
+        """
+        out = dict(config)
+        if "auto_buy_parts" in out:
+            out["auto_buy_parts"] = bool(out["auto_buy_parts"])
+        if "buy_scope" in out:
+            scope = out["buy_scope"]
+            if not isinstance(scope, str) or scope not in _SCOPE_LABELS:
+                scope = cls.DEFAULT_MODULE_CONFIG["buy_scope"]
+            out["buy_scope"] = scope
+        return out
+
+    @classmethod
+    def config_summary(cls, config: dict) -> list[str]:
+        """任务卡摘要：只在开关打开时提示购买范围，关着时保持现状（空列表）。"""
+        cfg = cls.normalize_config({**cls.DEFAULT_MODULE_CONFIG, **config})
+        if not cfg["auto_buy_parts"]:
+            return []
+        return [f"配件购买：{_SCOPE_LABELS[cfg['buy_scope']]}"]
 
     def __init__(self, ctx: ActivityContext | None):
         super().__init__(ctx)
         self._graph: NavGraph | None = None
         self._log_grp = None
+        self._auto_buy_parts = bool(self.DEFAULT_MODULE_CONFIG["auto_buy_parts"])
+        self._buy_scope = str(self.DEFAULT_MODULE_CONFIG["buy_scope"])
+
+    # ---------- 模块配置（GUI 读写；运行实况走 _state） ----------
+
+    def get_module_config(self) -> dict:
+        effective = self.normalize_config({
+            "auto_buy_parts": self._auto_buy_parts, "buy_scope": self._buy_scope})
+        return dict(effective)
+
+    def set_module_config(self, config: dict) -> dict:
+        """写配置。控制器在启动时注入实例；非法值静默修正并返回最终值。"""
+        if isinstance(config, dict):
+            if "auto_buy_parts" in config:
+                self._auto_buy_parts = bool(config["auto_buy_parts"])
+            if "buy_scope" in config:
+                self._buy_scope = self.normalize_config(
+                    {"buy_scope": config["buy_scope"]})["buy_scope"]
+        return self.get_module_config()
 
     @property
     def current_stage(self) -> str | None:
@@ -134,7 +210,38 @@ class MotorcadeModule(ActivityModule):
                 self._tlog(f"[车队经营] 收菜未完成（{graph.last_outcome}）", "ERROR")
         finally:
             self._end_grp()
-        return ok
+        if not ok:
+            return False
+        if self._auto_buy_parts:
+            return self._run_shop_phase(graph)
+        return True
+
+    def _run_shop_phase(self, graph: NavGraph) -> bool:
+        """收菜完成后的商店购买段。
+
+        只有「收菜已回大厅」才会走到这里，所以本段的失败一律降级为 WARNING 并退回
+        大厅收尾；唯一例外是用户停止——那必须如实返回 False，不能让编排层以为这轮
+        正常结束。
+        """
+        self._open_grp("[车队经营] 商店购买", "session")
+        try:
+            params = load_scan_params()
+            buyer = shop_flow.ShopBuyer(
+                graph=graph,
+                ctx=self.ctx,
+                params=params,
+                cfg=shop_flow.ShopFlowConfig(scope=self._buy_scope),
+                log=self._tlog,
+            )
+            buyer.run()
+            if not self.ctx.lifecycle.running:
+                return False
+            return True
+        except Exception as exc:  # noqa: BLE001 —— 商店段故障不拖垮已完成的收菜
+            self._tlog(f"[车队经营] 商店段异常，已跳过：{type(exc).__name__}: {exc}", "ERROR")
+            return self.ctx.lifecycle.running
+        finally:
+            self._end_grp()
 
     def stop(self) -> None:
         """请求停止：置生命周期停止信号（run 轮询逐帧响应），并让在途任务尽快收摊。"""

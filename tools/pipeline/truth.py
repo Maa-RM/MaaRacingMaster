@@ -955,6 +955,7 @@ TEMPLATE_ROI_MAX_AREA = 0.6
 # 消灭字面量，而不是给盲区开一个登记位（2026-12-01 定）。
 MODULE_SIGNAL_FILES: dict[str, str] = {
     "plugins/infinite_drive/resources/policy/drive_signals.json": "infinite_drive.driving",
+    "plugins/motorcade/resources/calibration/shop_scan.json": "motorcade.shop",
 }
 
 # 文件名 → 选型分类。icon = 图形本身承载语义（箭头/叉/齿轮）；structural = 靠「位置 + 外观」
