@@ -48,3 +48,40 @@ def test_layering_red_line_covers_every_reference_slot():
     problems = ct.namespace_checks(fake, origin)
     refs = [p for p in problems if "引用模块节点" in p]
     assert len(refs) == 2, problems
+
+
+# ---------- 插件身份与节点前缀（manifest.ID 为真源） ----------
+
+def _fake_plugin(root: Path, dirname: str, manifest_text: str) -> Path:
+    d = root / dirname
+    d.mkdir(parents=True)
+    (d / "manifest.py").write_text(manifest_text, encoding="utf-8")
+    return d
+
+
+def test_manifest_id_checks_reject_missing_duplicate_and_public(tmp_path, monkeypatch):
+    """ID 缺失、非字面量、重复或占用公共前缀都必须报出具体 manifest。"""
+    plugins = tmp_path / "plugins"
+    _fake_plugin(plugins, "alpha", "ID = 'startup'\n")
+    _fake_plugin(plugins, "beta", "ID = 'dup'\n")
+    _fake_plugin(plugins, "gamma", "ID = 'dup'\n")
+    _fake_plugin(plugins, "delta", "ID = some_name\n")
+    monkeypatch.setattr(ct, "PLUGINS_DIR", plugins)
+
+    problems = ct.manifest_id_checks()
+    assert any("公共节点前缀" in p for p in problems), problems
+    assert any("重复" in p for p in problems), problems
+    assert any("字面量" in p for p in problems), problems
+
+
+def test_plugin_nodes_must_use_manifest_id_prefix(tmp_path, monkeypatch):
+    """目录改名但 ID 不变：节点必须仍用 ID 作前缀，目录名不算。"""
+    plugin_dir = _fake_plugin(tmp_path / "plugins", "renamed_dir", "ID = 'real_id'\n")
+    monkeypatch.setattr(ct, "PLUGIN_IDS", {plugin_dir: "real_id"})
+    pipeline = plugin_dir / "resources" / "pipeline" / "a.json"
+    graph = {"renamed_dir.hall": {}, "real_id.ok": {}}
+    origin = {"renamed_dir.hall": pipeline, "real_id.ok": pipeline}
+
+    problems = ct.plugin_prefix_checks(graph, origin)
+    assert any("renamed_dir.hall" in p and "real_id" in p for p in problems), problems
+    assert not any("real_id.ok" in p for p in problems), problems

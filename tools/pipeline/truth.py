@@ -20,8 +20,10 @@ stage_face_checks / page_checks）保留给离线工具做历史数据核对，�
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -43,21 +45,124 @@ STARTUP_DIR = PACK / "core" / "resources" / "startup"
 PLUGINS_DIR = PACK / "plugins"
 
 
+# 与 core/paths.py 的模块数据目录同口径：身份必须是单段安全名称。
+_SAFE_ID = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]*$")
+
+
 def _module_dirs() -> list[Path]:
-    """plugins/ 下带 module.py 的插件目录（模块命名空间与校验范围的判据来源）。"""
+    """plugins/ 下含 manifest.py 的插件目录（身份与校验范围的判据来源）。
+
+    入口文件名由 manifest.MODULE_CLASS 声明，可以不是 module.py；目录只负责
+    定位文件，身份取 manifest.ID。
+    """
     if not PLUGINS_DIR.is_dir():
         return []
     return sorted(p for p in PLUGINS_DIR.iterdir()
-                  if p.is_dir() and (p / "module.py").is_file())
+                  if p.is_dir() and (p / "manifest.py").is_file())
 
 
-MODULE_NS = frozenset(p.name for p in _module_dirs())
+def _read_manifest_id(manifest: Path) -> str | None:
+    """读 manifest.py 顶层 ``ID = "..."`` 字面量；缺失、非字面量或语法错误返回 None。"""
+    try:
+        tree = ast.parse(manifest.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError):
+        return None
+    for node in tree.body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == "ID"
+                and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)):
+            return node.value.value
+    return None
+
+
+PLUGIN_IDS: dict[Path, str] = {}
+for _plugin_dir in _module_dirs():
+    _pid = _read_manifest_id(_plugin_dir / "manifest.py")
+    if _pid is not None:
+        PLUGIN_IDS[_plugin_dir] = _pid
+
+MODULE_NS = frozenset(PLUGIN_IDS.values())
 # 退役插件命名空间冻结名单：归档区不参与默认扫描，但其命名空间仍属「业务层」——
 # core 真源占用或点名这些前缀同样是分层红线违规。随插件退役/复活维护。
 RETIRED_MODULE_NS = frozenset({"treasure", "speedrush"})
 KNOWN_MODULE_NS = MODULE_NS | RETIRED_MODULE_NS
 PLUGIN_PIPELINE_DIRS = [d / "resources" / "pipeline" for d in _module_dirs()
                         if (d / "resources" / "pipeline").is_dir()]
+
+
+def _public_node_prefixes() -> frozenset[str]:
+    """core 真源现有的节点前缀（插件 ID 不得占用，否则节点命名空间重叠）。"""
+    prefixes: set[str] = set()
+    for d in (CORE_PIPELINE_DIR, STARTUP_DIR):
+        if not d.is_dir():
+            continue
+        for f in d.rglob("*.json"):
+            if f.name == DEFAULT_PIPELINE_FILENAME:
+                continue
+            try:
+                nodes = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(nodes, dict):
+                continue
+            for name in nodes:
+                if isinstance(name, str) and not name.startswith("$") and "." in name:
+                    prefixes.add(name.split(".", 1)[0])
+    return frozenset(prefixes)
+
+
+def _display(path: Path) -> str:
+    """诊断展示用路径：仓库内用相对路径，仓库外（测试临时目录）用绝对路径。"""
+    try:
+        return str(path.relative_to(REPO))
+    except ValueError:
+        return str(path)
+
+
+def manifest_id_checks() -> list[str]:
+    """插件身份校验：ID 必须存在、唯一、是合法单段名，且不占用公共节点前缀。"""
+    problems: list[str] = []
+    public = _public_node_prefixes()
+    seen: dict[str, Path] = {}
+    for d in _module_dirs():
+        manifest = d / "manifest.py"
+        rel = _display(manifest)
+        raw = _read_manifest_id(manifest)
+        if raw is None:
+            problems.append(f"{rel}: 缺顶层字符串字面量 ID")
+            continue
+        if not _SAFE_ID.fullmatch(raw):
+            problems.append(f"{rel}: ID {raw!r} 不是合法单段名称"
+                            "（字母/数字/下划线开头，只含字母数字下划线连字符）")
+            continue
+        if raw in public:
+            problems.append(f"{rel}: ID {raw!r} 与公共节点前缀冲突")
+            continue
+        if raw in seen:
+            problems.append(f"{rel}: ID {raw!r} 与 {_display(seen[raw])} 重复")
+            continue
+        seen[raw] = manifest
+    return problems
+
+
+def plugin_prefix_checks(graph: dict, origin: dict) -> list[str]:
+    """插件图节点必须以自己的 manifest.ID 作前缀；目录名或他人 ID 都不行。"""
+    problems: list[str] = []
+    owners = {d.resolve(): mid for d, mid in PLUGIN_IDS.items()}
+    for name, f in origin.items():
+        resolved = f.resolve()
+        owner = next((d for d in owners if d in resolved.parents), None)
+        if owner is None:
+            continue
+        want = owners[owner]
+        got = name.split(".", 1)[0]
+        if got != want:
+            problems.append(
+                f"{name}（{_display(f)}）: 节点前缀 {got!r} 与 manifest.ID "
+                f"{want!r} 不一致 → 改用 {want}. 前缀")
+    return problems
 
 
 def module_policy_path(module: str, plugins_dir: Path = PLUGINS_DIR) -> Path:
@@ -1300,6 +1405,8 @@ def template_roi_area_checks(graph: dict) -> list[str]:
 def main() -> int:
     graph, origin = load_graph()
     errors, warns = validate_graph(graph)
+    errors += manifest_id_checks()                 # 插件身份：字面量 ID、唯一、合法
+    errors += plugin_prefix_checks(graph, origin)  # 插件节点前缀 = manifest.ID
     errors += action_checks(graph)
     errors += namespace_checks(graph, origin)
     errors += rect_checks(graph)    # 图侧几何全量（含无 policy 的模块）
