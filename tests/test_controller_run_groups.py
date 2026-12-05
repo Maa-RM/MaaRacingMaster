@@ -111,15 +111,15 @@ def _markers(rec):
 def test_happy_path_two_groups_in_order(env):
     c, rec, mod = env
     c.start_module("fake", None, {"max_daily_loops": 50})
-    assert rec.events[0] == ("group_start", "g-1", "session", "运行启动")
+    assert rec.events[0] == ("group_start", "g-1", "lifecycle", "运行启动")
     assert ("log", "g-1", "INFO",
             "[controller] 模块'fake'配置已注入: ['max_daily_loops']") in rec.events
     assert ("log", "g-1", "INFO",
             "WGC 中心采集器已就绪（全模块截图统一走缓存）") in rec.events
     seq = _markers(rec)
-    assert seq == [("group_start", "g-1", "session", "运行启动"),
+    assert seq == [("group_start", "g-1", "lifecycle", "运行启动"),
                    ("group_end", "g-1", "success"),
-                   ("group_start", "g-2", "session", "运行收尾"),
+                   ("group_start", "g-2", "lifecycle", "运行收尾"),
                    ("group_end", "g-2", "success")]
     # 正常完成不再有"结束后开关"行：关游戏/退出都是任务步骤，收尾组只放清理
     assert [e for e in rec.events
@@ -161,7 +161,7 @@ def test_startup_exception_group_ends_failure(env, monkeypatch):
     monkeypatch.setattr(ctl, "create_module", boom)
     with pytest.raises(RuntimeError):
         c.start_module("fake")
-    assert rec.events[0] == ("group_start", "g-1", "session", "运行启动")
+    assert rec.events[0] == ("group_start", "g-1", "lifecycle", "运行启动")
     assert ("group_end", "g-1", "failure") in rec.events
 
 
@@ -178,7 +178,7 @@ def test_connect_failure_lines_in_start_group(env, monkeypatch):
     assert ("group_end", "g-1", "failure") in rec.events
     assert not any(call[0] == "start" for call in mod.calls)
     # 收尾组照常存在（资源清理不受启动失败豁免）
-    assert ("group_start", "g-2", "session", "运行收尾") in rec.events
+    assert ("group_start", "g-2", "lifecycle", "运行收尾") in rec.events
 
 
 def test_connect_runs_in_start_group_when_hwnd_adopted(env, monkeypatch):

@@ -53,8 +53,12 @@ class _NullGroup:
         return False
 
 
-def _run_group(title: str, kind: str = "session"):
-    """controller 生命周期组（运行启动/运行收尾）；桩无 group() 时回退 legacy 行。"""
+def _run_group(title: str, kind: str = "lifecycle"):
+    """controller 生命周期组（运行启动/运行收尾）；桩无 group() 时回退 legacy 行。
+
+    `kind=lifecycle` 表示宿主家务组：前端不建卡，组内行按「其他日志」的渲染门槛
+    处理（正常 INFO 静默，WARNING+ 才可见），与 MAA 生态「成功静默、失败必显」同型。
+    """
     if getattr(logger, "group", None) is None:
         logger.log(title)
         return _NullGroup()

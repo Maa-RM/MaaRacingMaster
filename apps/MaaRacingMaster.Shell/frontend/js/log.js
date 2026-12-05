@@ -238,6 +238,12 @@
     events.forEach((rec) => {
       _remember(rec);
       if (rec.event_type === 'group_start') {
+        if (rec.kind === 'lifecycle') {
+          // 宿主生命周期组是家务，不是任务叙事（MAA 生态：成功静默、失败必显）：
+          // 不建卡、不打断散行序列，组内行按「其他日志」的渲染门槛处理。
+          _openGroups.set(rec.group_id, { sec: null });
+          return;
+        }
         const kind = (rec.kind === 'phase' || rec.kind === 'session' || rec.kind === 'loop')
           ? rec.kind : 'session';
         const title = rec.title || '';
@@ -250,6 +256,8 @@
       if (rec.event_type === 'group_end') {
         const g = _openGroups.get(rec.group_id);
         if (!g) return; // 无头组的 end 先到（start 被环形冲出）：正文行会建匿名卡，这里静默
+        _openGroups.delete(rec.group_id);
+        if (!g.sec) return; // lifecycle 组不挂徽章
         const pill = { success: 'ok', warning: 'warn', failure: 'err',
                        incomplete: 'part' }[rec.outcome] || 'ok';
         setPill(g.sec, pill);
@@ -261,7 +269,6 @@
           g.sec.classList.add('log-section--open');
           _syncTopBtn();
         }
-        _openGroups.delete(rec.group_id);
         return;
       }
       // log 事件
@@ -275,7 +282,11 @@
       const lvl = levelClassMap[rec.level] ? rec.level : 'INFO';
       const suffix = _fieldsSuffix(rec.fields);
       const rawText = '[' + rec.ts + '] [' + rec.level + '] ' + (rec.message || '') + suffix;
-      if (!g) { _bareAdd(rec.ts, lvl, _makeRow(lvl, (rec.message || '') + suffix, rawText)); return; }
+      if (!g || !g.sec) {
+        // 无组散行与 lifecycle 组内行同走容器：纯 INFO 静默，WARNING+ 才落 DOM。
+        _bareAdd(rec.ts, lvl, _makeRow(lvl, (rec.message || '') + suffix, rawText));
+        return;
+      }
       addRow(g.sec, _makeRow(lvl, (rec.message || '') + suffix, rawText));
     });
     fitTitles();
