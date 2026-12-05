@@ -1843,6 +1843,15 @@ def test_entry_slide_uses_drag_and_page_frame() -> None:
     drag = param["custom_action_param"]["drag"]
     assert drag["from"][1] > drag["to"][1], "向上滑，把底部 tab 拉进视野"
     assert drag["duration_ms"] >= 400
-    assert node["maxTimes"] == 2
+    assert node["maxTimes"] == 3
     assert not (IMAGE_DIR / "inf_rank_fun_tab.png").exists()
     assert not (IMAGE_DIR / "inf_fun_card.png").exists()
+
+
+def test_entry_tab_step_slides_before_retry() -> None:
+    """模块层按 FLOW 单节点执行入口步，不跑 __boot.dwell 的 next；
+    娱乐玩法 tab 未命中时必须在重试前先滑左列，否则滑动节点永远不会被执行。"""
+    from maaracing_master.plugins.infinite_drive import module as m
+
+    assert m._STEP_SLIDE_BEFORE_RETRY["入口·娱乐玩法"] == \
+        "infinite_drive.__boot.滑左列"

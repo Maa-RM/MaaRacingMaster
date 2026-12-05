@@ -125,6 +125,11 @@ STEP_CONFIRM: dict[str, str] = {
 STEP_MAX_RETRIES = 3
 STEP_WINDOW_S = 2.0
 STEP_POLL_S = 0.3
+# 左列 tab 被展开子项顶出显示区时，点击前先滑一段把目标 tab 拉回视野；
+# 只在对应入口步生效，滑不动时照常重发点击，不改变原重试上限。
+_STEP_SLIDE_BEFORE_RETRY: dict[str, str] = {
+    "入口·娱乐玩法": "infinite_drive.__boot.滑左列",
+}
 # 终局落点查询未取得结果时的有界重查：未知既不能判终局，也不该立刻当「还在活动内」
 SETTLE_END_RECHECK_TIMES = 3
 SETTLE_END_RECHECK_GAP_S = 0.3
@@ -963,6 +968,11 @@ class InfiniteDriveModule(ActivityModule):
                 # 落地确认没过窗就重发点击，settle 判「已生效」不豁免（见方法
                 # docstring）；重发前做一次偶发弹窗兜底（限频）——奖励链/通行证
                 # 升级这类弹窗盖住按钮时，重发的识别永远落空，先赶再发。
+                slide = _STEP_SLIDE_BEFORE_RETRY.get(stage)
+                if slide:
+                    self._graph.run(slide, slide, save=NAV_SAVE)
+                    if self._hall_reset:
+                        return False
                 self._sweep_transient_popup()
                 if self._hall_reset:
                     return False

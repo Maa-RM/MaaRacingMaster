@@ -942,11 +942,11 @@
                     "drag": {
                         "from": [
                             0.0781,
-                            0.8611
+                            0.8
                         ],
                         "to": [
                             0.0781,
-                            0.5
+                            0.52
                         ],
                         "duration_ms": 500
                     },
@@ -957,7 +957,7 @@
         "next": [
             "infinite_drive.点娱乐玩法"
         ],
-        "maxTimes": 2,
+        "maxTimes": 3,
         "exceededNext": [
             "infinite_drive.点开始挑战"
         ],

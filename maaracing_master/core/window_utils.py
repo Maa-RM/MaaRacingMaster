@@ -66,6 +66,8 @@ INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_ABSOLUTE = 0x8000
 KEYEVENTF_KEYUP = 0x0002
 # F13：标准键盘不存在该键，无任何系统/应用组合键副作用，用于解除前台锁定的安全注入键
 VK_F13 = 0x7C
@@ -137,6 +139,8 @@ _UD.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 _UD.ShowWindow.restype = wintypes.BOOL
 _UD.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
 _UD.GetCursorPos.restype = wintypes.BOOL
+_UD.GetSystemMetrics.argtypes = [ctypes.c_int]
+_UD.GetSystemMetrics.restype = ctypes.c_int
 _UD.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
 _UD.ClientToScreen.restype = wintypes.BOOL
 _UD.SendMessageW.argtypes = [
@@ -264,20 +268,28 @@ def send_left_drag(sx1: int, sy1: int, sx2: int, sy2: int,
     """前台(鼠标)：按住左键从 (sx1, sy1) 平滑拖到 (sx2, sy2)，最后抬起。
 
     v4 控制器没有可用 Swipe（内置动作全占位），列表滚动只能走这条真实输入通道。
-    steps 只影响轨迹平滑度；duration_ms 是按下到抬起的总时长，过短会被游戏当成点击。
+    移动必须走 SendInput 绝对坐标——只调 SetCursorPos 不产生游戏可读的原始鼠标
+    移动事件，表现是光标动了、列表没动。steps 只影响轨迹平滑度；duration_ms 是
+    按下到抬起的总时长，过短会被游戏当成点击。
     """
-    if not set_cursor_visible(sx1, sy1):
-        return False
-
-    def _event(flags: int) -> bool:
+    def _mouse(flags: int, x: int | None = None, y: int | None = None) -> bool:
         inp = _INPUT()
         inp.type = INPUT_MOUSE
         inp.u.mi.dwFlags = flags
-        inp.u.mi.dx = 0
-        inp.u.mi.dy = 0
+        if x is not None and y is not None:
+            sw = max(1, int(_UD.GetSystemMetrics(0)))
+            sh = max(1, int(_UD.GetSystemMetrics(1)))
+            inp.u.mi.dx = int(round(x * 65535 / sw))
+            inp.u.mi.dy = int(round(y * 65535 / sh))
+        else:
+            inp.u.mi.dx = 0
+            inp.u.mi.dy = 0
         return _UD.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT)) == 1
 
-    if not _event(MOUSEEVENTF_LEFTDOWN):
+    move_flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE
+    if not _mouse(move_flags, sx1, sy1):
+        return False
+    if not _mouse(MOUSEEVENTF_LEFTDOWN):
         return False
     time.sleep(0.03)
     n = max(1, int(steps))
@@ -286,11 +298,11 @@ def send_left_drag(sx1: int, sy1: int, sx2: int, sy2: int,
         t = i / n
         x = int(round(sx1 + (sx2 - sx1) * t))
         y = int(round(sy1 + (sy2 - sy1) * t))
-        if not _UD.SetCursorPos(x, y):
-            _event(MOUSEEVENTF_LEFTUP)
+        if not _mouse(move_flags, x, y):
+            _mouse(MOUSEEVENTF_LEFTUP)
             return False
         time.sleep(gap)
-    return _event(MOUSEEVENTF_LEFTUP)
+    return _mouse(MOUSEEVENTF_LEFTUP)
 
 
 # =====================================================================
