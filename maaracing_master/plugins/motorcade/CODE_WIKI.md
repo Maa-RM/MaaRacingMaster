@@ -14,6 +14,10 @@
 - 商店段节点统一是 `_module_driven` 单发节点（`motorcade._shop.*`，`_anchor_only` 无路由），由 `shop_flow.py` 一步一步驱动；`点经营` 另有单发版 `motorcade._shop.点经营`——原节点带 next 通往收菜链，直接跑会跑进 boot 轮询表。入口先探测「交易中心」铭牌：命中说明收菜已就地交棒、人在地图，直接往交易中心走；探不到才回退大厅入口。
 - 扫卡识别与过滤在 `shop.py`（纯函数，吃一帧 + 文字块）；屏幕事实（货架区、边缘阈值、卡宽卡距、关键词、弹窗四块 ROI）在 `resources/calibration/shop_scan.json`，加载时自检坐标与必需字段。
 
+## 业务卡与日志组
+
+一次运行一张「车队经营」卡，覆盖收菜、可选商店与退场；`start()` 在 `finally` 按实况显式提交终态。主动停止记 `incomplete` 并用 INFO 交代，核心失败 `failure`，正常完成 `success`，退场未确认或商店范围未确认 `warning`。商店段不再单独开卡，收口原因由 `shop_flow.ShopBuyer.last_outcome` / `range_confirmed` / `last_leave_ok` 提供。组协议见 [core CODE_WIKI §1.5.2](../../core/CODE_WIKI.md#152-组协议结构化日志adr-0007)。
+
 ## 六层动作（boot.next 优先级即步序）
 
 1. **清场**：奖励弹窗（晋升标题模板）→ 驱赶弹窗（advance）→ 点关闭弹窗
