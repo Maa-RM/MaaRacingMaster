@@ -1843,7 +1843,9 @@ def test_entry_slide_uses_drag_and_page_frame() -> None:
     drag = param["custom_action_param"]["drag"]
     assert drag["from"][1] > drag["to"][1], "向上滑，把底部 tab 拉进视野"
     assert drag["duration_ms"] >= 400
-    assert node["maxTimes"] == 3
+    assert node["next"] == ["infinite_drive.__confirm.娱乐玩法页"], \
+        "滑动只做只读确认，不再自带点击"
+    assert "maxTimes" not in node, "节点 schema 不支持 maxTimes，写了也不会生效"
     assert not (IMAGE_DIR / "inf_rank_fun_tab.png").exists()
     assert not (IMAGE_DIR / "inf_fun_card.png").exists()
 

@@ -941,6 +941,7 @@ class InfiniteDriveModule(ActivityModule):
         machine = StepMachine(max_retries=STEP_MAX_RETRIES, window_s=STEP_WINDOW_S,
                               clock=time.monotonic)
         send_click = True
+        last_click_sent = False
         landed_ever = False
         clicked_once = False
         confirm_pre = self._graph.run(confirm_node, confirm_node, save=NAV_SAVE)
@@ -965,11 +966,13 @@ class InfiniteDriveModule(ActivityModule):
                     landed_ever = True
                 if click_sent:
                     clicked_once = True
+                last_click_sent = click_sent
             page_ok = self._graph.run(confirm_node, confirm_node, save=NAV_SAVE)
-            page_changed = page_ok and not confirm_pre and clicked_once
+            was_pre = confirm_pre
+            page_changed = page_ok and not was_pre and clicked_once
             confirm_pre = page_ok
             cmd = machine.observe(
-                Verdict.SUCCESS if (page_ok and (landed_ever or page_changed))
+                Verdict.SUCCESS if (page_ok and (was_pre or landed_ever or page_changed))
                 else Verdict.PENDING)
             if cmd is Command.DONE:
                 return True
@@ -986,14 +989,13 @@ class InfiniteDriveModule(ActivityModule):
                     send_click = False
                     continue
                 slide = _STEP_SLIDE_BEFORE_RETRY.get(stage)
-                if slide:
-                    slid = self._graph.run(slide, slide, save=NAV_SAVE)
+                if slide and not last_click_sent:
+                    # 上一次连点击都没发出（目标 tab 不在视野）：先滑一次；
+                    # 滑完由本步自己重发点击并记账，滑左列不再自带点击，
+                    # 避免「影子点击」绕过 clicked_once/landed_ever。
+                    self._graph.run(slide, slide, save=NAV_SAVE)
                     if self._hall_reset:
                         return False
-                    # 滑动节点的 next 已经点过一次；本次重试只等落地确认，
-                    # 避免同一次重试里再点一遍入口。滑动没执行才走原重发。
-                    send_click = not slid
-                    continue
                 self._sweep_transient_popup()
                 if self._hall_reset:
                     return False

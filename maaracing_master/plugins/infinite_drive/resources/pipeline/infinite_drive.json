@@ -955,11 +955,7 @@
             }
         },
         "next": [
-            "infinite_drive.点娱乐玩法"
-        ],
-        "maxTimes": 3,
-        "exceededNext": [
-            "infinite_drive.点开始挑战"
+            "infinite_drive.__confirm.娱乐玩法页"
         ],
         "rate_limit": 300,
         "pre_delay": 0,
