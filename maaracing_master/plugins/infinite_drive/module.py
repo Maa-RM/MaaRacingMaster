@@ -60,7 +60,7 @@ from maaracing_master.core.base import ActivityContext, ActivityModule
 from maaracing_master.core.builtin_steps import STARTUP_IMAGE_DIR, STARTUP_PIPELINE
 from maaracing_master.core.hall_return import return_to_hall
 from maaracing_master.core.logger import logger
-from maaracing_master.core.nav_graph import NavGraph, ProbeOutcome
+from maaracing_master.core.nav_graph import PROBE_BUDGET_S, NavGraph, ProbeOutcome
 from maaracing_master.core.ocr import RapidOcrEngine
 from maaracing_master.core.paths import debug_dir
 from maaracing_master.core.session_layout import fresh_session_dir
@@ -320,6 +320,25 @@ def _refresh_config_ui() -> None:
     InfiniteDriveModule.CONFIG_UI = _build_config_ui(SOURCE_MODE)
 
 
+def _normalize_drive_mode(value) -> str:
+    """档位归一：只接受已知档位，其余回落直行（配置读回与运行时共用一条判据）。"""
+    return value if isinstance(value, str) and value in _DRIVE_MODES else "straight"
+
+
+def _normalize_round_total(value) -> int:
+    """轮数归一：非数值回落默认，负数归零，上限钳到协议允许的最大值。"""
+    try:
+        total = int(value) if isinstance(value, (int, float, str)) else _ROUND_TOTAL_DEFAULT
+    except (TypeError, ValueError):
+        total = _ROUND_TOTAL_DEFAULT
+    return min(_ROUND_TOTAL_MAX, max(0, total))
+
+
+def _probe_budget(deadline: float) -> float:
+    """单次探针预算不超过业务等待的剩余量。"""
+    return max(0.05, min(PROBE_BUDGET_S, deadline - time.monotonic()))
+
+
 def _best_card_slot(names: Sequence[str]) -> int:
     """按卡面名优先级选槽；纯函数，选卡与离线仿真共用。"""
     best_rank = flow_data.CARD_PRIORITY_DEFAULT
@@ -375,17 +394,11 @@ class InfiniteDriveModule(ActivityModule):
         """
         out = dict(config)
         if "drive_mode" in out:
-            mode = out["drive_mode"]
-            out["drive_mode"] = (mode if isinstance(mode, str) and mode in _DRIVE_MODES
-                                 else cls.DEFAULT_MODULE_CONFIG["drive_mode"])
+            out["drive_mode"] = _normalize_drive_mode(out["drive_mode"])
         if out.get("drive_mode") == "straight" and "record_mode" in out:
             out["record_mode"] = False
         if "round_total" in out:
-            try:
-                total = int(out["round_total"])
-            except (TypeError, ValueError):
-                total = _ROUND_TOTAL_DEFAULT
-            out["round_total"] = min(_ROUND_TOTAL_MAX, max(0, total))
+            out["round_total"] = _normalize_round_total(out["round_total"])
         return out
 
     @classmethod
@@ -397,16 +410,10 @@ class InfiniteDriveModule(ActivityModule):
         """
         out = dict(cls.DEFAULT_MODULE_CONFIG)
         out.update(config)
-        mode = out.get("drive_mode")
-        out["drive_mode"] = (mode if isinstance(mode, str) and mode in _DRIVE_MODES
-                             else cls.DEFAULT_MODULE_CONFIG["drive_mode"])
+        out["drive_mode"] = _normalize_drive_mode(out.get("drive_mode"))
         out["record_mode"] = (bool(out.get("record_mode"))
                               and out["drive_mode"] != "straight")
-        try:
-            total = int(out.get("round_total"))
-        except (TypeError, ValueError):
-            total = _ROUND_TOTAL_DEFAULT
-        out["round_total"] = min(_ROUND_TOTAL_MAX, max(0, total))
+        out["round_total"] = _normalize_round_total(out.get("round_total"))
         return out
 
     # 线程名 → 中文别名（core 嗅探线程后按此贴标签）
@@ -473,6 +480,8 @@ class InfiniteDriveModule(ActivityModule):
         # （序号供探测门用：入口链第 0 步本来就在大厅，探了没有新信息）
         self._next_hall_at = 0.0
         self._hall_reset = False
+        # 最近一次大厅探测结论：限频窗口内复用同一份证据，不能把「没查」当「不在」
+        self._last_hall: bool | None = None
         self._resume_attempts = 0
         self._stage_index = 0
         # 当前关卡号：准备页横幅读出（决定目标分与多关推进），0 = 尚未读到
@@ -854,12 +863,18 @@ class InfiniteDriveModule(ActivityModule):
                             return self._stop_received()
                         index = resumed
                         continue
-                    if stage == "结算·下一关" and self._settle_ends_run():
-                        # 终局结算（挑战失败 / 本轮关卡跑满）：结算按钮是「结束」，已回
-                        # 活动页且游戏自动归零进度——本轮到此为止，回关卡挑战开
-                        # 下一轮（break 走轮尾的常规收尾，轮数照常计入）。
-                        break
+                    if stage == "结算·下一关":
+                        ended = self._settle_ends_run()
+                        if ended is None:
+                            # 落点未知：既不按终局收，也不按晋级继续开下一轮。
+                            return self._stop_received()
+                        if ended:
+                            # 终局结算（挑战失败 / 本轮关卡跑满）：结算按钮是「结束」，已回
+                            # 活动页且游戏自动归零进度——本轮到此为止，回关卡挑战开
+                            # 下一轮（break 走轮尾的常规收尾，轮数照常计入）。
+                            break
                 self._hall_reset = False
+                self._last_hall = None
                 index += 1
             # 一轮正常走完：连续恢复计数清零（收口按连续次数设上限）
             self._resume_attempts = 0
@@ -1014,9 +1029,11 @@ class InfiniteDriveModule(ActivityModule):
         if wait_s is None:
             wait_s = CARD_ANCHOR_WAIT_S
         deadline = time.monotonic() + wait_s
-        last_seen = time.monotonic()
+        # 「连续缺席」从**首个有效 MISS** 起算：NOT_READY 会重置起点，不能拿
+        # 长时间未取得观测的间隔冒充连续负证据（单次 MISS 不能直接过门槛）。
+        miss_since: float | None = None
         while True:
-            if self._poll_hall():
+            if self._poll_hall(budget_s=_probe_budget(deadline)):
                 return False
             if want_present and self._graph.run(_EVENT_ANCHOR, _EVENT_ANCHOR,
                                                 save=NAV_SAVE):
@@ -1024,16 +1041,21 @@ class InfiniteDriveModule(ActivityModule):
                 if not self.ctx.lifecycle.sleep(STEP_POLL_S):
                     return False
                 continue
-            present = self._graph.probe(_CARD_ANCHOR)
+            budget = _probe_budget(deadline)
+            present = self._graph.probe(_CARD_ANCHOR, budget_s=budget)
             if want_present:
                 if present is ProbeOutcome.HIT:
                     return True
             elif present is ProbeOutcome.HIT:
-                last_seen = time.monotonic()  # 重见即重新起算静默期
+                miss_since = None
             elif present is ProbeOutcome.NOT_READY:
-                last_seen = time.monotonic()  # 本次没查成：不累计「连续不在」
-            elif time.monotonic() - last_seen >= quiet_s:
-                return True   # 连续有效未命中达门槛 = 商店已关
+                miss_since = None  # 本次没查成：不累计「连续不在」
+            else:
+                now = time.monotonic()
+                if miss_since is None:
+                    miss_since = now
+                if quiet_s <= 0 or now - miss_since >= quiet_s:
+                    return True   # 连续有效未命中达门槛 = 商店已关
             if not self._running or time.monotonic() >= deadline:
                 return False
             if not self.ctx.lifecycle.sleep(STEP_POLL_S):
@@ -1194,7 +1216,7 @@ class InfiniteDriveModule(ActivityModule):
             return False
         return bool(self._graph.run(_ADVANCE_DISMISS, _ADVANCE_DISMISS, save=NAV_SAVE))
 
-    def _poll_hall(self) -> bool | None:
+    def _poll_hall(self, *, budget_s: float | None = None) -> bool | None:
         """失联层判据：True = 大厅在位，False = 有效确认不在，None = 本次没查成。
 
         只读 probe（不点、不导航、不开调试段）；命中后调用方的等待循环立刻收步，
@@ -1211,17 +1233,22 @@ class InfiniteDriveModule(ActivityModule):
         assert self._graph is not None
         now = time.monotonic()
         if now < self._next_hall_at:
-            return False
+            # 限频窗口内没有新观测：复用最近一次结论。从未查过或上次未知时
+            # 返回 None，不能把「没查」当成「有效确认不在」去驱动清场动作。
+            return self._last_hall
         self._next_hall_at = now + HALL_PROBE_INTERVAL_S
-        outcome = self._graph.probe(_HALL_ANCHOR)
+        outcome = self._graph.probe(_HALL_ANCHOR, budget_s=budget_s)
         if outcome is ProbeOutcome.NOT_READY:
+            self._last_hall = None
             return None
         if outcome is ProbeOutcome.MISS:
+            self._last_hall = False
             return False
         self._hall_reset = True
+        self._last_hall = True
         return True
 
-    def _settle_ends_run(self) -> bool:
+    def _settle_ends_run(self) -> bool | None:
         """结算步落点是活动页 = 本局终局（挑战失败，或本轮关卡跑满后点「结束」）。
 
         结算页右下按钮在晋级与终局两态下图形相同（圆圈 + 箭头），只有右侧文案从
@@ -1230,20 +1257,31 @@ class InfiniteDriveModule(ActivityModule):
         回活动页（模式页），游戏自动把本轮进度归零，不需要再走放弃。胜负只用于
         日志：结算进度到头且达标 = 本轮跑满，其余（含读数缺失）= 挑战失败或胜负面
         未解析。分母取结算页进度条读数，不写死关数。
+
+        返回三态：True = 确认终局，False = 确认仍在活动内（晋级），None = 有界
+        重查后仍未取得落点证据。调用方不得把 None 当晋级继续开下一轮。
         """
         assert self._graph is not None
+        assert self.ctx is not None
         mode = self._graph.probe(_MODE_ANCHOR)
         if mode is ProbeOutcome.NOT_READY:
             # 本次没查成不能当终局证据，也先别按「还在活动内」继续：有界重查。
+            deadline = time.monotonic() + SETTLE_END_RECHECK_TIMES * SETTLE_END_RECHECK_GAP_S
             for _ in range(SETTLE_END_RECHECK_TIMES):
-                if not self.ctx.lifecycle.sleep(SETTLE_END_RECHECK_GAP_S):
-                    return False
-                mode = self._graph.probe(_MODE_ANCHOR)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                if not self.ctx.lifecycle.sleep(min(SETTLE_END_RECHECK_GAP_S, remaining)):
+                    return None
+                budget = _probe_budget(deadline)
+                mode = self._graph.probe(_MODE_ANCHOR, budget_s=budget)
                 if mode is not ProbeOutcome.NOT_READY:
                     break
+        if mode is ProbeOutcome.NOT_READY:
+            self._tlog("[无限驾驶] 终局落点重查后仍未取得结果，本轮中止以免把未知当晋级",
+                       "WARNING")
+            return None
         if mode is not ProbeOutcome.HIT:
-            if mode is ProbeOutcome.NOT_READY:
-                self._tlog("[无限驾驶] 终局落点查询未取得结果，按未终局继续", "WARNING")
             return False
         rec = self.last_settlement.get("record")
         rec = rec if isinstance(rec, dict) else {}
@@ -1315,6 +1353,7 @@ class InfiniteDriveModule(ActivityModule):
         self._resume_attempts += 1
         self._hall_reset = False
         self._next_hall_at = 0.0
+        self._last_hall = None
         self._tlog(f"[无限驾驶] 「{stage}」中断（当前页：{label}），从该页续跑"
                    f"（第 {self._resume_attempts}/{RESUME_MAX} 次）", "WARNING")
         if index in (0, LOOP_START_INDEX):

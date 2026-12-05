@@ -225,6 +225,7 @@ def test_run_flow_stops_after_round_total(monkeypatch) -> None:
     """刷满设定轮数即正常收尾；0 = 不限维持连刷（停止信号仍优先）。"""
     m = _module()
     m._running = True
+    m.ctx = _StubCtx()
     m._graph = _AllOkGraph()
     m._round_total = 2
     seen: list[str] = []
@@ -239,6 +240,7 @@ def test_run_flow_stops_after_round_total(monkeypatch) -> None:
     # 不限档：不因轮数停（由停止信号收）；这里用桩在第 3 轮后给停止信号
     m2 = _module()
     m2._running = True
+    m2.ctx = _StubCtx()
     m2._graph = _AllOkGraph()
     m2._round_total = 0
     _stub_flow_steps(monkeypatch, m2)
@@ -478,7 +480,7 @@ class _EventPageGraph:
             return True
         return False
 
-    def probe(self, node: str):
+    def probe(self, node: str, **_kwargs):
         from maaracing_master.core.nav_graph import ProbeOutcome
         from maaracing_master.plugins.infinite_drive import module as m
 
@@ -510,7 +512,7 @@ def test_wait_card_anchor_skips_dismiss_when_page_absent() -> None:
                 return False
             return False
 
-        def probe(self, node: str):
+        def probe(self, node: str, **_kwargs):
             from maaracing_master.core.nav_graph import ProbeOutcome
             from maaracing_master.plugins.infinite_drive import module as m
 
@@ -553,7 +555,7 @@ class _ShopGraph:
             return True
         return False
 
-    def probe(self, node: str):
+    def probe(self, node: str, **_kwargs):
         from maaracing_master.core.nav_graph import ProbeOutcome
 
         if node == self._m._CARD_ANCHOR:
@@ -611,7 +613,7 @@ def test_card_absence_unknown_never_confirms_closed(monkeypatch) -> None:
     from maaracing_master.plugins.infinite_drive import module as m
 
     class _UnknownGraph(_ShopGraph):
-        def probe(self, node: str):
+        def probe(self, node: str, **_kwargs):
             if node == self._m._CARD_ANCHOR:
                 self.anchor_checks += 1
                 return ProbeOutcome.NOT_READY
@@ -632,7 +634,7 @@ def test_card_absence_unknown_does_not_accumulate_silence(monkeypatch) -> None:
     from maaracing_master.plugins.infinite_drive import module as m
 
     class _BlinkGraph(_ShopGraph):
-        def probe(self, node: str):
+        def probe(self, node: str, **_kwargs):
             if node == self._m._CARD_ANCHOR:
                 self.anchor_checks += 1
                 seq = [ProbeOutcome.MISS, ProbeOutcome.NOT_READY, ProbeOutcome.MISS]
@@ -647,6 +649,33 @@ def test_card_absence_unknown_does_not_accumulate_silence(monkeypatch) -> None:
                                     quiet_s=0.002) is True
     # 第 2 拍未知必须重置静默起算点：错误实现会在第 2 拍就确认关闭
     assert graph.anchor_checks >= 3
+
+
+def test_card_absence_does_not_confirm_from_single_miss_after_unknown(monkeypatch) -> None:
+    """未知之后隔了很久的单次 MISS 不能冒充「连续缺席」达门槛。"""
+    import time
+
+    from maaracing_master.core.nav_graph import ProbeOutcome
+    from maaracing_master.plugins.infinite_drive import module as m
+
+    class _SingleMissGraph(_ShopGraph):
+        def probe(self, node: str, **_kwargs):
+            if node == self._m._CARD_ANCHOR:
+                self.anchor_checks += 1
+                if self.anchor_checks == 1:
+                    return ProbeOutcome.NOT_READY
+                if self.anchor_checks == 2:
+                    time.sleep(0.04)  # 跨过静默门槛后再给唯一一次 MISS
+                    return ProbeOutcome.MISS
+                return ProbeOutcome.NOT_READY
+            return super().probe(node)
+
+    monkeypatch.setattr(m, "STEP_POLL_S", 0.001)
+    module = _step_module(_SingleMissGraph(close_after_clicks=1))
+
+    assert module._wait_card_anchor(want_present=False, wait_s=0.1,
+                                    quiet_s=0.03) is False
+    assert module._graph.anchor_checks >= 2
 
 
 # ---------- 卡面名优先级表（离线仿真） ----------
@@ -1312,6 +1341,26 @@ def test_hall_probe_skipped_in_entry_chain(monkeypatch) -> None:
     assert graph.probes == 1
 
 
+def test_hall_probe_cooldown_reuses_unknown_not_false(monkeypatch) -> None:
+    """限频窗口内复用最近结论：上次未知就不能把「没查」当有效确认不在。"""
+    from maaracing_master.core.nav_graph import ProbeOutcome
+    from maaracing_master.plugins.infinite_drive import module as m
+
+    class _UnknownHallGraph(_HallSeenGraph):
+        def probe(self, _node: str, **_kwargs):
+            self.probes += 1
+            return ProbeOutcome.NOT_READY
+
+    monkeypatch.setattr(m, "HALL_PROBE_INTERVAL_S", 100.0)
+    graph = _UnknownHallGraph()
+    mod = _step_module(graph)
+    mod._stage_index = m._SETTLE_STAGE_INDEX
+
+    assert mod._poll_hall() is None
+    assert mod._poll_hall() is None, "冷却窗口内必须复用未知，不能返回 False"
+    assert graph.probes == 1
+
+
 def test_step_stops_immediately_when_hall_detected(monkeypatch) -> None:
     """重发窗口里发现已回大厅：立刻收步，不再耗重发预算。"""
     from maaracing_master.plugins.infinite_drive import module as m
@@ -1507,6 +1556,7 @@ def _run_level_flow(levels, monkeypatch, *, target=1, round_total=1):
 
     mod = _module()
     mod._running = True
+    mod.ctx = _StubCtx()
     mod._graph = _AllOkGraph()
     mod._round_total = round_total
     monkeypatch.setattr(m, "_TARGET_LEVEL", target)
@@ -1621,6 +1671,7 @@ def test_settle_end_returns_to_activity_and_starts_new_round(monkeypatch) -> Non
     """终局结算（失败/本轮关卡跑满）不走放弃：回活动页后本轮结束，下一轮从关卡挑战重开。"""
     mod = _module()
     mod._running = True
+    mod.ctx = _StubCtx()
     mod._graph = _ModeLandedGraph()
     mod._round_total = 2
     seen: list[str] = []
@@ -1639,6 +1690,29 @@ def test_settle_end_returns_to_activity_and_starts_new_round(monkeypatch) -> Non
     assert seen.count("关卡挑战") == 2       # 每轮都从活动页的关卡挑战重开
     assert mod._current_level == 0           # 关卡缓存随终局清空
     assert any("终局" in line for line in logs)
+
+
+def test_settle_end_unknown_aborts_instead_of_promoting(monkeypatch) -> None:
+    """终局落点重查耗尽仍然未知：本轮中止，不能按晋级再开一轮。"""
+    from maaracing_master.core.nav_graph import ProbeOutcome
+
+    class _ModeUnknownGraph(_AllOkGraph):
+        def probe(self, node: str, **_kwargs):
+            return ProbeOutcome.NOT_READY
+
+    mod = _module()
+    mod._running = True
+    mod.ctx = _StubCtx()
+    mod._graph = _ModeUnknownGraph()
+    mod._round_total = 2
+    logs: list[str] = []
+    _stub_flow_steps(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_read_settlement", lambda: None)
+    monkeypatch.setattr(mod, "_tlog", lambda msg, level="INFO": logs.append(msg))
+
+    assert mod._run_flow(0) is False
+    assert mod._round_no == 1, "落点未知时不得再开下一轮"
+    assert any("本轮中止" in line for line in logs)
 
 
 def test_settle_end_logs_failure_and_full_clear(monkeypatch) -> None:
