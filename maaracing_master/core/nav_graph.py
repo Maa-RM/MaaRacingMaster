@@ -38,6 +38,7 @@
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import shutil
 import tempfile
@@ -220,11 +221,51 @@ def _no_readable_template(stats: dict) -> bool:
 
 
 def _recognizer_error(detail) -> str:
-    """识别详情里由识别器自报的数据错误（截图失败 / 无识别依据 / 模板不可读）。"""
-    inner = getattr(detail, "detail", None)
-    if not isinstance(inner, dict):
-        return ""
-    return str(inner.get("error") or "")
+    """从框架识别详情里取识别器自报的数据错误（截图失败 / 无识别依据 / 模板不可读）。
+
+    真实 SDK 的层次：``RecognitionDetail.best_result`` 是
+    ``CustomRecognitionResult``，自定义识别返回的 dict 在它的 ``detail`` 上；
+    And/Or 的 ``best_result`` 是 ``OrRecognitionResult(sub_results=[...])``，
+    错误藏在子识别详情里。``RecognitionDetail`` 自身没有 ``detail`` 字段——单测里
+    的 MagicMock 会凭空提供任意属性，不能拿它当形状依据。``raw_detail`` 是兜底：
+    某些版本把自定义详情直接留在原始 JSON 上。
+    """
+    seen: set[int] = set()
+    stack: list = [detail]
+    while stack:
+        item = stack.pop()
+        if item is None or id(item) in seen:
+            continue
+        seen.add(id(item))
+        inner = getattr(item, "detail", None)
+        if isinstance(inner, dict):
+            err = inner.get("error")
+            if err:
+                return str(err)
+        if isinstance(item, dict):
+            stack.extend(item.values())
+            continue
+        if isinstance(item, (list, tuple)):
+            stack.extend(item)
+            continue
+        # 只遍历框架的结果对象：MagicMock 的任意属性会返回新的子 mock，
+        # 无形状也无限深；dataclass 是 SDK 结果类型的可靠边界。
+        if not dataclasses.is_dataclass(item):
+            continue
+        for attr in ("best_result", "all_results", "filtered_results", "sub_results"):
+            value = getattr(item, attr, None)
+            if isinstance(value, (list, tuple)):
+                stack.extend(value)
+            elif value is not None:
+                stack.append(value)
+        raw = getattr(item, "raw_detail", None)
+        if isinstance(raw, dict):
+            err = raw.get("error")
+            if err:
+                return str(err)
+        elif isinstance(raw, list):
+            stack.extend(raw)
+    return ""
 
 
 class TemplateRecognizer(CustomRecognition):

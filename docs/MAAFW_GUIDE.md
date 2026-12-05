@@ -532,7 +532,10 @@ Custom 名，M9A 用 PascalCase，MAA 用中文名）。据此本项目定案：
   代价：框架**不校验**这些名字，拼错要到运行期才 `Bad sub ref` 静默判该 Or 未命中，
   且 `[Anchor]名` 在子项里同样按字面节点名解析=死引用 → 闭合由 `truth` 补；**回调名
   口径**：子项识别由自定义识别实现时，回调里的 `node_name` 是**被引规格节点名**，不是
-  消费者名——日志与异常定位按规格名看，动作回调仍落在消费者节点上）；
+  消费者名——日志与异常定位按规格名看，动作回调仍落在消费者节点上；**识别详情读取**：
+  `RecognitionDetail` 只有 `hit/box/best_result/all_results/raw_detail`，没有 `detail`；
+  自定义识别的返回 dict 在 `best_result.detail`，And/Or 的 `best_result.sub_results[*]`
+  是子 `RecognitionDetail`。错误藏在子项里，读取必须递归而不能只取一层）；
   `default_pipeline.json`（参数下沉，四级优先级，`attach` 走 dict merge）、
   `pipeline_override`（节点级补丁；`PipelineResMgr` 重解析时以**已加载的同名节点**为
   default，这是协议内唯一"改一处而不重写整节点"的形态）、`interface.json` 的

@@ -391,6 +391,74 @@ for img_path, entry, add_motorcade in (
     assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
 
 
+def test_probe_distinguishes_miss_from_missing_template_real_maafw():
+    """真实 MaaFW：有效未命中、命中、模板不可读必须给出三种不同结果。
+
+    历史（2026-12-05 复核）：探针读了 ``RecognitionDetail.detail``，而真实 SDK
+    把自定义识别的 detail 放在 ``best_result.detail``；``Or`` 还多包一层子识别。
+    结果模板缺失也被当成 ``MISS``，上层会据此判断「页面不在」并推进流程。
+    单测的 MagicMock 恰好提供了 ``.detail``，把这条路径掩盖了。
+
+    独立子进程构造原生句柄，避免把 Maa C 句柄析构带进主 pytest 进程。
+    """
+    repo = Path(__file__).resolve().parents[1]
+    script = """
+from pathlib import Path
+from unittest.mock import MagicMock
+import cv2
+from maaracing_master.core import nav_graph as ng
+
+bgr = cv2.imread("tests/fixtures/claim_popup_0609.png")
+rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+blank = rgb * 0
+
+ctx = MagicMock()
+ctx.lifecycle.running = True
+ctx.lifecycle.sleep.return_value = True
+ctx.click_mode = "real"
+ctx.intent_mode = False
+ctx.debug = None
+ctx.capture.frame_with_age.return_value = (blank, 1, 0.0, 0.0)
+ctx.capture.screenshot.return_value = bgr
+ctx.bind_tasker = lambda tasker, resource: tasker.bind(resource, ng.WgcapController(ctx.capture))
+
+g = ng.NavGraph(ctx)
+g.add_plugin(
+    Path("maaracing_master/core/resources/startup/pipeline.json"),
+    Path("maaracing_master/core/resources/startup/image"),
+)
+assert g.load()
+
+entries = ("startup.spec.reward_title", "startup.popup.continue")
+
+# 空白画面：模板可读、识别完成、未命中 → MISS
+for entry in entries:
+    assert g.probe(entry) is ng.ProbeOutcome.MISS, (entry, "blank")
+
+# 真实弹窗帧：命中 → HIT
+ctx.capture.frame_with_age.return_value = (rgb, 2, 0.0, 0.0)
+for entry in entries:
+    assert g.probe(entry) is ng.ProbeOutcome.HIT, (entry, "popup")
+
+# 模板全部不可读：本次没有识别依据 → NOT_READY（不能当页面不在）
+g.image_dirs = []
+for entry in entries:
+    assert g.probe(entry) is ng.ProbeOutcome.NOT_READY, (entry, "missing template")
+
+assert g.shutdown() is True
+"""
+    proc = subprocess.run(
+        [sys.executable, "-X", "utf8", "-c", script],
+        cwd=str(repo),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+    assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+
+
 def test_input_action_requires_exactly_one_of_point_and_button(pure_maa):
     """两个都给 = 意图不明；两个都不给 = 空动作。两种都当场失败。"""
     graph = MagicMock()
