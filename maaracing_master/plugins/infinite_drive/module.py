@@ -123,6 +123,9 @@ STEP_CONFIRM: dict[str, str] = {
 STEP_MAX_RETRIES = 3
 STEP_WINDOW_S = 2.0
 STEP_POLL_S = 0.3
+# 终局落点查询未取得结果时的有界重查：未知既不能判终局，也不该立刻当「还在活动内」
+SETTLE_END_RECHECK_TIMES = 3
+SETTLE_END_RECHECK_GAP_S = 0.3
 
 _CARD_ANCHOR = "infinite_drive.__confirm.卡牌选择"
 # 阶段2商店自动弹事件介绍页（每回合，点空白才关，盖住选卡页）：等选卡页的循环里
@@ -975,10 +978,10 @@ class InfiniteDriveModule(ActivityModule):
         （动作节点自带锚点识别，不在位不会发出），点没生效下一拍会再次进入重发，
         直到页面消失露出选卡页——每回合必弹，主动查的成本是每拍一次紧 ROI 模板。
 
-        want_present=False 是「持续消失」判据：锚点连续不在达 ``quiet_s`` 才算
-        消失（候选刷新动画会让锚点闪失 1~2s，不能算商店已关）；重见即重新起算，
-        ``wait_s`` 是硬上限，锚点一直在位也会到期返回 False，不会无限等。
-        quiet_s=0 退化为「首次不在即返回」。
+        want_present=False 是「持续消失」判据：锚点连续**有效未命中**达 ``quiet_s``
+        才算消失（候选刷新动画会让锚点闪失 1~2s，不能算商店已关）；重见即重新起算。
+        ``NOT_READY``（本次没查成）不算「不在」，重置静默起算点，不能跨越中间
+        缺失的观测累计静默。``wait_s`` 是硬上限，锚点一直在位也会到期返回 False。
         """
         assert self._graph is not None
         assert self.ctx is not None
@@ -995,15 +998,16 @@ class InfiniteDriveModule(ActivityModule):
                 if not self.ctx.lifecycle.sleep(STEP_POLL_S):
                     return False
                 continue
-            present = bool(self._graph.run(_CARD_ANCHOR, _CARD_ANCHOR,
-                                           save=NAV_SAVE))
+            present = self._graph.probe(_CARD_ANCHOR)
             if want_present:
-                if present:
+                if present is ProbeOutcome.HIT:
                     return True
-            elif present:
+            elif present is ProbeOutcome.HIT:
                 last_seen = time.monotonic()  # 重见即重新起算静默期
+            elif present is ProbeOutcome.NOT_READY:
+                last_seen = time.monotonic()  # 本次没查成：不累计「连续不在」
             elif time.monotonic() - last_seen >= quiet_s:
-                return True   # 持续不在达门槛 = 商店已关
+                return True   # 连续有效未命中达门槛 = 商店已关
             if not self._running or time.monotonic() >= deadline:
                 return False
             if not self.ctx.lifecycle.sleep(STEP_POLL_S):
@@ -1159,16 +1163,20 @@ class InfiniteDriveModule(ActivityModule):
         if not force and now < self._next_sweep_at:
             return False
         self._next_sweep_at = now + ADVANCE_SWEEP_INTERVAL_S
-        if self._poll_hall():
+        if self._poll_hall() is not False:
+            # 已失联（True）或这次大厅查询没查成（None）：都不点推进文案。
             return False
         return bool(self._graph.run(_ADVANCE_DISMISS, _ADVANCE_DISMISS, save=NAV_SAVE))
 
-    def _poll_hall(self) -> bool:
-        """失联层判据：流程外页面（大厅）在位即置「本轮被打断」。
+    def _poll_hall(self) -> bool | None:
+        """失联层判据：True = 大厅在位，False = 有效确认不在，None = 本次没查成。
 
         只读 probe（不点、不导航、不开调试段）；命中后调用方的等待循环立刻收步，
         不再耗重发预算，续跑统一由 _run_flow 的失败收口按页面路由。入口链第 0 步
         不探测——那一步本来就在大厅，探了没有新信息。
+
+        未知（None）不构成失联证据，也不构成「还在流程内」的证据；调用方不得借
+        它点清场、重发、退大厅或重开，只能按各自的等待预算处理。
         """
         if self._hall_reset:
             return True
@@ -1179,7 +1187,10 @@ class InfiniteDriveModule(ActivityModule):
         if now < self._next_hall_at:
             return False
         self._next_hall_at = now + HALL_PROBE_INTERVAL_S
-        if self._graph.probe(_HALL_ANCHOR) is not ProbeOutcome.HIT:
+        outcome = self._graph.probe(_HALL_ANCHOR)
+        if outcome is ProbeOutcome.NOT_READY:
+            return None
+        if outcome is ProbeOutcome.MISS:
             return False
         self._hall_reset = True
         return True
@@ -1195,7 +1206,18 @@ class InfiniteDriveModule(ActivityModule):
         未解析。分母取结算页进度条读数，不写死关数。
         """
         assert self._graph is not None
-        if self._graph.probe(_MODE_ANCHOR) is not ProbeOutcome.HIT:
+        mode = self._graph.probe(_MODE_ANCHOR)
+        if mode is ProbeOutcome.NOT_READY:
+            # 本次没查成不能当终局证据，也先别按「还在活动内」继续：有界重查。
+            for _ in range(SETTLE_END_RECHECK_TIMES):
+                if not self.ctx.lifecycle.sleep(SETTLE_END_RECHECK_GAP_S):
+                    return False
+                mode = self._graph.probe(_MODE_ANCHOR)
+                if mode is not ProbeOutcome.NOT_READY:
+                    break
+        if mode is not ProbeOutcome.HIT:
+            if mode is ProbeOutcome.NOT_READY:
+                self._tlog("[无限驾驶] 终局落点查询未取得结果，按未终局继续", "WARNING")
             return False
         rec = self.last_settlement.get("record")
         rec = rec if isinstance(rec, dict) else {}
@@ -1242,10 +1264,20 @@ class InfiniteDriveModule(ActivityModule):
         # 所以先清一次（推进型兜底点完是原流程继续，方向正确）。
         self._sweep_transient_popup(force=True)
         route: tuple[int, str] | None = None
+        unknown = False
         for node, index, label in _RESUME_ROUTES:
-            if self._graph.probe(node) is ProbeOutcome.HIT:
+            outcome = self._graph.probe(node)
+            if outcome is ProbeOutcome.HIT:
                 route = (index, label)
                 break
+            if outcome is ProbeOutcome.NOT_READY:
+                unknown = True
+        if route is None and unknown:
+            # 有页面查询没取得结果：既不能按未知页面退大厅（会把真异常掩盖成
+            # 「页面认不出」），也不能猜一个后续步骤重开。交回调用方中止。
+            self._tlog(f"[无限驾驶] 「{stage}」中断，页面查询未取得结果，"
+                       "本次不续跑也不退大厅", "WARNING")
+            return None
         if route is None:
             # 崩溃层：页面已经认不出来，只能往回退；回到大厅等于重置流程。
             if not return_to_hall(self._graph, _HALL_ANCHOR):

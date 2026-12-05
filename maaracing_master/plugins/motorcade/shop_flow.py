@@ -122,19 +122,45 @@ class ShopBuyer:
 
         全部走 `_module_driven` 单发节点：图里带 next 的节点会把流程带进收菜轮询表，
         所以这里一步一点一确认，超时由本文件兜。
+
+        `NOT_READY` 是「这次没查成」，不能当作「页面不在」去回退大厅或重试进店：
+        未知页面上的入口动作可能点错东西，也可能重复开一笔流程。直接放弃本段。
         """
-        if not self._wait_probe(NODE_MARKET, MAP_PROBE_S):
-            if not (self._graph.run(NODE_OPEN_HALL, deadline_s=ENTRY_HALL_S)
-                    and self._wait_probe(NODE_CONFIRM_MAP, ENTRY_HALL_S)):
+        market = self._wait_probe(NODE_MARKET, MAP_PROBE_S)
+        if market is ProbeOutcome.NOT_READY:
+            self._log("[商店] 交易中心查询未取得结果，本次不进入商店", "WARNING")
+            return False
+        if market is not ProbeOutcome.HIT:
+            if not self._graph.run(NODE_OPEN_HALL, deadline_s=ENTRY_HALL_S):
                 self._log("[商店] 未能进入经营地图，跳过商店段", "WARNING")
+                return False
+            if self._wait_probe(NODE_CONFIRM_MAP, ENTRY_HALL_S) is not ProbeOutcome.HIT:
+                self._log("[商店] 未能确认经营地图，跳过商店段", "WARNING")
                 return False
         for attempt in range(2):
             if not self._running():
                 return False
-            if (self._graph.run(NODE_MARKET, deadline_s=NODE_SHORT_S)
-                    and self._wait_probe(NODE_MARKET_DETAIL, DIALOG_WAIT_S)
-                    and self._graph.run(NODE_ENTER_SHOP, deadline_s=NODE_SHORT_S)
-                    and self._wait_probe(NODE_SHOP_READY, DIALOG_WAIT_S)):
+            if not self._graph.run(NODE_MARKET, deadline_s=NODE_SHORT_S):
+                self._log(f"[商店] 进店第 {attempt + 1} 次未到位，重试", "WARNING")
+                self._sleep(RESCAN_GAP_S)
+                continue
+            detail = self._wait_probe(NODE_MARKET_DETAIL, DIALOG_WAIT_S)
+            if detail is ProbeOutcome.NOT_READY:
+                self._log("[商店] 交易中心详情查询未取得结果，本次不进入商店", "WARNING")
+                return False
+            if detail is not ProbeOutcome.HIT:
+                self._log(f"[商店] 进店第 {attempt + 1} 次未到位，重试", "WARNING")
+                self._sleep(RESCAN_GAP_S)
+                continue
+            if not self._graph.run(NODE_ENTER_SHOP, deadline_s=NODE_SHORT_S):
+                self._log(f"[商店] 进店第 {attempt + 1} 次未到位，重试", "WARNING")
+                self._sleep(RESCAN_GAP_S)
+                continue
+            ready = self._wait_probe(NODE_SHOP_READY, DIALOG_WAIT_S)
+            if ready is ProbeOutcome.NOT_READY:
+                self._log("[商店] 商店就绪查询未取得结果，本次不进入商店", "WARNING")
+                return False
+            if ready is ProbeOutcome.HIT:
                 self._log("[商店] 已进入经营商店")
                 return True
             self._log(f"[商店] 进店第 {attempt + 1} 次未到位，重试", "WARNING")
@@ -142,16 +168,24 @@ class ShopBuyer:
         self._log("[商店] 交易中心入口未打通，跳过商店段", "WARNING")
         return False
 
-    def _wait_probe(self, node: str, timeout_s: float) -> bool:
-        """反复只读探测某节点，直到命中或超时。只读探测不改图状态。"""
+    def _wait_probe(self, node: str, timeout_s: float) -> ProbeOutcome:
+        """反复只读探测某节点，直到命中或超时。
+
+        超时时区分证据强度：期间见过有效未命中才返回 `MISS`；一次有效结果都没
+        取得过返回 `NOT_READY`，调用方不得借它触发入口退路或重复付费动作。
+        """
         deadline = time.monotonic() + timeout_s
+        saw_miss = False
         while time.monotonic() < deadline:
             if not self._running():
-                return False
-            if self._graph.probe(node) is ProbeOutcome.HIT:
-                return True
+                return ProbeOutcome.NOT_READY
+            outcome = self._graph.probe(node)
+            if outcome is ProbeOutcome.HIT:
+                return ProbeOutcome.HIT
+            if outcome is ProbeOutcome.MISS:
+                saw_miss = True
             self._sleep(POLL_S)
-        return False
+        return ProbeOutcome.MISS if saw_miss else ProbeOutcome.NOT_READY
 
     def _leave(self) -> None:
         if not self._running():
@@ -223,8 +257,12 @@ class ShopBuyer:
         cx, cy = item.cell.center
         if not self._graph.click(cx, cy, item.cell.rect, CLICK_S):
             return _RESULT_STOPPED if not self._running() else _RESULT_UNKNOWN
-        if not self._wait_dialog():
-            self._log(f"[商店] 点卡后购买弹窗没出现：{item.name}", "WARNING")
+        outcome_state = self._wait_dialog()
+        if outcome_state is not ProbeOutcome.HIT:
+            if outcome_state is ProbeOutcome.MISS:
+                self._log(f"[商店] 点卡后购买弹窗没出现：{item.name}", "WARNING")
+            else:
+                self._log(f"[商店] 点卡后购买弹窗查询未取得结果：{item.name}", "WARNING")
             self._close_dialog()
             return _RESULT_UNKNOWN
 
@@ -252,19 +290,28 @@ class ShopBuyer:
             return _RESULT_NO_MONEY
         if outcome == "stopped":
             return _RESULT_STOPPED
+        if outcome == "unknown":
+            self._log("[商店] 购买结果未取得（奖励/不足查询未完成），按未核实处理", "WARNING")
+            self._close_dialog()
+            return _RESULT_UNKNOWN
         self._log("[商店] 点购买后既没奖励也没不足提示", "WARNING")
         self._close_dialog()
         return _RESULT_UNKNOWN
 
-    def _wait_dialog(self) -> bool:
+    def _wait_dialog(self) -> ProbeOutcome:
+        """等购买弹窗出现；超时区分有效未命中与未取得结果。"""
         deadline = time.monotonic() + DIALOG_WAIT_S
+        saw_miss = False
         while time.monotonic() < deadline:
             if not self._running():
-                return False
-            if self._graph.probe(NODE_BUY_DIALOG) is ProbeOutcome.HIT:
-                return True
+                return ProbeOutcome.NOT_READY
+            outcome = self._graph.probe(NODE_BUY_DIALOG)
+            if outcome is ProbeOutcome.HIT:
+                return ProbeOutcome.HIT
+            if outcome is ProbeOutcome.MISS:
+                saw_miss = True
             self._sleep(POLL_S)
-        return False
+        return ProbeOutcome.MISS if saw_miss else ProbeOutcome.NOT_READY
 
     def _read_dialog(self) -> dict:
         """读弹窗里的品名 / 限购 / 消耗。读不到给 None，不猜。"""
@@ -298,24 +345,50 @@ class ShopBuyer:
         return shop.quality_of(name, self._params) == item.quality
 
     def _wait_outcome(self) -> str:
-        """购买后的三选一：奖励弹窗 / 资金不足 / 超时。"""
+        """购买后的三选一：奖励弹窗 / 资金不足 / 超时或未取得结果。
+
+        只有最后一拍两个查询都给出有效未命中，超时才表示「既没奖励也没不足提示」；
+        最后一拍有任何一次没查成，就按「未取得结果」收口，不拿未知当否定——
+        错误地宣布购买失败会诱使上层重试扣款。
+        """
         deadline = time.monotonic() + OUTCOME_WAIT_S
+        last_all_miss = False
         while time.monotonic() < deadline:
             if not self._running():
                 return "stopped"
-            if self._graph.probe(NODE_REWARD) is ProbeOutcome.HIT:
+            reward = self._graph.probe(NODE_REWARD)
+            if reward is ProbeOutcome.HIT:
                 return "reward"
-            if self._graph.probe(NODE_NO_MONEY) is ProbeOutcome.HIT:
+            no_money = self._graph.probe(NODE_NO_MONEY)
+            if no_money is ProbeOutcome.HIT:
                 return "no_money"
+            last_all_miss = (reward is ProbeOutcome.MISS
+                             and no_money is ProbeOutcome.MISS)
             self._sleep(POLL_S)
-        return "timeout"
+        return "timeout" if last_all_miss else "unknown"
 
     def _claim_reward(self) -> None:
-        """点掉奖励弹窗（可能多页），直到它不在。"""
+        """点掉奖励弹窗（可能多页），直到有效确认它不在。
+
+        购买事实已由奖励命中确认，弹窗关没关妥不改变这笔购买；`NOT_READY`
+        只表示这次没查成，不能当作「已关闭」提前结束，否则下一张卡可能点在
+        残留弹窗上。等待有界，超时留痕。
+        """
         for _ in range(3):
             if not self._graph.run(NODE_REWARD, deadline_s=NODE_SHORT_S):
                 return
-            if self._graph.probe(NODE_REWARD) is not ProbeOutcome.HIT:
+            deadline = time.monotonic() + NODE_SHORT_S
+            while time.monotonic() < deadline:
+                if not self._running():
+                    return
+                outcome = self._graph.probe(NODE_REWARD)
+                if outcome is ProbeOutcome.MISS:
+                    return
+                if outcome is ProbeOutcome.HIT:
+                    break  # 还有一页，回到外层再点
+                self._sleep(POLL_S)
+            else:
+                self._log("[商店] 奖励弹窗关闭未确认（查询未取得结果）", "WARNING")
                 return
 
     def _close_dialog(self) -> None:

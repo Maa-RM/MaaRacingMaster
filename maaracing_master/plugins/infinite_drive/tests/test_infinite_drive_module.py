@@ -424,10 +424,17 @@ class _EventPageGraph:
         if entry == m._EVENT_DISMISS:
             self.dismiss_clicks += 1
             return True
-        if entry == m._CARD_ANCHOR:
-            self.card_checks += 1
-            return self.dismiss_clicks > 0   # 关掉后选卡页才可见
         return False
+
+    def probe(self, node: str):
+        from maaracing_master.core.nav_graph import ProbeOutcome
+        from maaracing_master.plugins.infinite_drive import module as m
+
+        if node == m._CARD_ANCHOR:
+            self.card_checks += 1
+            return (ProbeOutcome.HIT if self.dismiss_clicks > 0
+                    else ProbeOutcome.MISS)  # 关掉后选卡页才可见
+        return ProbeOutcome.MISS
 
 
 def test_wait_card_anchor_dismisses_event_page() -> None:
@@ -442,17 +449,23 @@ def test_wait_card_anchor_dismisses_event_page() -> None:
 
 def test_wait_card_anchor_skips_dismiss_when_page_absent() -> None:
     """事件页不在位（或已关）→ 不发任何空白点击，直接等选卡页。"""
-    from maaracing_master.plugins.infinite_drive import module as m
-
     class _NoEventGraph(_EventPageGraph):
         def run(self, entry: str, _reached: str | None = None, **kwargs) -> bool:
+            from maaracing_master.plugins.infinite_drive import module as m
+
             if entry == m._EVENT_ANCHOR:
                 self.event_checks += 1
                 return False
-            if entry == m._CARD_ANCHOR:
-                self.card_checks += 1
-                return True
             return False
+
+        def probe(self, node: str):
+            from maaracing_master.core.nav_graph import ProbeOutcome
+            from maaracing_master.plugins.infinite_drive import module as m
+
+            if node == m._CARD_ANCHOR:
+                self.card_checks += 1
+                return ProbeOutcome.HIT
+            return ProbeOutcome.MISS
 
     graph = _NoEventGraph()
     ok = _step_module(graph)._wait_card_anchor(want_present=True)
@@ -486,15 +499,21 @@ class _ShopGraph:
         if entry.startswith("infinite_drive.选卡.r"):
             self.clicks += 1
             return True
-        if entry == self._m._CARD_ANCHOR:
+        return False
+
+    def probe(self, node: str):
+        from maaracing_master.core.nav_graph import ProbeOutcome
+
+        if node == self._m._CARD_ANCHOR:
             self.anchor_checks += 1
             if self.clicks >= self.close_after:
-                return False  # 商店已自关
+                return ProbeOutcome.MISS  # 商店已自关（有效未命中）
             if self.blink and self.clicks >= 1:
                 self._blink_seen += 1
-                return self._blink_seen > 2  # 前两拍闪失，其后重现
-            return True
-        return False
+                return (ProbeOutcome.MISS if self._blink_seen <= 2
+                        else ProbeOutcome.HIT)  # 前两拍闪失，其后重现
+            return ProbeOutcome.HIT
+        return ProbeOutcome.MISS
 
 
 def _pick_module(graph, monkeypatch):
@@ -532,6 +551,50 @@ def test_pick_cards_budget_exhausted_fails_explicitly(monkeypatch) -> None:
 
     assert ok is False
     assert graph.clicks == 3  # card1 预算 = max_picks(1) + PICK_RESEND_BUDGET(2)
+
+
+def test_card_absence_unknown_never_confirms_closed(monkeypatch) -> None:
+    """选卡页查询一直未知：不能确认商店已关（不把未知当消失）。"""
+    from maaracing_master.core.nav_graph import ProbeOutcome
+    from maaracing_master.plugins.infinite_drive import module as m
+
+    class _UnknownGraph(_ShopGraph):
+        def probe(self, node: str):
+            if node == self._m._CARD_ANCHOR:
+                self.anchor_checks += 1
+                return ProbeOutcome.NOT_READY
+            return super().probe(node)
+
+    monkeypatch.setattr(m, "STEP_POLL_S", 0.001)
+    graph = _UnknownGraph(close_after_clicks=1)
+    module = _step_module(graph)
+
+    assert module._wait_card_anchor(want_present=False, wait_s=0.05,
+                                    quiet_s=0.0) is False
+    assert graph.anchor_checks >= 1
+
+
+def test_card_absence_unknown_does_not_accumulate_silence(monkeypatch) -> None:
+    """MISS → NOT_READY → MISS 不能把中间的未知累计成「连续不在」。"""
+    from maaracing_master.core.nav_graph import ProbeOutcome
+    from maaracing_master.plugins.infinite_drive import module as m
+
+    class _BlinkGraph(_ShopGraph):
+        def probe(self, node: str):
+            if node == self._m._CARD_ANCHOR:
+                self.anchor_checks += 1
+                seq = [ProbeOutcome.MISS, ProbeOutcome.NOT_READY, ProbeOutcome.MISS]
+                return seq[min(self.anchor_checks, len(seq)) - 1]
+            return super().probe(node)
+
+    monkeypatch.setattr(m, "STEP_POLL_S", 0.001)
+    graph = _BlinkGraph(close_after_clicks=1)
+    module = _step_module(graph)
+
+    assert module._wait_card_anchor(want_present=False, wait_s=0.3,
+                                    quiet_s=0.002) is True
+    # 第 2 拍未知必须重置静默起算点：错误实现会在第 2 拍就确认关闭
+    assert graph.anchor_checks >= 3
 
 
 # ---------- 卡面名优先级表（离线仿真） ----------

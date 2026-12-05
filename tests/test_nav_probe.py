@@ -103,7 +103,7 @@ def test_probe_hit_returns_hit(pure_maa, tmp_path):
         pid = pipeline_override[ng.PROBE_ENTRY]["action"]["param"][
             "custom_action_param"]["probe_id"]
         seen["pid"] = pid
-        assert graph._commit_probe(pid, hit=True) is True
+        assert graph._commit_probe(pid, outcome=ng.ProbeOutcome.HIT) is True
         return job
 
     graph._tasker.post_task.side_effect = post
@@ -111,25 +111,110 @@ def test_probe_hit_returns_hit(pure_maa, tmp_path):
     assert seen["pid"] not in graph._probe_records
 
 
-def test_probe_miss_when_bridge_silent(pure_maa, tmp_path):
-    """任务结束但桥没提交（任务失败/节点没跑到）→ MISS，不是 NOT_READY。"""
-    graph = _graph(pure_maa, tmp_path, _Job(done_after=0.0))
-    assert graph.probe("speedrush.驾驶页锚点") is ng.ProbeOutcome.MISS
-
-
-def test_probe_bridge_error_is_miss_not_hit(pure_maa, tmp_path):
-    """桥异常写 error：即使 job.succeeded 为真，也只能判 MISS。"""
+def test_probe_committed_miss_returns_miss(pure_maa, tmp_path):
+    """桥完成了识别且未命中 → MISS（有效负证据）。"""
     job = _Job(done_after=0.0)
     graph = _graph(pure_maa, tmp_path, job)
 
     def post(entry, pipeline_override=None):
         pid = pipeline_override[ng.PROBE_ENTRY]["action"]["param"][
             "custom_action_param"]["probe_id"]
-        graph._commit_probe(pid, error="RuntimeError: boom")
+        assert graph._commit_probe(pid, outcome=ng.ProbeOutcome.MISS) is True
         return job
 
     graph._tasker.post_task.side_effect = post
     assert graph.probe("speedrush.驾驶页锚点") is ng.ProbeOutcome.MISS
+
+
+def test_probe_not_ready_when_bridge_silent(pure_maa, tmp_path):
+    """任务结束但桥没提交（任务失败/节点没跑到）→ NOT_READY，不是 MISS。"""
+    graph = _graph(pure_maa, tmp_path, _Job(done_after=0.0))
+    assert graph.probe("speedrush.驾驶页锚点") is ng.ProbeOutcome.NOT_READY
+
+
+def test_probe_bridge_error_is_not_ready(pure_maa, tmp_path):
+    """桥异常写 error：即使 job.succeeded 为真，也不构成未命中证据。"""
+    job = _Job(done_after=0.0)
+    graph = _graph(pure_maa, tmp_path, job)
+
+    def post(entry, pipeline_override=None):
+        pid = pipeline_override[ng.PROBE_ENTRY]["action"]["param"][
+            "custom_action_param"]["probe_id"]
+        graph._commit_probe(pid, outcome=ng.ProbeOutcome.NOT_READY,
+                            error="RuntimeError: boom")
+        return job
+
+    graph._tasker.post_task.side_effect = post
+    assert graph.probe("speedrush.驾驶页锚点") is ng.ProbeOutcome.NOT_READY
+
+
+def test_probe_submit_error_is_not_ready(pure_maa, tmp_path):
+    """提交任务抛异常 → NOT_READY，记录被清掉，不留墓碑。"""
+    graph = _graph(pure_maa, tmp_path, _Job(done_after=0.0))
+    graph._tasker.post_task.side_effect = RuntimeError("post failed")
+    assert graph.probe("speedrush.驾驶页锚点") is ng.ProbeOutcome.NOT_READY
+    assert graph._probe_records == {}
+
+
+def test_probe_refuses_after_stop_request(pure_maa, tmp_path):
+    """停止在途 → NOT_READY，不建记录、不提交新任务。"""
+    graph = _graph(pure_maa, tmp_path, _Job(done_after=0.0))
+    graph.ctx.lifecycle.running = False
+    assert graph.probe("speedrush.驾驶页锚点") is ng.ProbeOutcome.NOT_READY
+    graph._tasker.post_task.assert_not_called()
+    assert graph._probe_records == {}
+
+
+def _run_probe_action(graph, context):
+    """直接驱动桥：建一条 pending 记录，返回提交后的记录。"""
+    action = ng.ProbeAction(graph)
+    argv = MagicMock()
+    argv.custom_action_param = json.dumps({"probe_id": "p1", "node": "speedrush.驾驶页锚点"})
+    with graph._probe_lock:
+        graph._probe_records["p1"] = ng._ProbeRecord()
+    assert action.run(context, argv) is True
+    return graph._probe_records["p1"]
+
+
+def test_probe_action_frame_missing_reports_not_ready(pure_maa, tmp_path):
+    """取帧失败 → NOT_READY，不能压成 hit=False。"""
+    graph = _graph(pure_maa, tmp_path, _Job(done_after=0.0))
+    graph.ctx.capture.frame_with_age = lambda: (None, 0, 0, float("inf"))
+    rec = _run_probe_action(graph, MagicMock())
+    assert rec.status == "completed"
+    assert rec.outcome is ng.ProbeOutcome.NOT_READY
+    assert "截图失败" in rec.error
+
+
+def test_probe_action_no_detail_reports_not_ready(pure_maa, tmp_path):
+    """框架返回 None（无识别详情）→ NOT_READY。"""
+    graph = _graph(pure_maa, tmp_path, _Job(done_after=0.0))
+    context = MagicMock()
+    context.run_recognition.return_value = None
+    rec = _run_probe_action(graph, context)
+    assert rec.outcome is ng.ProbeOutcome.NOT_READY
+    assert "无识别详情" in rec.error
+
+
+def test_probe_action_recognizer_error_reports_not_ready(pure_maa, tmp_path):
+    """识别器自报数据错误（如模板不可读）→ NOT_READY。"""
+    graph = _graph(pure_maa, tmp_path, _Job(done_after=0.0))
+    context = MagicMock()
+    context.run_recognition.return_value = MagicMock(
+        hit=False, detail={"error": "模板不可读"})
+    rec = _run_probe_action(graph, context)
+    assert rec.outcome is ng.ProbeOutcome.NOT_READY
+    assert rec.error == "模板不可读"
+
+
+def test_probe_action_valid_miss_reports_miss(pure_maa, tmp_path):
+    """识别完成且未命中（无数据错误）→ MISS。"""
+    graph = _graph(pure_maa, tmp_path, _Job(done_after=0.0))
+    context = MagicMock()
+    context.run_recognition.return_value = MagicMock(hit=False, detail={"score": 0.12})
+    rec = _run_probe_action(graph, context)
+    assert rec.outcome is ng.ProbeOutcome.MISS
+    assert rec.error == ""
 
 
 def test_commit_rejects_stale_and_unknown_ids(pure_maa, tmp_path):
@@ -139,18 +224,19 @@ def test_commit_rejects_stale_and_unknown_ids(pure_maa, tmp_path):
         rec = ng._ProbeRecord()
         rec.status = "stale"
         graph._probe_records["p-stale"] = rec
-    assert graph._commit_probe("p-stale", hit=True) is False
+    assert graph._commit_probe("p-stale", outcome=ng.ProbeOutcome.HIT) is False
     assert graph._probe_records["p-stale"].status == "stale"
-    assert graph._probe_records["p-stale"].hit is False
-    assert graph._commit_probe("p-missing", hit=True) is False
+    assert graph._probe_records["p-stale"].outcome is None
+    assert graph._commit_probe("p-missing", outcome=ng.ProbeOutcome.HIT) is False
     assert "p-missing" not in graph._probe_records
 
 
 # ---------- 超时与墓碑 ----------
 
 
-def test_probe_timeout_settled_returns_miss_and_drops_record(pure_maa, tmp_path, monkeypatch):
-    """超时但收摊确认 → MISS，记录删除；迟到回写此时无记录可写。"""
+def test_probe_timeout_settled_returns_not_ready_and_drops_record(
+        pure_maa, tmp_path, monkeypatch):
+    """超时但收摊确认 → NOT_READY（页面状态未知），记录删除；迟到回写无记录可写。"""
     monkeypatch.setattr(ng, "PROBE_BUDGET_S", 0.05)
     monkeypatch.setattr(ng, "PROBE_SETTLE_TIMEOUT_S", 0.1)
     job = _Job(done_after=None)
@@ -166,13 +252,16 @@ def test_probe_timeout_settled_returns_miss_and_drops_record(pure_maa, tmp_path,
     # 停止请求让任务句柄结束（模拟框架收摊成功）
     graph._tasker.post_stop.side_effect = lambda: job.finish_now() or _Job(done_after=0.0)
 
-    assert graph.probe("speedrush.驾驶页锚点") is ng.ProbeOutcome.MISS
+    assert graph.probe("speedrush.驾驶页锚点") is ng.ProbeOutcome.NOT_READY
+    assert seen["pid"] not in graph._probe_records
+    # 迟到回执：记录已删，不能重建
+    assert graph._commit_probe(seen["pid"], outcome=ng.ProbeOutcome.HIT) is False
     assert seen["pid"] not in graph._probe_records
 
 
 def test_probe_timeout_unsettled_returns_not_ready_and_keeps_tombstone(
         pure_maa, tmp_path, monkeypatch):
-    """收摊没确认 → NOT_READY（不是 MISS），墓碑保留；迟到回写被丢弃。"""
+    """收摊没确认 → NOT_READY，墓碑保留；迟到回写被丢弃。"""
     monkeypatch.setattr(ng, "PROBE_BUDGET_S", 0.05)
     monkeypatch.setattr(ng, "PROBE_SETTLE_TIMEOUT_S", 0.1)
     job = _Job(done_after=None)  # 永不结束：收摊必失败
@@ -191,9 +280,9 @@ def test_probe_timeout_unsettled_returns_not_ready_and_keeps_tombstone(
     rec = graph._probe_records[seen["pid"]]
     assert rec.status == "stale"
     # 迟到回写：不能复活、不能覆盖
-    assert graph._commit_probe(seen["pid"], hit=True) is False
+    assert graph._commit_probe(seen["pid"], outcome=ng.ProbeOutcome.HIT) is False
     assert graph._probe_records[seen["pid"]].status == "stale"
-    assert graph._probe_records[seen["pid"]].hit is False
+    assert graph._probe_records[seen["pid"]].outcome is None
 
 
 def test_tombstone_swept_only_when_framework_idle(pure_maa, tmp_path):

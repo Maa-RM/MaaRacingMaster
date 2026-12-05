@@ -172,8 +172,10 @@ ACTION_NAME = "MaaRM_Click"
 class ProbeOutcome(str, Enum):  # noqa: UP042 —— StrEnum 会改变 str()/format() 的输出形态，非等价整理，另案评估
     """只读页面识别的三态结果。
 
-    `NOT_READY` 必须与「未命中」分开：框架在停止收摊期间会**忽略**新任务，
-    把它当 miss 会让上层把「查不了」误读成「页面不在」，进而空耗步级重试次数。
+    `HIT` / `MISS` 只由**一次完成的识别**给出：命中，或有效未命中。
+    `NOT_READY` 表示本次没有取得可用结果——停止收摊、无回执、桥异常、
+    缺帧、模板不可读。把它当 miss 会让上层把「查不了」误读成「页面不在」，
+    进而空耗步级重试次数或触发错误退路。
     """
 
     HIT = "hit"
@@ -186,13 +188,15 @@ class _ProbeRecord:
 
     状态机只有三条边：pending → completed（桥提交）、pending → stale（超时失效）。
     `stale` 记录是墓碑：桥的迟到回写会因状态不符被丢弃，绝不重建、绝不覆盖。
+    `completed` 记录携带三态结论：`hit` 是有效命中、`miss` 是有效未命中，
+    `not_ready` 表示本次没有取得可用证据（无识别详情、桥异常、模板不可读）。
     """
 
-    __slots__ = ("status", "hit", "error")
+    __slots__ = ("status", "outcome", "error")
 
     def __init__(self) -> None:
         self.status = "pending"
-        self.hit = False
+        self.outcome: ProbeOutcome | None = None
         self.error = ""
 # 输入原语：固定坐标点击 / 手柄按键——识别框帮不上的两种场合（唤醒点、页面回退）。
 INPUT_ACTION_NAME = "MaaRM_Input"
@@ -205,6 +209,22 @@ def _parse(raw: str) -> dict:
     except (ValueError, TypeError):
         return {}
     return val if isinstance(val, dict) else {}
+
+
+def _no_readable_template(stats: dict) -> bool:
+    """本次匹配是否一个模板都没读到（`find_any_cs` 的 stats 出参）。
+
+    全候选不可读时不能把「没有识别依据」当作有效未命中：页面状态仍未知。
+    """
+    return bool(stats.get("requested")) and not stats.get("loaded")
+
+
+def _recognizer_error(detail) -> str:
+    """识别详情里由识别器自报的数据错误（截图失败 / 无识别依据 / 模板不可读）。"""
+    inner = getattr(detail, "detail", None)
+    if not isinstance(inner, dict):
+        return ""
+    return str(inner.get("error") or "")
 
 
 class TemplateRecognizer(CustomRecognition):
@@ -235,6 +255,8 @@ class TemplateRecognizer(CustomRecognition):
         # 逐帧打就是稳态重复（实测单个常驻锚点每帧一条，占运行日志大头）。
         # 只在「从未命中 → 未命中」那一刻记一次，命中后清位以便下次再记。
         self._miss_nodes: set[str] = set()
+        # 模板全不可读按节点边沿报：配置坏了每帧都会到这里，逐帧打就是稳态重复。
+        self._unreadable_nodes: set[str] = set()
 
     def analyze(self, context, argv):
         p = _parse(argv.custom_recognition_param)
@@ -262,12 +284,21 @@ class TemplateRecognizer(CustomRecognition):
         x1, y1, x2, y2 = s_rect
         roi = (int(x1 * W), int(y1 * H), int((x2 - x1) * W), int((y2 - y1) * H))
         arb = (p.get("arbitration") or {}).get("template_thresholds") or None
+        stats: dict = {}
         box, score, hit_name = find_any_cs(
             rgb, names, self._graph.image_dirs,
             colorspace=p.get("colorspace", "rgb"),
             threshold=float(p.get("threshold", DEFAULT_TEMPLATE_THRESHOLD)),
-            thresholds=arb, roi=roi)
+            thresholds=arb, roi=roi, stats=stats)
         if box is None:
+            if _no_readable_template(stats):
+                # 全候选都读不到：框架跑完了一次识别，但没有产生可用的负证据。
+                # 探针据此归 NOT_READY，不能把「模板缺失」当成「页面不在」。
+                if argv.node_name not in self._unreadable_nodes:
+                    self._unreadable_nodes.add(argv.node_name)
+                    self._graph._log(f"[v4] 「{argv.node_name}」模板全部不可读"
+                                     f"（{names}），本次未取得识别依据", "ERROR")
+                return self.AnalyzeResult(box=None, detail={"error": "模板不可读"})
             name = argv.node_name
             self._graph._publish_nav(name, phase="miss", score=float(score))
             if name not in self._miss_nodes:
@@ -278,6 +309,7 @@ class TemplateRecognizer(CustomRecognition):
                                  f"{score:.3f}，模板 {names}）", "DEBUG")
             return self.AnalyzeResult(box=None, detail={"score": round(score, 3)})
         self._miss_nodes.discard(argv.node_name)
+        self._unreadable_nodes.discard(argv.node_name)
 
         if guard.get("templates") and p.get("templates"):
             # template+guard：主命中后守卫必须同帧命中（保险丝）；point 的识别
@@ -564,18 +596,36 @@ class ProbeAction(CustomAction):
             self._graph._log("[只读识别] 桥参数缺失（probe_id/node），本次按无结果", "WARNING")
             return True
         if context is None:
-            self._graph._commit_probe(pid, error="context 缺失")
+            self._graph._commit_probe(pid, outcome=ProbeOutcome.NOT_READY,
+                                      error="context 缺失")
             return True
         try:
             frame = self._graph.probe_frame()
             if frame is None:
-                self._graph._commit_probe(pid, error="截图失败")
+                self._graph._commit_probe(pid, outcome=ProbeOutcome.NOT_READY,
+                                          error="截图失败")
                 return True
             detail = context.run_recognition(node, frame)
-            hit = bool(detail.hit) if detail is not None else False
-            self._graph._commit_probe(pid, hit=hit)
+            if detail is None:
+                # 框架没有返回识别详情：这次没有取得「页面在不在」的证据，
+                # 不能把 None 压成 hit=False 交给上层当未命中。
+                self._graph._commit_probe(pid, outcome=ProbeOutcome.NOT_READY,
+                                          error="无识别详情")
+                return True
+            hit = bool(getattr(detail, "hit", False))
+            if not hit:
+                err = _recognizer_error(detail)
+                if err:
+                    # 识别器自己报了数据错误（截图失败 / 无识别依据 / 模板不可读）：
+                    # 框架跑完了一次识别，但没有产生可用的负证据。
+                    self._graph._commit_probe(pid, outcome=ProbeOutcome.NOT_READY,
+                                              error=err)
+                    return True
+            self._graph._commit_probe(
+                pid, outcome=ProbeOutcome.HIT if hit else ProbeOutcome.MISS)
         except Exception as exc:  # noqa: BLE001 —— 桥异常只能自己记账，框架不传播
-            self._graph._commit_probe(pid, error=f"{type(exc).__name__}: {exc}")
+            self._graph._commit_probe(pid, outcome=ProbeOutcome.NOT_READY,
+                                      error=f"{type(exc).__name__}: {exc}")
         return True
 
 
@@ -1332,8 +1382,9 @@ class NavGraph:
         import cv2
         return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
 
-    def _commit_probe(self, probe_id: str, *, hit: bool = False, error: str = "") -> bool:
-        """提交一次识别结果。**只接受仍为 pending 的记录**。
+    def _commit_probe(self, probe_id: str, *, outcome: ProbeOutcome,
+                      error: str = "") -> bool:
+        """提交一次识别结论。**只接受仍为 pending 的记录**。
 
         这是迟到回写的唯一闸门：超时把记录置 `stale` 后，在途回调再来提交会因
         状态不符被丢弃。只标记不检查等于没标记——A0 实测：无检查时迟到回写能把
@@ -1343,7 +1394,7 @@ class NavGraph:
             rec = self._probe_records.get(probe_id)
             if rec is None or rec.status != "pending":
                 return False
-            rec.hit = hit
+            rec.outcome = outcome
             rec.error = error
             rec.status = "completed"
             return True
@@ -1436,8 +1487,9 @@ class NavGraph:
         `probe()` 表达「问一句页面在不在」。同一个真源节点两边都能跑，但只有
         `run()` 会进 `_debug_scope`（开 nav 段、按段策略落盘）。
 
-        三态返回见 `ProbeOutcome`。`NOT_READY` 与 `MISS` 必须分开处理——前者是
-        「框架还在收摊、这次没查成」，后者是「查了、页面不在」。
+        三态返回见 `ProbeOutcome`。只有完成的识别才给出 `HIT` / `MISS`；停止、
+        无回执、桥异常、缺帧和超时收摊都归 `NOT_READY`（本次未取得结果），
+        上层不得按「页面不在」去重试或续跑。
 
         串行前提：同一实例上 `run()` / `probe()` 不得重叠，由调用方保证（模块
         单线程驾驶流程）。这里不加串行锁，锁只保护结果记录的状态转换。
@@ -1497,12 +1549,13 @@ class NavGraph:
             with self._probe_lock:
                 rec = self._probe_records.pop(probe_id, None)
             if rec is None or rec.status != "completed":
-                # 桥没提交：任务失败、节点未命中到入口，或桥被框架丢弃
-                return ProbeOutcome.MISS
+                # 桥没提交：任务失败、节点没跑到入口，或桥被框架丢弃。
+                # 这次没有取得「页面在不在」的证据，不能按未命中驱动退路。
+                self._log(f"[只读识别] 任务结束但桥无回执（{node}），本次未取得结果", "DEBUG")
+                return ProbeOutcome.NOT_READY
             if rec.error:
-                self._log(f"[只读识别] 桥异常（{node}）：{rec.error}", "DEBUG")
-                return ProbeOutcome.MISS
-            return ProbeOutcome.HIT if rec.hit else ProbeOutcome.MISS
+                self._log(f"[只读识别] 未取得识别结果（{node}）：{rec.error}", "DEBUG")
+            return rec.outcome or ProbeOutcome.NOT_READY
 
         # 超时：先失效（让在途回调的提交作废），再收摊。顺序不可换。
         with self._probe_lock:
@@ -1514,7 +1567,9 @@ class NavGraph:
         if settled and not still_stopping:
             with self._probe_lock:
                 self._probe_records.pop(probe_id, None)
-            return ProbeOutcome.MISS
+            # 已收摊只说明框架空闲，页面状态仍未知：不是一次有效未命中。
+            self._log(f"[只读识别] 探测超时且已收摊（{node}），本次未取得结果", "DEBUG")
+            return ProbeOutcome.NOT_READY
         # 收摊没确认：墓碑保留（不删），等下一次确认空闲时清；上层按未就绪处理，
         # 不得当作 miss 去重试——重试只会被框架忽略。
         self._log(f"[只读识别] 框架未收摊（{node}），本次未取得结果", "WARNING")

@@ -100,6 +100,23 @@ def test_stop_signal_aborts_without_clicking(tpl_dir) -> None:
     assert hr.return_to_hall(graph, ANCHOR) is False
     assert graph.clicks == []
 
+
+def test_not_ready_waits_without_clicking(tpl_dir) -> None:
+    """NOT_READY 表示这次查不成：不点退出控件，下一拍仍按原行为处理。"""
+    graph = _Graph(tpl_dir, [_frame_with_back(tpl_dir)],
+                   ["not_ready", "miss", "hit"], spec=_specs())
+    assert hr.return_to_hall(graph, ANCHOR, sleep=lambda _s: None) is True
+    assert graph.probes == 3
+    assert len(graph.clicks) == 1
+
+
+def test_never_ready_is_bounded(tpl_dir) -> None:
+    """一直查不成也有界收束：不点击、不无限等。"""
+    graph = _Graph(tpl_dir, [_frame_with_back(tpl_dir)], ["not_ready"] * 10)
+    assert hr.return_to_hall(graph, ANCHOR, max_rounds=3, deadline_s=30.0,
+                             sleep=lambda _s: None) is False
+    assert graph.clicks == []
+
 # ---------------------------------------------------------------------------
 # 关闭叉规格的单一真源（2026-11-30：三份手抄常量合一）
 # ---------------------------------------------------------------------------

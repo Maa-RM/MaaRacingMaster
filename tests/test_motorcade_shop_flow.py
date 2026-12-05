@@ -32,8 +32,9 @@ class _Ctx:
 
 
 class _Graph:
-    def __init__(self, *, hits=(), run_ok=True, on_click=None) -> None:
+    def __init__(self, *, hits=(), unready=(), run_ok=True, on_click=None) -> None:
         self.hits = set(hits)
+        self.unready = set(unready)
         self.run_ok = run_ok
         self.on_click = on_click
         self.runs: list[str] = []
@@ -45,6 +46,8 @@ class _Graph:
         return self.run_ok
 
     def probe(self, node, *, budget_s=None):
+        if node in self.unready:
+            return ProbeOutcome.NOT_READY
         return ProbeOutcome.HIT if node in self.hits else ProbeOutcome.MISS
 
     def click(self, cx, cy, box_norm, timeout_s) -> bool:
@@ -220,3 +223,70 @@ def test_reconcile_treats_fewer_limit_rows_as_comparable(env):
     buyer = _buyer(graph, _Ctx())
     assert buyer.run() is True
     assert not any("未核实" in str(c.args) for c in buyer._log.call_args_list)
+
+
+# ---------- 查询未取得结果：不得驱动退路或重复扣款 ----------
+
+
+def test_entry_query_unknown_does_not_fall_back_to_hall(env):
+    """交易中心查询未取得结果 → 不回退大厅入口，直接放弃本段。"""
+    scans, leaves = env
+    graph = _Graph(unready={shop_flow.NODE_MARKET})
+    assert _buyer(graph, _Ctx()).run() is False
+    assert shop_flow.NODE_OPEN_HALL not in graph.runs
+    assert leaves == []
+
+
+def test_dialog_query_unknown_keeps_outcome_unconfirmed(env):
+    """点卡后弹窗查询未知 → 不重发购买，也不把未知报成「弹窗没出现」。"""
+    scans, _ = env
+    scans.extend([_selection([_item()], remaining=7), _selection(remaining=7)])
+    graph = _Graph(hits=_ENTERED, unready={shop_flow.NODE_BUY_DIALOG})
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    assert buyer.purchased == 0
+    buyer._log.assert_any_call(
+        "[商店] 点卡后购买弹窗查询未取得结果：史诗零件-车架", "WARNING")
+    assert shop_flow.NODE_BUY not in graph.runs
+    assert shop_flow.NODE_CLOSE in graph.runs
+
+
+def test_outcome_query_unknown_is_not_reported_as_no_feedback(env):
+    """购买后奖励/不足查询未知 → 按「结果未取得」收口，不宣布既无奖励也无不足。"""
+    scans, _ = env
+    scans.extend([_selection([_item()], remaining=7), _selection(remaining=7)])
+    graph = _Graph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG},
+                   unready={shop_flow.NODE_REWARD, shop_flow.NODE_NO_MONEY})
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    assert buyer.purchased == 0
+    buyer._log.assert_any_call(
+        "[商店] 购买结果未取得（奖励/不足查询未完成），按未核实处理", "WARNING")
+    assert not any("既没奖励也没不足提示" in str(c.args)
+                   for c in buyer._log.call_args_list)
+
+
+def test_claim_reward_unknown_is_not_treated_as_closed(env, monkeypatch):
+    """奖励弹窗查询未知：不能当作已关闭；有界等待后留痕，购买事实不变。"""
+    monkeypatch.setattr(shop_flow, "NODE_SHORT_S", 0.01)
+    scans, _ = env
+    scans.extend([
+        _selection([_item()], remaining=7),
+        _selection(remaining=0),
+        _selection(remaining=0),
+    ])
+
+    class _RewardUnknownGraph(_Graph):
+        def probe(self, node, *, budget_s=None):
+            if node == shop_flow.NODE_REWARD:
+                self.reward_probes = getattr(self, "reward_probes", 0) + 1
+                if self.reward_probes == 1:
+                    return ProbeOutcome.HIT      # 购买结果先命中奖励
+                return ProbeOutcome.NOT_READY    # 关闭确认时查询未知
+            return super().probe(node)
+
+    graph = _RewardUnknownGraph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG})
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    assert buyer.purchased == 1
+    buyer._log.assert_any_call("[商店] 奖励弹窗关闭未确认（查询未取得结果）", "WARNING")
