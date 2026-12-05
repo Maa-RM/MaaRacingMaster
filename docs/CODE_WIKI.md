@@ -64,6 +64,7 @@ MaaRacingMaster.exe（薄 Launcher → app\ 下 Shell；exe manifest 自动 UAC 
 | 光标导航引擎（保留未接线） / 虚拟手柄 | `core/gamepad_cursor.py`（不接入点击方式，见其类说明）+ `core/resources/stick_speed_model.json` |
 | 截图采集 / 帧通路 | `core/wgcap.py`（拓扑约束见 [ADR-0003](adr/0003-arch-core-运行时拓扑硬约束.md)，不得新起截图通路） |
 | 日志级别 / 通道 / 落盘 | `core/logger.py` + [core/CODE_WIKI.md §1.5](../maaracing_master/core/CODE_WIKI.md) |
+| 业务日志卡（分组 / 归组 / 卡片粒度） | 插件 `module.py` 的开组与组内记录（`_open_grp` / `_end_grp` / `_tlog`）；组协议见 [core/CODE_WIKI.md §1.5.2](../maaracing_master/core/CODE_WIKI.md#152-组协议结构化日志adr-0007)，归属登记与机检见 [tests/log_sites.py](../tests/log_sites.py) |
 | 模板图与锚点（采集 / ROI） | [tools/pipeline/README.md](../tools/pipeline/README.md)（采集工作流 + 校验器；**仅符号类目标需要**，文字目标按 ADR-0029 走 OCR 免采集） |
 | 文字识别（OCR）引擎与调参 | `core/ocr.py`（跨插件共享底座的唯一真源）+ [core/CODE_WIKI.md §1.11](../maaracing_master/core/CODE_WIKI.md)；插件侧只留「文本怎么解释」的领域口径 |
 | 新节点识别件选型（OCR / ColorMatch / 模板） | [ADR-0029](adr/0029-arch-global-识别件选型定为文字优先三问.md)「文字优先三问」；桥实现 `core/nav_graph.py`（`MaaRM_Template` / `MaaRM_Ocr` / `MaaRM_ColorMatch`），弹窗文案兜底 `core/advance.py` |
@@ -75,6 +76,16 @@ MaaRacingMaster.exe（薄 Launcher → app\ 下 Shell；exe manifest 自动 UAC 
 | 环境跑不起来 | [SELF_CHECK.md](SELF_CHECK.md) |
 
 改动前的影响面自查与验证要求见 [`AGENTS.md`](../AGENTS.md)「变更验证（改前 / 改后）」。
+
+## 验证入口怎么选
+
+按要判断的事实选校验深度，不按文件类型选：
+
+| 能判断的事实 | 放在哪里 | 已有样板 |
+|---|---|---|
+| 有明确边界的声明、引用和字段 | 拥有者的校验入口报出具体位置，CI 复用同一入口 | [桥参数声明](../maaracing_master/core/bridge_contract.py)与双向比对、[图真源检查](../tools/pipeline/truth.py)、[RPC 三端集合一致性](../tests/test_rpc_allowlist.py) |
+| 注入、停止、收尾和真实加载范围 | 共享宿主测试或插件装载测试，正常与失败成对 | [控制器启动清理测试](../tests/test_controller_startup_cleanup.py)、[双根插件注册测试](../tests/test_plugin_registry_dualroot.py)、[按真实装配入口验装图](../tests/test_nav_assembly.py) |
+| 一项工作交付了什么 | 插件入口按实际执行验收，游戏事实由领域持有 | 业务日志卡的组边界与终态（见[组协议](../maaracing_master/core/CODE_WIKI.md#152-组协议结构化日志adr-0007)）、截图与结果证据 |
 
 ***
 
