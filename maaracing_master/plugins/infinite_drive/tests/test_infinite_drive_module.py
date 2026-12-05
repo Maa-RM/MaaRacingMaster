@@ -1786,3 +1786,63 @@ def test_start_assembles_startup_bundle_for_hall_return(monkeypatch) -> None:
                           lifecycle=SimpleNamespace(running=True))
     assert m.InfiniteDriveModule(ctx).start() is False
     assert any("startup" in pipeline for pipeline, _ in plugins), plugins
+
+
+def _pipeline_graph() -> dict:
+    import json
+
+    from maaracing_master.plugins.infinite_drive import PIPELINE_DIR
+
+    return json.loads((PIPELINE_DIR / "infinite_drive.json").read_text(encoding="utf-8"))
+
+
+def test_entry_chain_orders_deep_pages_before_left_tab() -> None:
+    """起跑汇聚按「深度页面优先」排序：已到娱乐玩法/模式页时，tab 点击不得抢在前。"""
+    graph = _pipeline_graph()
+    nxt = graph["infinite_drive.__boot.dwell"]["next"]
+    assert nxt.index("infinite_drive.点比赛") == 0
+    tab = nxt.index("infinite_drive.点娱乐玩法")
+    assert nxt.index("infinite_drive.点极速狂飙卡片") < tab
+    assert nxt.index("infinite_drive.点关卡挑战") < tab
+    assert nxt.index("infinite_drive.__boot.滑左列") > tab
+
+
+def test_entry_targets_are_ocr_not_text_templates() -> None:
+    """入口四个节点全部走文字判据；带字模板退役后不得再被 pipeline 引用。"""
+    graph = _pipeline_graph()
+    cases = {
+        "infinite_drive.点娱乐玩法": "娱乐玩法",
+        "infinite_drive.点极速狂飙卡片": "极速狂飙",
+        "infinite_drive.__confirm.比赛页": "观战",
+        "infinite_drive.__confirm.娱乐玩法页": "极速狂飙",
+    }
+    for node, word in cases.items():
+        reco = graph[node]["recognition"]
+        param = reco["param"]
+        assert reco["type"] == "Custom", node
+        assert param["custom_recognition"] == "MaaRM_Ocr", node
+        assert word in param["custom_recognition_param"]["expected"], node
+    for node in ("infinite_drive.点娱乐玩法", "infinite_drive.点极速狂飙卡片"):
+        action = graph[node]["action"]["param"]["custom_action_param"]
+        assert "settle" not in action, f"{node} 的 settle 只认模板，换了 OCR 必须删"
+
+
+def test_entry_slide_uses_drag_and_page_frame() -> None:
+    """左列滑动：比赛页框架（左下角常驻入口）命中才滑；拖拽走 MaaRM_Input。"""
+    from maaracing_master.plugins.infinite_drive import IMAGE_DIR
+
+    graph = _pipeline_graph()
+    node = graph["infinite_drive.__boot.滑左列"]
+    reco = node["recognition"]
+    assert reco["type"] == "Or"
+    assert reco["param"]["any_of"] == ["infinite_drive.__confirm.比赛页"]
+    action = node["action"]
+    assert action["type"] == "Custom"
+    param = action["param"]
+    assert param["custom_action"] == "MaaRM_Input"
+    drag = param["custom_action_param"]["drag"]
+    assert drag["from"][1] > drag["to"][1], "向上滑，把底部 tab 拉进视野"
+    assert drag["duration_ms"] >= 400
+    assert node["maxTimes"] == 2
+    assert not (IMAGE_DIR / "inf_rank_fun_tab.png").exists()
+    assert not (IMAGE_DIR / "inf_fun_card.png").exists()

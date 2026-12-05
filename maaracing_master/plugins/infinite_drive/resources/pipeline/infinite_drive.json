@@ -55,26 +55,24 @@
     "infinite_drive.点娱乐玩法": {
         "attach": {
             "_page": "rank",
-            "_label": "比赛页 → 点击左侧 tab 娱乐玩法（原子动作，零路由）",
+            "_label": "比赛页 → 左列 OCR 找娱乐玩法 tab 并点击（子 tab 顶出时由 __boot.滑左列 先滑）",
             "_owner": "infinite_drive",
             "_anchor_only": true
         },
         "recognition": {
             "type": "Custom",
             "param": {
-                "custom_recognition": "MaaRM_Template",
+                "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
-                    "colorspace": "rgb",
-                    "rect": [
-                        0.0084,
-                        0.3877,
-                        0.1604,
-                        0.8502
+                    "expected": [
+                        "娱乐玩法"
                     ],
-                    "templates": [
-                        "inf_rank_fun_tab.png"
-                    ],
-                    "threshold": 0.8
+                    "roi": [
+                        0.0,
+                        0.08,
+                        0.18,
+                        0.97
+                    ]
                 }
             }
         },
@@ -83,19 +81,6 @@
             "param": {
                 "custom_action": "MaaRM_Click",
                 "custom_action_param": {
-                    "settle": {
-                        "rect": [
-                            0.0084,
-                            0.3877,
-                            0.1604,
-                            0.8502
-                        ],
-                        "templates": [
-                            "inf_rank_fun_tab.png"
-                        ],
-                        "threshold": 0.8,
-                        "colorspace": "rgb"
-                    },
                     "wait_after_ms": 2000
                 }
             }
@@ -108,26 +93,24 @@
     "infinite_drive.点极速狂飙卡片": {
         "attach": {
             "_page": "fun",
-            "_label": "娱乐玩法页 → 点击极速狂飙卡片（原子动作，零路由）",
+            "_label": "娱乐玩法页 → OCR 找极速狂飙卡片标题并点击（原子动作，零路由）",
             "_owner": "infinite_drive",
             "_anchor_only": true
         },
         "recognition": {
             "type": "Custom",
             "param": {
-                "custom_recognition": "MaaRM_Template",
+                "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
-                    "colorspace": "rgb",
-                    "rect": [
-                        0.2211,
-                        0.3264,
-                        0.5742,
-                        0.4292
+                    "expected": [
+                        "极速狂飙"
                     ],
-                    "templates": [
-                        "inf_fun_card.png"
-                    ],
-                    "threshold": 0.8
+                    "roi": [
+                        0.22,
+                        0.32,
+                        0.46,
+                        0.39
+                    ]
                 }
             }
         },
@@ -136,19 +119,6 @@
             "param": {
                 "custom_action": "MaaRM_Click",
                 "custom_action_param": {
-                    "settle": {
-                        "rect": [
-                            0.2211,
-                            0.3264,
-                            0.5742,
-                            0.4292
-                        ],
-                        "templates": [
-                            "inf_fun_card.png"
-                        ],
-                        "threshold": 0.8,
-                        "colorspace": "rgb"
-                    },
                     "wait_after_ms": 2000
                 }
             }
@@ -569,19 +539,18 @@
         "recognition": {
             "type": "Custom",
             "param": {
-                "custom_recognition": "MaaRM_Template",
+                "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
-                    "colorspace": "rgb",
-                    "rect": [
-                        0.0084,
-                        0.3877,
-                        0.1604,
-                        0.8502
+                    "expected": [
+                        "观战",
+                        "自定义房间"
                     ],
-                    "templates": [
-                        "inf_rank_fun_tab.png"
-                    ],
-                    "threshold": 0.8
+                    "roi": [
+                        0.0,
+                        0.88,
+                        0.18,
+                        0.99
+                    ]
                 }
             }
         },
@@ -609,19 +578,17 @@
         "recognition": {
             "type": "Custom",
             "param": {
-                "custom_recognition": "MaaRM_Template",
+                "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
-                    "colorspace": "rgb",
-                    "rect": [
-                        0.2211,
-                        0.3264,
-                        0.5742,
-                        0.4292
+                    "expected": [
+                        "极速狂飙"
                     ],
-                    "templates": [
-                        "inf_fun_card.png"
-                    ],
-                    "threshold": 0.8
+                    "roi": [
+                        0.22,
+                        0.32,
+                        0.46,
+                        0.39
+                    ]
                 }
             }
         },
@@ -955,11 +922,55 @@
         "post_delay": 0,
         "timeout": 400
     },
+    "infinite_drive.__boot.滑左列": {
+        "attach": {
+            "_label": "起跑入口：比赛页左列向上翻，露出被顶出的娱乐玩法 tab（只在比赛页框架内执行）"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    "infinite_drive.__confirm.比赛页"
+                ]
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Input",
+                "custom_action_param": {
+                    "drag": {
+                        "from": [
+                            0.0781,
+                            0.8611
+                        ],
+                        "to": [
+                            0.0781,
+                            0.5
+                        ],
+                        "duration_ms": 500
+                    },
+                    "wait_after_ms": 600
+                }
+            }
+        },
+        "next": [
+            "infinite_drive.点娱乐玩法"
+        ],
+        "maxTimes": 2,
+        "exceededNext": [
+            "infinite_drive.点开始挑战"
+        ],
+        "rate_limit": 300,
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 1000
+    },
     "infinite_drive.__boot.dwell": {
         "attach": {
             "_boot": true,
             "_entry": true,
-            "_label": "起跑汇聚（按当前页面存在的按钮择一）"
+            "_label": "起跑汇聚（按当前页面存在的按钮择一；深度页面优先，避免已到娱乐玩法/模式页被 tab 拉回）"
         },
         "recognition": {
             "type": "DirectHit",
@@ -971,9 +982,10 @@
         },
         "next": [
             "infinite_drive.点比赛",
-            "infinite_drive.点娱乐玩法",
             "infinite_drive.点极速狂飙卡片",
             "infinite_drive.点关卡挑战",
+            "infinite_drive.点娱乐玩法",
+            "infinite_drive.__boot.滑左列",
             "infinite_drive.点开始挑战",
             "infinite_drive.选卡.r1",
             "infinite_drive.点下一关",
