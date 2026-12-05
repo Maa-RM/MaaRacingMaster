@@ -13,6 +13,7 @@ teardown 恢复真实环境后重扫还原。
 
 from __future__ import annotations
 
+import ast
 import importlib
 import re
 import shutil
@@ -137,6 +138,23 @@ def _runtime_py_files(plugin_dir: Path):
         yield path
 
 
+def _escaped_relative_imports(plugin_dir: Path, path: Path) -> list[tuple[int, str]]:
+    """越过本插件包的相对导入 (行号, 描述)。
+
+    插件根下的模块 level=1 指向插件包本身；子包内 level 不超过包深度 + 1 仍在插件内。
+    再往上一级就指向 `plugins` 包根或兄弟插件——内置根会串到别的插件，用户根会指向
+    合成包根，两条都不是本插件目录。
+    """
+    depth = len(path.relative_to(plugin_dir).parts) - 1
+    hits: list[tuple[int, str]] = []
+    tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level > depth + 1:
+            hits.append((node.lineno,
+                         f"from {'.' * node.level}{node.module or ''} import ..."))
+    return hits
+
+
 def test_plugin_runtime_code_never_imports_plugins_by_absolute_path():
     """插件对自己的引用必须走相对导入。
 
@@ -154,6 +172,46 @@ def test_plugin_runtime_code_never_imports_plugins_by_absolute_path():
     assert not offenders, (
         "插件运行时文件出现绝对插件包导入（外置到用户根会指错目录或导入失败）：\n"
         + "\n".join(offenders))
+
+
+def test_plugin_runtime_code_never_imports_across_plugin_packages():
+    """插件的相对导入不得越过自己的包：跨插件复用只能落到 core 公共层。"""
+    offenders: list[str] = []
+    for plugin_dir in reg._plugin_entries(reg._PLUGINS_ROOT):
+        for path in _runtime_py_files(plugin_dir):
+            for lineno, desc in _escaped_relative_imports(plugin_dir, path):
+                rel = path.relative_to(reg._PLUGINS_ROOT)
+                offenders.append(f"{rel}:{lineno}: {desc}")
+    assert not offenders, (
+        "插件运行时文件出现越过本插件包的相对导入（内置根会串到兄弟插件，"
+        "用户根会指向合成包根；跨插件复用请走 core 公共层）：\n"
+        + "\n".join(offenders))
+
+
+def test_relative_import_gate_flags_escape_and_keeps_internal(tmp_path):
+    """回归锁：包内相对导入放行，越过插件根的按下标报出。"""
+    plugin_dir = tmp_path / "plug"
+    (plugin_dir / "sub").mkdir(parents=True)
+    top = plugin_dir / "module.py"
+    top.write_text(
+        "from .manifest import ID\n"
+        "from . import helper\n"
+        "from ..motorcade import shop\n",
+        encoding="utf-8",
+    )
+    deep = plugin_dir / "sub" / "deep.py"
+    deep.write_text(
+        "from .. import sibling\n"
+        "from ...other import x\n",
+        encoding="utf-8",
+    )
+
+    assert _escaped_relative_imports(plugin_dir, top) == [
+        (3, "from ..motorcade import ..."),
+    ]
+    assert _escaped_relative_imports(plugin_dir, deep) == [
+        (2, "from ...other import ..."),
+    ]
 
 
 def test_external_copy_reads_resources_inside_the_copy(tmp_path):
