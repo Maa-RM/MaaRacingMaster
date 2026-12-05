@@ -346,6 +346,7 @@ SITES: list[LogSite] = [
     _s('core/sidecar.py', 'SidecarService._restore_profile', '历史点击方式 gamepad 已下线，自动迁移为 bg_winpos', 'INFO', 'cross', 'cross', '启动期一次性迁移回显：旧「后台(手柄)」点击方式折成 bg_winpos，发生在偏好恢复阶段、无业务组。'),
     _s('core/sidecar.py', '_save_profile', '[sidecar] 偏好落盘失败: {}', 'WARNING', 'cross', 'cross', 'RPC 设置回显/派发异常：GUI 请求线程的跨切面事件，无业务组。'),
     _s('core/sidecar.py', '_normalize_module_config', '[模块配置] {} 配置归一失败，按原样继续: {}', 'WARNING', 'cross', 'cross', '配置面演进的降级回显：发生在启动回填/RPC 请求线程，无业务组。'),
+    _s('core/sidecar.py', '_normalize_effective_config', '[模块配置] {} 有效配置归一失败，按原样继续: {}', 'WARNING', 'cross', 'cross', '配置面演进的降级回显：发生在启动回填/RPC 请求线程，无业务组。'),
     _s('core/sidecar.py', 'SidecarService.set_start_from', '断点模式: {} 将从「{}」开始运行', 'INFO', 'cross', 'cross', 'RPC 设置回显/派发异常：GUI 请求线程的跨切面事件，无业务组。'),
     _s('core/sidecar.py', 'SidecarService.start', '断点模式: 从 {} 开始运行', 'INFO', 'cross', 'cross', 'RPC 设置回显/派发异常：GUI 请求线程的跨切面事件，无业务组。'),
     _s('core/sidecar.py', 'SidecarService._check_sampler_stall', '[perf] 采样器已 {}s 未更新（采样线程可能卡死），面板数字为陈旧值', 'WARNING', 'state', 'cross', '状态跃迁/可恢复降级：WARNING 不静默；发生在组外线程，无归属可挂。'),

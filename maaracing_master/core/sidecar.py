@@ -498,13 +498,52 @@ def _normalize_module_config(module_id: str, config: dict) -> dict:
     return out if isinstance(out, dict) else config
 
 
+def _normalize_effective_config(module_id: str, config: dict) -> dict:
+    """完整键集上的有效配置；只对显式覆盖该接口的插件调用。
+
+    与 ``_normalize_module_config`` 的稀疏补丁归一分开：这里的入参已经包含默认
+    值与已存槽，模块可以据此施加「单键更新也要看组合」的约束。
+    """
+    cls = MODULE_REGISTRY.get(module_id)
+    fn = getattr(cls, "normalize_effective_config", None) if cls is not None else None
+    if not callable(fn):
+        return config
+    try:
+        out = fn(dict(config))
+    except Exception as exc:  # noqa: BLE001 —— 归一失败不阻断配置读取/写入
+        logger.log(f"[模块配置] {module_id} 有效配置归一失败，按原样继续: {exc!r}", "WARNING")
+        return config
+    return out if isinstance(out, dict) else config
+
+
+def _uses_effective_config(module_id: str) -> bool:
+    """模块是否显式接入合并态配置（覆盖了 ``normalize_effective_config``）。
+
+    未接入的插件保持原稀疏槽语义：单键补丁只带提交键，不做默认值合并。
+    不继承 ``ActivityModule`` 的测试夹具/旧式注册项按未接入处理。
+    """
+    cls = MODULE_REGISTRY.get(module_id)
+    if cls is None:
+        return False
+    try:
+        return overrides_classmethod(cls, "normalize_effective_config")
+    except AttributeError:
+        return False
+
+
 def _project_config(module_id: str, config: dict) -> dict:
     """有效配置投影：默认值 ∪ 归一结果 → 只保留该模块声明的键。
 
     摘要等派生信息只认这份数据（旧键已折算、未知键已剔除、默认值已补齐）。
+    合并态插件在「默认值 ∪ 已存值」上归一，保证摘要、能力预检与实例一致。
     """
     base = _module_config_defaults(module_id)
-    eff = _normalize_module_config(module_id, dict(config))
+    if _uses_effective_config(module_id):
+        merged = dict(base)
+        merged.update({k: v for k, v in config.items() if k in base})
+        eff = _normalize_effective_config(module_id, merged)
+    else:
+        eff = _normalize_module_config(module_id, dict(config))
     merged = dict(base)
     if isinstance(eff, dict):
         merged.update({k: eff[k] for k in base if k in eff})
@@ -983,7 +1022,13 @@ class SidecarService:
                 continue
             flat = _normalize_module_config(mid, flat)
             allowed = _module_config_defaults(mid)
-            kept = {k: flat[k] for k in allowed if k in flat}
+            if _uses_effective_config(mid):
+                merged = dict(allowed)
+                merged.update({k: flat[k] for k in allowed if k in flat})
+                eff = _normalize_effective_config(mid, merged)
+                kept = {k: eff[k] for k in allowed if k in eff}
+            else:
+                kept = {k: flat[k] for k in allowed if k in flat}
             if kept:
                 slots[mid] = kept
         self._module_config_cache = slots
@@ -1489,10 +1534,18 @@ class SidecarService:
         # 只收该模块声明过的键（白名单 = DEFAULT_MODULE_CONFIG / 步骤 DEFAULT_CONFIG 的键集）
         config = _normalize_module_config(module_id, config)
         allowed = _module_config_defaults(module_id)
+        effective_mode = _uses_effective_config(module_id)
         try:
             with self._lock:
                 target = dict(self._module_config_cache.get(module_id) or {})
                 target.update({k: v for k, v in config.items() if k in allowed})
+                if effective_mode:
+                    # 合并态：默认值 ∪ 已存槽 ∪ 本次补丁一起归一，避免单键更新
+                    # 只按补丁自身判组合（直行档下打开录制、随后只切档位会复活录制）。
+                    merged = dict(allowed)
+                    merged.update(target)
+                    eff = _normalize_effective_config(module_id, merged)
+                    target = {k: eff[k] for k in allowed if k in eff}
                 self._module_config_cache[module_id] = target
                 self._module_config_rev[module_id] = self._module_config_rev.get(module_id, 0) + 1
                 snapshot = {mid: dict(cfg) for mid, cfg in self._module_config_cache.items() if cfg}

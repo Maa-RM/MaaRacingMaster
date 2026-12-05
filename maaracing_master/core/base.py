@@ -320,6 +320,16 @@ class ActivityModule(ABC):
         return config
 
     @classmethod
+    def normalize_effective_config(cls, config: dict) -> dict:
+        """完整键集上的有效配置；默认与稀疏补丁归一相同。
+
+        core 只在模块**显式覆盖**本方法时进入合并态：入参是「默认值 ∪ 已存槽 ∪
+        本次补丁」的完整配置，返回值同时供摘要、能力预检和实例注入使用。未覆盖
+        的插件继续走 ``normalize_config`` 的稀疏补丁语义，调用次数与入参不变。
+        """
+        return cls.normalize_config(config)
+
+    @classmethod
     def config_summary(cls, config: dict) -> list[str]:
         """任务卡摘要文案（可选）；默认空。只读、纯函数，不创建实例。
 

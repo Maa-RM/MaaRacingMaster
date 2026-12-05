@@ -363,16 +363,20 @@ class InfiniteDriveModule(ActivityModule):
 
     @classmethod
     def normalize_config(cls, config: dict) -> dict:
-        """施加档位不变量与轮数边界：全程直行档不提供录制，配置里也不留开启态。
+        """施加档位不变量与轮数边界：非法档位回落默认，直行档不保留录制开启态。
 
         core 在读回存档与接收 GUI 写入前各调一次；类判据与实例写入同样共用
         它，让「界面藏起开关」与「功能确实关闭」出于同一条判据，不靠各处补检查。
 
-        轮数只处理**实际提交的键**：GUI 每次只提交改动的那一个字段，缺失键由
-        core 按默认值补齐；在这里补默认值会把用户刚设的轮数重置掉。
+        入参可能是**只含本次提交键的稀疏补丁**：缺失键不补默认值，否则会覆盖
+        用户刚设的轮数；需要看完整组合的约束交给 ``normalize_effective_config``。
         """
         out = dict(config)
-        if out.get("drive_mode") == "straight":
+        if "drive_mode" in out:
+            mode = out["drive_mode"]
+            out["drive_mode"] = (mode if isinstance(mode, str) and mode in _DRIVE_MODES
+                                 else cls.DEFAULT_MODULE_CONFIG["drive_mode"])
+        if out.get("drive_mode") == "straight" and "record_mode" in out:
             out["record_mode"] = False
         if "round_total" in out:
             try:
@@ -380,6 +384,27 @@ class InfiniteDriveModule(ActivityModule):
             except (TypeError, ValueError):
                 total = _ROUND_TOTAL_DEFAULT
             out["round_total"] = min(_ROUND_TOTAL_MAX, max(0, total))
+        return out
+
+    @classmethod
+    def normalize_effective_config(cls, config: dict) -> dict:
+        """完整键集上的有效配置：先定最终档位，再按它施加录制与轮数约束。
+
+        单键更新组合约束的入口：例如当前直行档时单键提交「录制开」，合并态
+        归一必须把录制关掉，避免之后只切档位时把开启态重新带出来。
+        """
+        out = dict(cls.DEFAULT_MODULE_CONFIG)
+        out.update(config)
+        mode = out.get("drive_mode")
+        out["drive_mode"] = (mode if isinstance(mode, str) and mode in _DRIVE_MODES
+                             else cls.DEFAULT_MODULE_CONFIG["drive_mode"])
+        out["record_mode"] = (bool(out.get("record_mode"))
+                              and out["drive_mode"] != "straight")
+        try:
+            total = int(out.get("round_total"))
+        except (TypeError, ValueError):
+            total = _ROUND_TOTAL_DEFAULT
+        out["round_total"] = min(_ROUND_TOTAL_MAX, max(0, total))
         return out
 
     # 线程名 → 中文别名（core 嗅探线程后按此贴标签）
@@ -398,7 +423,7 @@ class InfiniteDriveModule(ActivityModule):
         不这么分的话，机器上没装虚拟手柄驱动时连"只录不控"都启动不了；录制期
         用户以物理手柄驾驶，虚拟手柄本就不该在场。
         """
-        cfg = cls.normalize_config({**cls.DEFAULT_MODULE_CONFIG, **(config or {})})
+        cfg = cls.normalize_effective_config(config or {})
         caps = set(cls.REQUIRES)
         if bool(cfg["record_mode"]):
             caps.discard("gamepad")
@@ -407,7 +432,7 @@ class InfiniteDriveModule(ActivityModule):
     @classmethod
     def requires_exclusive_gamepad(cls, config: dict | None = None) -> bool:
         """录制模式不独占手柄：验证轮的驾驶阶段可由用户以物理手柄驾驶。"""
-        cfg = cls.normalize_config({**cls.DEFAULT_MODULE_CONFIG, **(config or {})})
+        cfg = cls.normalize_effective_config(config or {})
         if bool(cfg["record_mode"]):
             return False
         return cls.REQUIRES_GAMEPAD_EXCLUSIVE
@@ -415,7 +440,7 @@ class InfiniteDriveModule(ActivityModule):
     @classmethod
     def config_summary(cls, config: dict) -> list[str]:
         """任务卡摘要：档位/录制之外带连刷轮数，标题栏直读本次设置。"""
-        cfg = cls.normalize_config({**cls.DEFAULT_MODULE_CONFIG, **config})
+        cfg = cls.normalize_effective_config(config)
         total = cfg["round_total"]
         chip = "连刷不限" if total <= 0 else f"连刷 {total} 轮"
         if bool(cfg["record_mode"]):
@@ -514,7 +539,7 @@ class InfiniteDriveModule(ActivityModule):
         """读配置。运行中由 sidecar 路由到本实例，``_state`` 是录制实况。"""
         rec = self._recorder
         stats = rec.stats if rec is not None else None
-        effective = self.normalize_config({
+        effective = self.normalize_effective_config({
             "drive_mode": self._drive_mode, "record_mode": self._record_mode,
             "round_total": self._round_total})
         return {
@@ -531,20 +556,19 @@ class InfiniteDriveModule(ActivityModule):
         }
 
     def set_module_config(self, config: dict) -> dict:
-        """写配置。控制器在启动时注入实例；非法值静默修正并返回最终值。"""
+        """写配置。控制器在启动时注入实例；非法值与非法组合归一为可执行状态。"""
         if isinstance(config, dict):
-            if "drive_mode" in config:
-                mode = config["drive_mode"]
-                self._drive_mode = (mode if isinstance(mode, str) and mode in _DRIVE_MODES
-                                    else self.DEFAULT_MODULE_CONFIG["drive_mode"])
-            if "record_mode" in config:
-                self._record_mode = bool(config["record_mode"])
-            if "round_total" in config:
-                self._round_total = self.normalize_config(
-                    {"round_total": config["round_total"]})["round_total"]
-            # 直线档撤销录制态：注入/写入的录制开关在直线档一律按关处理。
-            if self._drive_mode == "straight":
-                self._record_mode = False
+            merged = {
+                "drive_mode": self._drive_mode,
+                "record_mode": self._record_mode,
+                "round_total": self._round_total,
+            }
+            merged.update({k: v for k, v in config.items()
+                           if k in self.DEFAULT_MODULE_CONFIG})
+            effective = self.normalize_effective_config(merged)
+            self._drive_mode = effective["drive_mode"]
+            self._record_mode = effective["record_mode"]
+            self._round_total = effective["round_total"]
         return self.get_module_config()
 
     def config_status(self) -> dict | None:

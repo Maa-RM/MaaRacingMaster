@@ -69,6 +69,58 @@ def test_straight_drive_clears_record_mode() -> None:
     assert InfiniteDriveModule.requires_exclusive_gamepad(depth_on) is False
 
 
+def test_invalid_drive_mode_falls_back_to_straight() -> None:
+    """非法字符串与非字符串档位回落默认档，不留给准入与实例各判一套。"""
+    normalize = InfiniteDriveModule.normalize_config
+    assert normalize({"drive_mode": "turbo"}) == {"drive_mode": "straight"}
+    assert normalize({"drive_mode": 3}) == {"drive_mode": "straight"}
+    assert normalize({"drive_mode": None}) == {"drive_mode": "straight"}
+    assert normalize({"drive_mode": "depth"}) == {"drive_mode": "depth"}
+
+
+def test_effective_config_applies_combination_rules() -> None:
+    """合并态：非法档 + 录制 → 直行且录制关；合法自动驾驶档保留开启。"""
+    eff = InfiniteDriveModule.normalize_effective_config
+    assert eff({"drive_mode": "unknown", "record_mode": True}) == {
+        "drive_mode": "straight", "record_mode": False, "round_total": 0}
+    assert eff({"drive_mode": "depth", "record_mode": True})["record_mode"] is True
+    assert eff({"drive_mode": "straight", "record_mode": True})["record_mode"] is False
+    assert eff({"drive_mode": "depth", "round_total": "垃圾"})["round_total"] == 0
+    assert eff({"drive_mode": "depth", "round_total": 999})["round_total"] == 99
+
+
+def test_single_key_record_toggle_does_not_resurrect_after_mode_switch() -> None:
+    """直行档下单键开录制被组合归一关掉；随后只切深度档，录制不复活。"""
+    m = _module()
+    out = m.set_module_config({"record_mode": True})
+    assert out["drive_mode"] == "straight" and out["record_mode"] is False
+    out = m.set_module_config({"drive_mode": "depth"})
+    assert out["record_mode"] is False
+    assert m.get_module_config()["record_mode"] is False
+
+
+def test_effective_config_drives_capabilities_and_summary() -> None:
+    """非法档 + 录制与直行档同判据：摘要、能力与独占口径一致。"""
+    cfg = {"drive_mode": "turbo", "record_mode": True}
+    assert InfiniteDriveModule.config_summary(cfg) == ["驾驶: 全程直行", "连刷不限"]
+    assert InfiniteDriveModule.required_capabilities(cfg) == InfiniteDriveModule.REQUIRES
+    assert InfiniteDriveModule.requires_exclusive_gamepad(cfg) is True
+
+
+def test_start_config_capabilities_match_instance_after_injection() -> None:
+    """同一份槽配置：准入口径与实例注入后的实际值一致，非法档位不再分叉。"""
+    slot = {"drive_mode": "turbo", "record_mode": True}
+    m = _module()
+    m.set_module_config(slot)
+    effective = m.get_module_config()
+    assert effective["drive_mode"] == "straight" and effective["record_mode"] is False
+    assert m.required_capabilities(slot) == InfiniteDriveModule.REQUIRES
+    assert m.requires_exclusive_gamepad(slot) is True
+    # 用注入后的实际值复算，能力与准入相同
+    assert m.required_capabilities(effective) == InfiniteDriveModule.REQUIRES
+    assert m.requires_exclusive_gamepad(effective) is True
+
+
 def test_set_module_config_ignores_non_dict_and_unknown_keys() -> None:
     m = _module()
     m.set_module_config("not-a-dict")  # type: ignore[arg-type]
