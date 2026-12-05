@@ -111,6 +111,13 @@ def _plugin_entries(root: Path) -> list[Path]:
     return [e for e in sorted(root.iterdir()) if e.is_dir() and (e / "manifest.py").exists()]
 
 
+def _builtin_step_ids() -> frozenset[str]:
+    """内置步骤的任务 ID（按需导入：离线工具导入注册表时不拉入宿主运行依赖）。"""
+    from maaracing_master.core.builtin_steps import BUILTIN_STEPS
+
+    return frozenset(BUILTIN_STEPS)
+
+
 def _ensure_user_plugin_pkg(entry: Path) -> str:
     """把用户插件目录包装成可导入的包（<合成包>.<目录名>），返回包名。
 
@@ -149,13 +156,23 @@ def _register_entry(entry: Path, pkg: str, root_label: str) -> None:
         cls_ref = getattr(manifest, "MODULE_CLASS", None)
         if not mod_id or not cls_ref:
             return
-        if mod_id in MODULE_REGISTRY:
+        existing = _PLUGIN_DIRS.get(mod_id)
+        if existing is not None:
             # 同 ID 以先扫到的为准：内置根在前，随包版本与产品契约绑定；
-            # 用户根的副本视为过时残留，跳过并提示
-            if root_label == "用户根":
-                logger.log(
-                    f"[registry] 用户插件 {entry.name} 与内置插件同 ID（{mod_id}），以内置版本为准，跳过",
-                    "WARNING")
+            # 用户根的副本视为过时残留，跳过并说明冲突来源。
+            if existing.is_relative_to(_PLUGINS_ROOT):
+                where = "内置插件"
+            else:
+                where = f"已注册的用户插件 {existing.name}"
+            logger.log(
+                f"[registry] 插件 {entry.name} 与{where}同 ID（{mod_id}），"
+                "以先注册者为准，跳过", "WARNING")
+            return
+        if mod_id in _builtin_step_ids():
+            # 内置步骤与插件共用任务列表、配置槽与队列执行路径；同 ID 会让
+            # 配置归一和直接创建落到错误实现。注册阶段就拒绝，后置过滤不够。
+            logger.log(f"[registry] 插件 {entry.name} 与内置步骤同 ID（{mod_id}），"
+                       "跳过", "WARNING")
             return
         path, _, attr = cls_ref.rpartition(".")
         mod = importlib.import_module(f"{pkg}.{path}" if path else pkg)
@@ -163,6 +180,12 @@ def _register_entry(entry: Path, pkg: str, root_label: str) -> None:
         if not (isinstance(cls, type) and issubclass(cls, ActivityModule)):
             logger.log(f"[registry] 插件 {entry.name}: {cls_ref} 非 ActivityModule 子类，跳过", "WARNING")
             return
+        cls_id = getattr(cls, "ID", None)
+        if cls_id is not None and cls_id != mod_id:
+            # 历史插件可以把类 ID 作为可读值保留；宿主运行身份统一取 manifest.ID。
+            logger.log(f"[registry] 插件 {entry.name}: 类 ID {cls_id!r} 与 "
+                       f"manifest.ID {mod_id!r} 不一致，运行身份以 manifest.ID 为准",
+                       "WARNING")
         MODULE_REGISTRY[mod_id] = cls
         _PLUGIN_DIRS[mod_id] = entry
         _PLUGIN_PACKAGES[mod_id] = pkg
@@ -291,12 +314,21 @@ def check_required_assets(module_id: str) -> list[str]:
     """检查插件 REQUIRED_ASSETS 声明的资源是否齐全，返回缺失项的完整路径列表。
 
     双根下按注册的物理目录定位（内置插件在内置根、用户插件在用户根），缺失项报绝对路径。
+    声明必须是插件目录内的相对路径：绝对路径与 ``..`` 越界按缺失处理，防止整目录
+    移植后仍悄悄读别的目录。
     """
     plugin_dir = get_plugin_dir(module_id)
+    root = plugin_dir.resolve()
     missing: list[str] = []
     for rel in get_module_info(module_id)["required_assets"]:
-        if not (plugin_dir / rel).is_file():
-            missing.append(str(plugin_dir / rel))
+        path = plugin_dir / rel
+        try:
+            resolved = path.resolve()
+        except OSError:
+            missing.append(str(path))
+            continue
+        if not resolved.is_relative_to(root) or not resolved.is_file():
+            missing.append(str(path))
     return missing
 
 

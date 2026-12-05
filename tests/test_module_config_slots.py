@@ -66,6 +66,7 @@ def fake_registry(monkeypatch):
 class _StubController:
     def __init__(self):
         self.active_module = None
+        self.current_module_id = ""
 
 
 class _StubLiveModule:
@@ -82,6 +83,7 @@ def _svc(monkeypatch, selected="fake_a", cache=None, live=None):
     svc._lock = threading.RLock()
     svc._controller = _StubController()
     svc._controller.active_module = live
+    svc._controller.current_module_id = getattr(live, "ID", "") if live is not None else ""
     svc._selected_module = selected
     svc._module_config_cache = dict(cache or {})
     svc._module_config_rev = {}
@@ -282,6 +284,23 @@ def test_other_module_running_does_not_hijack_read(monkeypatch, fake_registry):
     svc = _svc(monkeypatch, selected="fake_b", cache={"fake_b": {"gamma": True}}, live=live)
     _, cfg, _ = svc.get_module_config({"module_id": "fake_b"})
     assert cfg["gamma"] is True and "alpha" not in cfg
+
+
+class _StubLiveWithoutClassId:
+    """历史/外置插件形态：实例没有 ID 类属性，身份只有宿主注册键。"""
+
+    def get_module_config(self):
+        return {"alpha": 11}
+
+
+def test_live_instance_without_class_id_is_authoritative(monkeypatch, fake_registry):
+    """缺类 ID 的插件运行中仍按注册键路由到实例（身份不依赖实例属性）。"""
+    live = _StubLiveWithoutClassId()
+    svc = _svc(monkeypatch, selected="fake_a", live=live)
+    svc._controller.current_module_id = "fake_a"
+    ok, cfg, err = svc.get_module_config({"module_id": "fake_a"})
+    assert ok and err is None
+    assert cfg["alpha"] == 11
 
 
 # ---------- 配置面迁移（旧键折算留给模块，core 不认模块字段）----------

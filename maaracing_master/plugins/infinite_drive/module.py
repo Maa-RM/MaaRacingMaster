@@ -69,6 +69,7 @@ from . import IMAGE_DIR, PIPELINE_DIR, dashboard_store, flow_data
 from .debugview import DebugPairWriter
 from .driving import DRIVE_TICK_S, LaneDrive, drive_hud_visible
 from .hud import load_hud_regions, parse_int
+from .manifest import ID as _PLUGIN_ID
 from .recorder import DriveRecorder, make_session_dir
 from .session_layout import (
     SOURCE_CONTROL,
@@ -343,7 +344,7 @@ def _settlement_readable(score_text: str, progress_text: str) -> bool:
 class InfiniteDriveModule(ActivityModule):
     """极速狂飙 v2 活动模块。"""
 
-    ID = "infinite_drive"
+    ID = _PLUGIN_ID
     # 对外模块名沿用玩法名；infinite_drive/无限驾驶只是内部代号（插件 ID 与文档用语）
     NAME = "极速狂飙"
     STAGE_ORDER: list[str] = [stage for stage, _, _ in FLOW]

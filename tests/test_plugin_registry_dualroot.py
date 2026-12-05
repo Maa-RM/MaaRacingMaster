@@ -188,6 +188,73 @@ def test_builtin_wins_same_id(rescan):
     assert reg.get_plugin_dir("infinite_drive").is_relative_to(builtin_root)
 
 
+def test_user_plugin_with_builtin_step_id_is_rejected(rescan, monkeypatch):
+    """与内置步骤同 ID 的插件不得注册：列表、配置与执行共用同一 id 空间。"""
+    reg, user_root = rescan
+    from maaracing_master.core.builtin_steps import BUILTIN_STEPS
+
+    step_id = next(iter(BUILTIN_STEPS))
+    logged: list[str] = []
+    monkeypatch.setattr(reg.logger, "log",
+                        lambda msg, level="INFO", **kwargs: logged.append(msg))
+    _make_plugin(user_root, "userplug_step",
+                 manifest_text=_MANIFEST_TEMPLATE.format(mod_id=step_id))
+    reg._discover_plugins()
+
+    assert step_id not in reg.MODULE_REGISTRY
+    assert any("内置步骤" in msg for msg in logged)
+
+
+def test_two_user_plugins_with_same_id_report_registered_source(rescan, monkeypatch):
+    """两份用户插件同 ID：诊断点名先注册的那一份，而不是笼统说「内置」."""
+    reg, user_root = rescan
+    for dirname in ("aaa_first", "bbb_second"):
+        d = user_root / dirname
+        d.mkdir(parents=True)
+        (d / "manifest.py").write_text(
+            _MANIFEST_TEMPLATE.format(mod_id="dup_plug"), encoding="utf-8")
+    logged: list[str] = []
+    monkeypatch.setattr(reg.logger, "log",
+                        lambda msg, level="INFO", **kwargs: logged.append(msg))
+    reg._discover_plugins()
+
+    assert "dup_plug" in reg.MODULE_REGISTRY
+    assert reg.get_plugin_dir("dup_plug").name == "aaa_first"
+    assert any("aaa_first" in msg for msg in logged), logged
+
+
+def test_class_id_mismatch_registers_with_diagnosis(rescan, monkeypatch):
+    """历史类 ID 与 manifest.ID 不一致：仍按 manifest 注册，并留下诊断。"""
+    reg, user_root = rescan
+    logged: list[str] = []
+    monkeypatch.setattr(reg.logger, "log",
+                        lambda msg, level="INFO", **kwargs: logged.append(msg))
+    _make_plugin(
+        user_root,
+        "userplug_mismatch",
+        manifest_text=textwrap.dedent(
+            """\
+            # -*- coding: utf-8 -*-
+            from maaracing_master.core.base import ActivityModule
+
+            ID = "userplug_mismatch"
+            MODULE_CLASS = "manifest.PluginClass"
+
+            class PluginClass(ActivityModule):
+                ID = "other_id"
+                NAME = "userplug_mismatch"
+                STAGE_ORDER = ()
+                REQUIRES = frozenset()
+                REQUIRES_GAMEPAD_EXCLUSIVE = False
+            """
+        ),
+    )
+    reg._discover_plugins()
+
+    assert "userplug_mismatch" in reg.MODULE_REGISTRY
+    assert any("不一致" in msg for msg in logged), logged
+
+
 def test_user_plugin_load_failure_isolated(rescan):
     """用户插件清单损坏只跳过自身，其余插件照常注册。"""
     reg, user_root = rescan
@@ -284,3 +351,47 @@ def test_user_plugin_assets_checked_at_user_root(rescan):
     assert len(missing) == 1
     # 缺失项按声明的物理位置报：用户插件目录内
     assert str(user_root / "userplug_assets" / "resources" / "model.bin") in missing[0]
+
+
+def test_required_assets_cannot_escape_plugin_root(rescan):
+    """声明路径越出插件根：即使目标文件存在也按缺失处理（整目录移植的边界）。"""
+    reg, user_root = rescan
+    _make_plugin(
+        user_root,
+        "userplug_escape",
+        textwrap.dedent(
+            """\
+            # -*- coding: utf-8 -*-
+            from maaracing_master.core.base import ActivityModule
+
+            ID = "userplug_escape"
+            MODULE_CLASS = "manifest.PluginClass"
+
+            class PluginClass(ActivityModule):
+                NAME = "userplug_escape"
+                STAGE_ORDER = ()
+                REQUIRES = frozenset()
+                REQUIRES_GAMEPAD_EXCLUSIVE = False
+                REQUIRED_ASSETS = ("../outside.bin",)
+            """
+        ),
+    )
+    (user_root / "outside.bin").write_text("x", encoding="utf-8")
+    reg._discover_plugins()
+
+    assert reg.check_required_assets("userplug_escape")
+
+
+def test_template_plugin_loads_from_user_root(rescan):
+    """模板整目录放进用户根即可注册：身份取 manifest.ID，资源指向副本。"""
+    reg, user_root = rescan
+    src = reg._PLUGINS_ROOT.parent.parent / "templates" / "plugin"
+    dst = user_root / "sample"
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__"))
+    reg._discover_plugins()
+
+    assert "sample" in reg.MODULE_REGISTRY
+    assert reg.get_plugin_dir("sample") == dst
+    cls = reg.MODULE_REGISTRY["sample"]
+    assert cls.ID == "sample"
+    assert Path(cls.__module__.replace(".", "/")).name == "module"

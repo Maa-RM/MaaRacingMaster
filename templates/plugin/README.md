@@ -19,6 +19,7 @@ templates/plugin/
 ├── manifest.py          # 清单：ID + MODULE_CLASS（registry 发现入口）+ 可选声明
 ├── __init__.py          # PLUGIN_DIR / RES_DIR 常量（资源自引用）
 ├── module.py            # SampleModule：ActivityModule 最小完整实现 + 声明面示范
+├── tests/               # 可选：插件域回归（放进插件根后默认收集，随目录走）
 └── resources/           # 插件专属资源（自包含，随插件分发）
     ├── image/           # 模板图（导航/阶段判定用）
     └── pipeline/        # 导航图真源：MAA Pipeline 节点 JSON（v4，编辑器与引擎同读一份）
@@ -27,9 +28,11 @@ templates/plugin/
 ## 启用步骤（复制即装）
 
 1. **复制**：把 `templates/plugin/` 整个目录复制为 `maaracing_master/plugins/<你的插件id>/`。
-2. **改 `manifest.py`**：`ID = "<你的插件id>"`（与目录名一致，全局唯一）。
+2. **改 `manifest.py`**：`ID = "<你的插件id>"`（全局唯一；节点前缀、配置槽与用户数据目录都取它）。
+   目录名只负责定位文件：外置到用户根后可以改名，ID 不变，已保存的配置与数据仍能对上。
 3. **改 `module.py`**：类名 `SampleModule` → `<你的模块类名>`，同步 `manifest.py` 的
    `MODULE_CLASS = "module.<你的模块类名>"`；填写 `NAME` / `STAGE_ORDER` / `REQUIRES` / `REQUIRED_ASSETS`。
+   类里的 `ID` 已从 `manifest.py` 引入，不再手写第二份。
 4. **重启 GUI**：模块下拉自动出现新模块（registry 启动时扫描，无需注册代码）。
 
 > 模板自带的示范随复制生效：配置面板（循环间隔）、任务卡摘要、封面与调试存盘档位在
@@ -56,9 +59,10 @@ templates/plugin/
 
 | 文件 | 职责 |
 |------|------|
-| `manifest.py` | 清单：`ID`（唯一标识，GUI 下拉/配置持久化用它）+ `MODULE_CLASS`（`文件名.类名`）；可选有效期 / 成就目录指针 / 资产安装器声明见文件内注释 |
+| `manifest.py` | 清单：`ID`（持久身份，节点前缀 / GUI 下拉 / 配置与数据槽都用它）+ `MODULE_CLASS`（`文件名.类名`）；可选有效期 / 成就目录指针 / 资产安装器声明见文件内注释 |
 | `__init__.py` | `PLUGIN_DIR` / `RES_DIR` 路径常量；插件内所有资源路径从这里派生 |
-| `module.py` | 模块实现：生命周期（`start`/`stop`/`cleanup`）、阶段状态机、声明面（配置面板/封面/看板/性能）与能力取用示范 |
+| `module.py` | 模块实现：生命周期（`start`/`stop`/`cleanup`）、阶段状态机、声明面（配置面板/封面/看板/性能）与能力取用示范；`ID` 从 `manifest.py` 引入 |
+| `tests/` | 可选：插件域回归与夹具；放进插件根后默认 pytest 收集，用例随目录整体迁移 |
 | `resources/` | 插件专属资源；`REQUIRED_ASSETS` 声明的路径相对插件根目录 |
 
 ## 模块类契约速查（来自 `core/base.py`）

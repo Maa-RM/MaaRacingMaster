@@ -1500,8 +1500,10 @@ class SidecarService:
             # 任务列表化之后没有「当前选中模块」可兜底：读谁的配置必须点名
             return (False, None, "缺少 module_id")
         live = self._controller.active_module
-        if live is not None and getattr(live, "ID", None) == module_id:
+        if live is not None and self._controller.current_module_id == module_id:
             # 运行中：实例权威——同 id 的运行实例是唯一知道实况（_state）的地方。
+            # 身份取控制器的注册键（不是实例 ID）：历史/外置插件的类属性可能
+            # 缺失或与 manifest.ID 不一致，实时读取仍必须落回自己那个配置槽。
             # 修订号在读取实例前取好：之后若有配置写入，本次响应按旧版本被前端丢弃。
             with self._lock:
                 rev = self._module_config_rev.get(module_id, 0)

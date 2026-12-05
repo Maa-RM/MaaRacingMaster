@@ -17,6 +17,7 @@ from maaracing_master.core.logger import logger
 from maaracing_master.core.nav_graph import CORE_RES_DIR, NavGraph
 
 from . import RES_DIR, shop_flow
+from .manifest import ID as _PLUGIN_ID
 from .shop import load_scan_params
 
 # 单轮收菜总时限（秒，兜底墙钟）：全流程 = 清场 + 三槽收取 + 一键派遣 + ≤12 位
@@ -34,7 +35,7 @@ _SCOPE_LABELS = {"epic": "只史诗", "epic_high": "史诗+高级", "all": "全�
 class MotorcadeModule(ActivityModule):
     """把车队经营日常（进图 → 收取/派遣/签约替换 → 回大厅）实现为独立模块。"""
 
-    ID = "motorcade"
+    ID = _PLUGIN_ID
     NAME = "车队经营"
 
     # 不声明 STAGE_ORDER：整轮是一条单 dwell 收敛图（页面门按屏分流），没有可线性

@@ -206,6 +206,7 @@ class MaaRacingMasterController:
         self._running = False  # 模块运行标志（start_module 生命周期内为 True）
         self._step_active = False  # 内置步骤执行中（与 _running 并列，互不赋值）
         self._active_module = None  # 当前活动模块实例（生命周期由 start_module 管理）
+        self._active_module_id: str | None = None  # 活动实例的注册键（身份真源）
         self._ctx = None  # ActivityContext 懒创建
         self.stop_event = threading.Event()  # 停止信号（运行开始清；手动停止保留到整轮结束）
         self._manual_stop = False  # 本次运行是否被用户手动停止（区分"模块自然跑完"如到限自动停止）
@@ -338,8 +339,12 @@ class MaaRacingMasterController:
 
     @property
     def current_module_id(self) -> str:
-        """正在运行的模块 id（无活动模块时为空串）"""
-        return getattr(self.active_module, "ID", "") if self.active_module else ""
+        """正在运行的模块 id（注册键；无活动模块时为空串）。
+
+        身份取宿主注册键而不是实例 ``ID``：外置/历史插件可以没有或复用一个
+        不同于 manifest.ID 的类属性，实时配置与状态投影必须仍能对上注册槽。
+        """
+        return self._active_module_id or ""
 
     @property
     def manual_stop_requested(self) -> bool:
@@ -447,6 +452,7 @@ class MaaRacingMasterController:
                             except Exception as exc:  # noqa: BLE001
                                 g.log(f"[controller] 模块{module_id!r}配置注入失败: {exc}", "WARNING")
                     self.active_module = module
+                    self._active_module_id = module_id
                 # 调试作用域：段收尾必须早于 ctx.close（渲染器租约与最后几帧）。
                 # 存盘归属由模块声明：save=self 的模块（如极速狂飙）只写索引段行，
                 # 帧仍走自己的取证目录，统一流不复制第二份（契约 I7）。
@@ -510,6 +516,7 @@ class MaaRacingMasterController:
                         self._ctx = None
                     with self._lifecycle_lock:
                         self.active_module = None
+                        self._active_module_id = None
                     self._running = False
                     if teardown_ok:
                         # 运行结束销毁虚拟手柄（懒创建：下次 start_module 首次用到手柄方式时重建）。

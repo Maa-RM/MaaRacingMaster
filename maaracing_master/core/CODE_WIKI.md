@@ -701,6 +701,8 @@ core/registry.py（插件真源入口：manifest = ID + MODULE_CLASS + 可选有
   ├── core.module_validity（有效期解析与判定，纯函数）
   └── core.logger.logger
 
+**身份口径**：`manifest.ID` 是插件的持久身份——注册键、节点前缀、配置槽与用户数据目录都取它；目录只负责定位文件，外置后可以改名而不动 ID。类属性 `ID` 只是可读值，宿主运行身份统一取注册键（`Controller.current_module_id`），类 ID 缺失或与 manifest 不一致只记诊断、不拒绝注册；与内置步骤同 ID 的插件在注册期直接拒绝。
+
 core/yolo_detector.py
   └── core.logger.logger
 

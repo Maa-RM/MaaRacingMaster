@@ -22,9 +22,9 @@ from . import (
     MODELS_DIR,
     PERCEPTION_MODEL_REL,
 )
+from .manifest import ID as MODULE_ID
 
 PACK_PREFIX = "resources/models/"
-MODULE_ID = "infinite_drive"
 
 # 已安装的旧版受管包仍可提供其中通过现行校验的车道线与街车模型。
 _PREVIOUS_PACK_DIGEST = "fc71dcab51857e7c9967fa45e21183549535a12744d12277b27c8cb8c9d72154"

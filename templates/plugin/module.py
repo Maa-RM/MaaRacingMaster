@@ -17,11 +17,13 @@ from __future__ import annotations
 from maaracing_master.core.base import ActivityContext, ActivityModule
 from maaracing_master.core.logger import logger
 
+from .manifest import ID as _PLUGIN_ID
+
 
 class SampleModule(ActivityModule):
     """把一个游戏活动（导航 → 循环 → 结算）实现为独立模块的最小骨架。"""
 
-    ID = "sample"
+    ID = _PLUGIN_ID
     NAME = "示例模块"
 
     # 阶段清单：GUI 阶段列表与断点下拉的唯一来源；首阶段通常为「归位/进入活动」

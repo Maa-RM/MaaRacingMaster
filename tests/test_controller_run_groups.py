@@ -128,6 +128,20 @@ def test_happy_path_two_groups_in_order(env):
     assert mod.calls[0][0] == "config" and ("start", None) in mod.calls
 
 
+def test_current_module_id_uses_registry_key_not_class_attr(env):
+    """活动身份取注册键：实例没有类 ID 也能对上，收尾后清空。
+
+    外置/历史插件可以缺类 ID 或保留与 manifest.ID 不同的旧值；实时配置与状态
+    投影按注册键路由，才不会落到非实时视图。
+    """
+    c, rec, mod = env
+    seen: list[str] = []
+    mod.on_start = lambda: seen.append(c.current_module_id)
+    c.start_module("fake")
+    assert seen == ["fake"]
+    assert c.current_module_id == ""
+
+
 def test_startup_exception_group_ends_failure(env, monkeypatch):
     c, rec, _ = env
 
