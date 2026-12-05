@@ -287,6 +287,9 @@ def _svc(monkeypatch, live=None, cache=None):
         def current_module_id(self):
             return "fake" if self.active_module is not None else ""
 
+        def active_module_snapshot(self):
+            return (self.current_module_id, self.active_module)
+
     svc._controller = _Ctrl(live)
     svc._selected_module = "fake"
     svc._module_config_cache = dict(cache or {})

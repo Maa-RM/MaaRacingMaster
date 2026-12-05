@@ -1026,7 +1026,9 @@ class SidecarService:
                 merged = dict(allowed)
                 merged.update({k: flat[k] for k in allowed if k in flat})
                 eff = _normalize_effective_config(mid, merged)
-                kept = {k: eff[k] for k in allowed if k in eff}
+                # 旧存档同样只保留原有键：回填不补默认值，否则一次启动就会把
+                # 稀疏补丁膨胀成整份默认配置，再写盘时污染下一次升级的兼容判断。
+                kept = {k: eff[k] for k in allowed if k in flat and k in eff}
             else:
                 kept = {k: flat[k] for k in allowed if k in flat}
             if kept:
@@ -1499,8 +1501,8 @@ class SidecarService:
         if not module_id:
             # 任务列表化之后没有「当前选中模块」可兜底：读谁的配置必须点名
             return (False, None, "缺少 module_id")
-        live = self._controller.active_module
-        if live is not None and self._controller.current_module_id == module_id:
+        live_id, live = self._controller.active_module_snapshot()
+        if live is not None and live_id == module_id:
             # 运行中：实例权威——同 id 的运行实例是唯一知道实况（_state）的地方。
             # 身份取控制器的注册键（不是实例 ID）：历史/外置插件的类属性可能
             # 缺失或与 manifest.ID 不一致，实时读取仍必须落回自己那个配置槽。
@@ -1540,14 +1542,18 @@ class SidecarService:
         try:
             with self._lock:
                 target = dict(self._module_config_cache.get(module_id) or {})
-                target.update({k: v for k, v in config.items() if k in allowed})
+                submitted = {k: v for k, v in config.items() if k in allowed}
+                target.update(submitted)
                 if effective_mode:
                     # 合并态：默认值 ∪ 已存槽 ∪ 本次补丁一起归一，避免单键更新
                     # 只按补丁自身判组合（直行档下打开录制、随后只切档位会复活录制）。
                     merged = dict(allowed)
                     merged.update(target)
                     eff = _normalize_effective_config(module_id, merged)
-                    target = {k: eff[k] for k in allowed if k in eff}
+                    # 只持久化「原有键 / 本次提交键」的归一值：单键提交不应把
+                    # 无关的默认值写进存档（存档是稀疏补丁，不是有效配置快照）。
+                    keep = set(target) | set(submitted)
+                    target = {k: eff[k] for k in allowed if k in keep and k in eff}
                 self._module_config_cache[module_id] = target
                 self._module_config_rev[module_id] = self._module_config_rev.get(module_id, 0) + 1
                 snapshot = {mid: dict(cfg) for mid, cfg in self._module_config_cache.items() if cfg}

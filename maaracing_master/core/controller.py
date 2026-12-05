@@ -346,6 +346,16 @@ class MaaRacingMasterController:
         """
         return self._active_module_id or ""
 
+    def active_module_snapshot(self) -> tuple[str, object | None]:
+        """一次原子读取（注册键, 实例）：两者必须来自同一发布时刻。
+
+        分两次读会在 A 收尾、B 启动的窗口里拼出「A 的实例 + B 的注册键」，
+        实时配置随之串槽。发布侧（start_module / 收尾）本来就在同一把锁内，
+        读取侧也取同一把锁即可。
+        """
+        with self._lifecycle_lock:
+            return (self._active_module_id or "", self._active_module)
+
     @property
     def manual_stop_requested(self) -> bool:
         """本次运行是否被用户手动停止（stop() 置位，运行开始复位）。

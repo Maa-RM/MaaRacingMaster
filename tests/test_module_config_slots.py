@@ -68,6 +68,9 @@ class _StubController:
         self.active_module = None
         self.current_module_id = ""
 
+    def active_module_snapshot(self):
+        return (self.current_module_id, self.active_module)
+
 
 class _StubLiveModule:
     """运行中的模块实例（只实现读配置接口）。"""
@@ -286,6 +289,30 @@ def test_other_module_running_does_not_hijack_read(monkeypatch, fake_registry):
     assert cfg["gamma"] is True and "alpha" not in cfg
 
 
+def test_live_config_reads_identity_and_instance_in_one_snapshot(monkeypatch, fake_registry):
+    """实时配置必须一次读取（注册键, 实例）：分两次读会拼出 A 实例 + B 注册键。"""
+    class _Live:
+        def get_module_config(self):
+            return {"beta": 2}
+
+    class _Ctrl:
+        @property
+        def active_module(self):
+            raise AssertionError("不得单独读活动实例")
+
+        @property
+        def current_module_id(self):
+            raise AssertionError("不得单独读注册键")
+
+        def active_module_snapshot(self):
+            return ("fake_a", _Live())
+
+    svc = _svc(monkeypatch, selected="fake_a")
+    svc._controller = _Ctrl()
+    ok, cfg, err = svc.get_module_config({"module_id": "fake_a"})
+    assert ok and err is None and cfg["beta"] == 2
+
+
 class _StubLiveWithoutClassId:
     """历史/外置插件形态：实例没有 ID 类属性，身份只有宿主注册键。"""
 
@@ -429,7 +456,7 @@ def test_effective_config_normalizes_restored_slot(monkeypatch):
 
 
 def test_restore_legacy_flat_effective_config(monkeypatch):
-    """旧扁平存档同样走合并态归一：先迁移分槽，再按完整组合定值。"""
+    """旧扁平存档回填只保留原有键：归一施加组合约束，但不补默认值。"""
     monkeypatch.setattr(sc, "MODULE_REGISTRY", {_FakeEffective.ID: _FakeEffective})
     monkeypatch.setattr(sc, "module_expired", lambda mid: False)
     monkeypatch.setattr(sc, "_load_profile", lambda: {
@@ -437,8 +464,22 @@ def test_restore_legacy_flat_effective_config(monkeypatch):
     })
     svc = _svc(monkeypatch, selected=_FakeEffective.ID)
     svc._restore_profile()
-    assert svc._module_config_cache == {_FakeEffective.ID: {
-        "drive_mode": "straight", "record_mode": False}}
+    assert svc._module_config_cache == {_FakeEffective.ID: {"record_mode": False}}
+
+
+def test_effective_single_key_patch_stays_sparse(monkeypatch):
+    """单键提交只持久化该键（含联动修正），不把无关默认值写进存档。"""
+    monkeypatch.setattr(sc, "MODULE_REGISTRY", {_FakeEffective.ID: _FakeEffective})
+    monkeypatch.setattr(sc, "module_expired", lambda mid: False)
+    svc = _svc(monkeypatch, selected=_FakeEffective.ID)
+
+    ok, _, err = svc.set_module_config({
+        "module_id": _FakeEffective.ID, "config": {"record_mode": True},
+    })
+    assert ok and err is None
+    assert svc._module_config_cache[_FakeEffective.ID] == {"record_mode": False}
+    saved = svc.saved_profiles[-1]["module_config"][_FakeEffective.ID]
+    assert saved == {"record_mode": False}, "存档是稀疏补丁，不是有效配置快照"
 
 
 def test_effective_config_keeps_valid_recording_combo(monkeypatch):
