@@ -44,6 +44,10 @@ def _plugin_imports(tree: ast.AST) -> list[str]:
             elif mod == "maaracing_master.plugins" \
                     or mod.startswith("maaracing_master.plugins."):
                 hits.append(mod)
+            elif mod == "maaracing_master" and any(
+                    alias.name == "plugins" for alias in node.names):
+                # `from maaracing_master import plugins` 与上面两条等价
+                hits.append("from maaracing_master import plugins")
     return hits
 
 
@@ -57,3 +61,15 @@ def test_core_never_imports_plugins():
         "core（或包根）import 了插件——分层红线 ADR 0001：依赖方向只能业务层指向"
         "通用层，反向引用应改为插件侧声明该边：\n" + "\n".join(offenders)
     )
+
+
+def test_plugin_import_forms_are_all_flagged():
+    """四种等价的静态导入写法都必须命中（绝对 / 从子包 / 从包根 / 相对）。"""
+    source = (
+        "import maaracing_master.plugins.motorcade.module\n"
+        "from maaracing_master.plugins import motorcade\n"
+        "from maaracing_master import plugins\n"
+        "from ..plugins.motorcade import module\n"
+    )
+    hits = _plugin_imports(ast.parse(source))
+    assert len(hits) == 4, hits

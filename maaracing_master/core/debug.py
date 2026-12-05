@@ -302,14 +302,18 @@ class DebugSegment:
     def close(self, outcome: str = "completed") -> None:
         self._hub.close_segment(self, outcome)
 
-def _put_text(frame, text, pos, scale=0.5, color=(255, 255, 255), stroke=1):
-    """带黑色阴影和描边的文字绘制，确保任何背景都清晰"""
+def draw_debug_text(frame, text, pos, scale=0.5, color=(255, 255, 255), stroke=1):
+    """带黑色阴影和描边的文字绘制，确保任何背景都清晰（core 与插件共用的公共名）"""
     x, y = pos
     # 1px 阴影（始终有，极低成本提升可读性）
     cv2.putText(frame, text, (x + 1, y + 1), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), 1)
     if stroke > 1:
         cv2.putText(frame, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), stroke * 2 + 1)
     cv2.putText(frame, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, color, max(1, stroke))
+
+
+# core 内部的短名保留；插件应引用 draw_debug_text，私有名不构成稳定接口。
+_put_text = draw_debug_text
 
 
 # 状态文字独占的底部黑带高度（像素）。**文字绝不压画面**：这些帧是模板标定与
