@@ -671,11 +671,15 @@ def _png_size(path: Path) -> tuple[int, int] | None:
 
 
 def _template_image_dirs(origin_file: Path | None) -> list[Path]:
-    """节点来源文件对应的模板目录：插件 resources/image（或启动链 startup/image）+ core 兜底。"""
-    dirs = [PACK / "core" / "resources" / "image"]
+    """节点来源文件对应的模板目录，按运行期搜索顺序：core 主目录 → 来源插件/启动链目录。
+
+    顺序必须与 `NavGraph.image_dirs` 一致（core 先，`add_plugin()` 依次追加）：
+    这里只回答引用能否解析、尺寸是否容得下，同名文件命中谁由运行期装配决定。
+    """
+    dirs: list[Path] = [PACK / "core" / "resources" / "image"]
     if origin_file is not None:
-        dirs.insert(0, origin_file.parent / "image")
-        dirs.insert(0, origin_file.parent.parent / "image")
+        dirs.append(origin_file.parent.parent / "image")
+        dirs.append(origin_file.parent / "image")
     seen: list[Path] = []
     for d in dirs:
         if d.is_dir() and d not in seen:
