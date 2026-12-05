@@ -62,19 +62,31 @@ def _module_dirs() -> list[Path]:
 
 
 def _read_manifest_id(manifest: Path) -> str | None:
-    """读 manifest.py 顶层 ``ID = "..."`` 字面量；缺失、非字面量或语法错误返回 None。"""
+    """读 manifest.py 顶层**唯一** ``ID = "..."`` 字面量。
+
+    多次赋值时 Python 取最后一次、静态扫描取第一次就会与运行期分叉；因此只要
+    出现重号或非字面量赋值，就返回 None 交门禁报出，不挑其中一个当真源。
+    注解赋值不在当前契约内，同样判为不可用。
+    """
     try:
         tree = ast.parse(manifest.read_text(encoding="utf-8"))
     except (OSError, SyntaxError):
         return None
+    found: list[str] = []
     for node in tree.body:
-        if (isinstance(node, ast.Assign) and len(node.targets) == 1
-                and isinstance(node.targets[0], ast.Name)
-                and node.targets[0].id == "ID"
-                and isinstance(node.value, ast.Constant)
-                and isinstance(node.value.value, str)):
-            return node.value.value
-    return None
+        if isinstance(node, ast.AnnAssign) \
+                and isinstance(node.target, ast.Name) and node.target.id == "ID":
+            return None
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(isinstance(t, ast.Name) and t.id == "ID" for t in node.targets):
+            continue
+        if (len(node.targets) != 1
+                or not isinstance(node.value, ast.Constant)
+                or not isinstance(node.value.value, str)):
+            return None
+        found.append(node.value.value)
+    return found[0] if len(found) == 1 else None
 
 
 PLUGIN_IDS: dict[Path, str] = {}
@@ -131,7 +143,7 @@ def manifest_id_checks() -> list[str]:
         rel = _display(manifest)
         raw = _read_manifest_id(manifest)
         if raw is None:
-            problems.append(f"{rel}: 缺顶层字符串字面量 ID")
+            problems.append(f"{rel}: 缺唯一顶层字符串字面量 ID（重号/非字面量不可用作身份）")
             continue
         if not _SAFE_ID.fullmatch(raw):
             problems.append(f"{rel}: ID {raw!r} 不是合法单段名称"
@@ -157,11 +169,11 @@ def plugin_prefix_checks(graph: dict, origin: dict) -> list[str]:
         if owner is None:
             continue
         want = owners[owner]
-        got = name.split(".", 1)[0]
-        if got != want:
+        prefix, _, node_part = name.partition(".")
+        if prefix != want or not node_part:
             problems.append(
-                f"{name}（{_display(f)}）: 节点前缀 {got!r} 与 manifest.ID "
-                f"{want!r} 不一致 → 改用 {want}. 前缀")
+                f"{name}（{_display(f)}）: 节点名必须写成 <manifest.ID>.<节点>，"
+                f"前缀取 {want!r}（目录名与他人 ID 都不行）")
     return problems
 
 

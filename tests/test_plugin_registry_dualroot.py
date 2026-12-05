@@ -382,6 +382,37 @@ def test_required_assets_cannot_escape_plugin_root(rescan):
     assert reg.check_required_assets("userplug_escape")
 
 
+def test_required_assets_reject_absolute_path_inside_root(rescan):
+    """绝对路径即使当前落在插件根内也按缺失处理：搬目录后必然失效。"""
+    reg, user_root = rescan
+    plug = user_root / "userplug_abs"
+    target = plug / "resources" / "model.bin"
+    target.parent.mkdir(parents=True)
+    target.write_text("x", encoding="utf-8")
+    (plug / "manifest.py").write_text(
+        textwrap.dedent(
+            f"""\
+            # -*- coding: utf-8 -*-
+            from maaracing_master.core.base import ActivityModule
+
+            ID = "userplug_abs"
+            MODULE_CLASS = "manifest.PluginClass"
+
+            class PluginClass(ActivityModule):
+                NAME = "userplug_abs"
+                STAGE_ORDER = ()
+                REQUIRES = frozenset()
+                REQUIRES_GAMEPAD_EXCLUSIVE = False
+                REQUIRED_ASSETS = ({str(target)!r},)
+            """
+        ),
+        encoding="utf-8",
+    )
+    reg._discover_plugins()
+
+    assert reg.check_required_assets("userplug_abs")
+
+
 def test_template_plugin_loads_from_user_root(rescan):
     """模板整目录放进用户根即可注册：身份取 manifest.ID，资源指向副本。"""
     reg, user_root = rescan

@@ -321,7 +321,12 @@ def check_required_assets(module_id: str) -> list[str]:
     root = plugin_dir.resolve()
     missing: list[str] = []
     for rel in get_module_info(module_id)["required_assets"]:
-        path = plugin_dir / rel
+        declared = Path(rel)
+        if declared.is_absolute():
+            # 绝对路径即使当前落在插件根内，搬目录后也会失效；声明必须是相对路径。
+            missing.append(str(declared))
+            continue
+        path = plugin_dir / declared
         try:
             resolved = path.resolve()
         except OSError:

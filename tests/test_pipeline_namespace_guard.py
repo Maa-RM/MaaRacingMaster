@@ -66,12 +66,15 @@ def test_manifest_id_checks_reject_missing_duplicate_and_public(tmp_path, monkey
     _fake_plugin(plugins, "beta", "ID = 'dup'\n")
     _fake_plugin(plugins, "gamma", "ID = 'dup'\n")
     _fake_plugin(plugins, "delta", "ID = some_name\n")
+    _fake_plugin(plugins, "epsilon", "ID = 'first'\nID = 'second'\n")
     monkeypatch.setattr(ct, "PLUGINS_DIR", plugins)
 
     problems = ct.manifest_id_checks()
     assert any("公共节点前缀" in p for p in problems), problems
     assert any("重复" in p for p in problems), problems
     assert any("字面量" in p for p in problems), problems
+    assert any("epsilon" in p and "唯一" in p for p in problems), \
+        f"同一 manifest 两次赋 ID 必须判不可用: {problems}"
 
 
 def test_plugin_nodes_must_use_manifest_id_prefix(tmp_path, monkeypatch):
@@ -79,9 +82,11 @@ def test_plugin_nodes_must_use_manifest_id_prefix(tmp_path, monkeypatch):
     plugin_dir = _fake_plugin(tmp_path / "plugins", "renamed_dir", "ID = 'real_id'\n")
     monkeypatch.setattr(ct, "PLUGIN_IDS", {plugin_dir: "real_id"})
     pipeline = plugin_dir / "resources" / "pipeline" / "a.json"
-    graph = {"renamed_dir.hall": {}, "real_id.ok": {}}
-    origin = {"renamed_dir.hall": pipeline, "real_id.ok": pipeline}
+    graph = {"renamed_dir.hall": {}, "real_id.ok": {}, "real_id": {}}
+    origin = {"renamed_dir.hall": pipeline, "real_id.ok": pipeline, "real_id": pipeline}
 
     problems = ct.plugin_prefix_checks(graph, origin)
     assert any("renamed_dir.hall" in p and "real_id" in p for p in problems), problems
     assert not any("real_id.ok" in p for p in problems), problems
+    assert any(p.startswith("real_id（") for p in problems), \
+        f"只有 ID、没有节点部分的定义必须报出: {problems}"
