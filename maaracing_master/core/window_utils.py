@@ -259,6 +259,40 @@ def send_left_click(down_up_gap_ms: int = 30) -> bool:
     return _event(MOUSEEVENTF_LEFTUP)
 
 
+def send_left_drag(sx1: int, sy1: int, sx2: int, sy2: int,
+                   duration_ms: int = 400, steps: int = 24) -> bool:
+    """前台(鼠标)：按住左键从 (sx1, sy1) 平滑拖到 (sx2, sy2)，最后抬起。
+
+    v4 控制器没有可用 Swipe（内置动作全占位），列表滚动只能走这条真实输入通道。
+    steps 只影响轨迹平滑度；duration_ms 是按下到抬起的总时长，过短会被游戏当成点击。
+    """
+    if not set_cursor_visible(sx1, sy1):
+        return False
+
+    def _event(flags: int) -> bool:
+        inp = _INPUT()
+        inp.type = INPUT_MOUSE
+        inp.u.mi.dwFlags = flags
+        inp.u.mi.dx = 0
+        inp.u.mi.dy = 0
+        return _UD.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT)) == 1
+
+    if not _event(MOUSEEVENTF_LEFTDOWN):
+        return False
+    time.sleep(0.03)
+    n = max(1, int(steps))
+    gap = max(0.005, (max(1, duration_ms) / 1000.0) / n)
+    for i in range(1, n + 1):
+        t = i / n
+        x = int(round(sx1 + (sx2 - sx1) * t))
+        y = int(round(sy1 + (sy2 - sy1) * t))
+        if not _UD.SetCursorPos(x, y):
+            _event(MOUSEEVENTF_LEFTUP)
+            return False
+        time.sleep(gap)
+    return _event(MOUSEEVENTF_LEFTUP)
+
+
 # =====================================================================
 #  后台消息点击（不抢前台焦点：移窗口对齐 / 瞬移光标 + SendMessage）
 # =====================================================================
@@ -364,6 +398,51 @@ def bg_click_cursor_pos(hwnd: int, client_x: int, client_y: int,
     try:
         _send_bg_mouse_click(hwnd, client_x, client_y, down_up_gap_ms)
     finally:
+        _UD.SetCursorPos(orig_cur.x, orig_cur.y)
+    return True
+
+
+def bg_drag_cursor_pos(hwnd: int, client_x1: int, client_y1: int,
+                       client_x2: int, client_y2: int,
+                       duration_ms: int = 400, steps: int = 24) -> bool:
+    """鼠标动、游戏不动：向窗口发按下/移动/抬起消息，光标跟随轨迹后归位。
+
+    后台移窗口（bg_winpos）的「鼠标不动」语义无法用于拖动，调用方统一走本函数；
+    游戏是否接受消息级拖动仍以真机为准，失败会由 MaaRM_Input 记日志。
+    """
+    if not hwnd or not _UD.IsWindow(hwnd) or _UD.IsIconic(hwnd):
+        return False
+    orig_cur = wintypes.POINT()
+    if not _UD.GetCursorPos(ctypes.byref(orig_cur)):
+        return False
+    p1 = wintypes.POINT(int(client_x1), int(client_y1))
+    p2 = wintypes.POINT(int(client_x2), int(client_y2))
+    if not _UD.ClientToScreen(hwnd, ctypes.byref(p1)):
+        return False
+    if not _UD.ClientToScreen(hwnd, ctypes.byref(p2)):
+        return False
+    lp1 = ((int(client_y1) & 0xFFFF) << 16) | (int(client_x1) & 0xFFFF)
+    if not _UD.SetCursorPos(p1.x, p1.y):
+        return False
+    _UD.SendMessageW(hwnd, _WM_MOUSEMOVE, 0, lp1)
+    _UD.SendMessageW(hwnd, _WM_LBUTTONDOWN, _MK_LBUTTON, lp1)
+    try:
+        time.sleep(0.03)
+        n = max(1, int(steps))
+        gap = max(0.005, (max(1, duration_ms) / 1000.0) / n)
+        for i in range(1, n + 1):
+            t = i / n
+            cx = int(round(client_x1 + (client_x2 - client_x1) * t))
+            cy = int(round(client_y1 + (client_y2 - client_y1) * t))
+            sx = int(round(p1.x + (p2.x - p1.x) * t))
+            sy = int(round(p1.y + (p2.y - p1.y) * t))
+            _UD.SetCursorPos(sx, sy)
+            lp = ((cy & 0xFFFF) << 16) | (cx & 0xFFFF)
+            _UD.SendMessageW(hwnd, _WM_MOUSEMOVE, _MK_LBUTTON, lp)
+            time.sleep(gap)
+    finally:
+        lp2 = ((int(client_y2) & 0xFFFF) << 16) | (int(client_x2) & 0xFFFF)
+        _UD.SendMessageW(hwnd, _WM_LBUTTONUP, 0, lp2)
         _UD.SetCursorPos(orig_cur.x, orig_cur.y)
     return True
 

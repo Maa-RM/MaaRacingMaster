@@ -231,6 +231,39 @@ def test_input_action_point_goes_through_click_with_no_box(pure_maa):
     assert graph.last_click_sent is True
 
 
+def test_input_action_drag_dispatches_to_graph_drag(pure_maa):
+    """drag 通路：归一化 from/to 与总时长直送 graph.drag，落点意图按起点发布。"""
+    graph = MagicMock()
+    graph.frame_size.return_value = (1280, 720)
+    graph.drag.return_value = True
+    act = ng.InputAction(graph)
+    argv = MagicMock()
+    argv.node_name = "infinite_drive.__boot.滑左列"
+    argv.custom_action_param = json.dumps({
+        "drag": {"from": [0.078, 0.86], "to": [0.078, 0.5], "duration_ms": 500},
+        "wait_after_ms": 0,
+    })
+    assert act.run(None, argv) is True
+    graph.drag.assert_called_once_with(0.078, 0.86, 0.078, 0.5, 500)
+    assert graph._publish_intent.call_args_list[0][0][-1] == "pending"
+    assert graph._publish_intent.call_args_list[1][0][-1] == "ok"
+
+
+def test_input_action_rejects_multiple_selectors(pure_maa):
+    """point / button / drag 同时给必须拒绝，不能靠字段顺序猜。"""
+    graph = MagicMock()
+    act = ng.InputAction(graph)
+    argv = MagicMock()
+    argv.node_name = "t"
+    argv.custom_action_param = json.dumps({
+        "point": [0.1, 0.1],
+        "drag": {"from": [0.0, 0.0], "to": [1.0, 1.0]},
+    })
+    assert act.run(None, argv) is False
+    graph.click.assert_not_called()
+    graph.drag.assert_not_called()
+
+
 def test_input_action_point_publishes_intent_and_warns_on_failure(pure_maa):
     """固定坐标点击与框点击共用意图发布与失败日志：Studio 准星落在真实点位，失败不静默。"""
     graph = MagicMock()

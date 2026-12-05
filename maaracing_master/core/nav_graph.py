@@ -722,6 +722,34 @@ def _dispatch_click(
     return ok
 
 
+def _dispatch_drag(
+    graph,
+    node_name: str,
+    fx: float,
+    fy: float,
+    tx: float,
+    ty: float,
+    duration_ms: int,
+    *,
+    frame_size: tuple[int, int] | None,
+) -> bool:
+    """统一发布拖拽意图、派发 Clicker 并归类失败原因（InputAction 的 drag 通路）。"""
+    if frame_size is not None:
+        w, h = frame_size
+        graph._publish_intent(node_name, fx * w, fy * h, "pending")
+    graph.last_click_sent = True
+    ok = graph.drag(fx, fy, tx, ty, duration_ms)
+    if frame_size is not None:
+        w, h = frame_size
+        graph._publish_intent(node_name, tx * w, ty * h, "ok" if ok else "failed")
+    if not ok:
+        reason = graph.last_click_error
+        graph._log(f"[跳转图] 节点「{node_name}」拖动未到位", "WARNING")
+        if reason:
+            graph._log(f"[跳转图] 节点「{node_name}」拖动失败原因: {reason}", "DEBUG")
+    return ok
+
+
 def _extract_reco_box(raw_box) -> tuple[float, float, float, float] | None:
     """从 MaaFW Rect / 4 元序列解出 (x, y, w, h)；测试未桩 box 时返回 None。"""
     try:
@@ -918,13 +946,16 @@ class InputAction(CustomAction):
 
     def run(self, context, argv):
         p = _parse(argv.custom_action_param)
-        point, button = p.get("point"), p.get("button")
-        if (point is None) == (button is None):
-            self._graph._log(f"[v4] 「{argv.node_name}」MaaRM_Input 参数非法：point 与 "
-                             f"button 必须且只能给一个（收到 {p!r}）", "ERROR")
+        point, button, drag = p.get("point"), p.get("button"), p.get("drag")
+        if sum(v is not None for v in (point, button, drag)) != 1:
+            self._graph._log(f"[v4] 「{argv.node_name}」MaaRM_Input 参数非法：point、"
+                             f"button、drag 必须且只能给一个（收到 {p!r}）", "ERROR")
             return False
-        return (self._run_point(argv, point, p) if point is not None
-                else self._run_button(argv, button, p))
+        if point is not None:
+            return self._run_point(argv, point, p)
+        if button is not None:
+            return self._run_button(argv, button, p)
+        return self._run_drag(argv, drag, p)
 
     def _sleep_after(self, p: dict) -> None:
         self._graph.ctx.lifecycle.sleep(float(p.get("wait_after_ms", 800)) / 1000.0)
@@ -971,6 +1002,33 @@ class InputAction(CustomAction):
         if not ok:
             self._graph._log(f"[v4] 「{argv.node_name}」按 {key} 未执行（手柄未绑定或仅 "
                              "gamepad 模式可用）", "WARNING")
+        self._sleep_after(p)
+        return ok
+
+    def _run_drag(self, argv, drag, p) -> bool:
+        if not isinstance(drag, dict):
+            self._graph._log(f"[v4] 「{argv.node_name}」drag 须为对象 "
+                             f"{{from:[x,y], to:[x,y], duration_ms:int}}，收到 {drag!r}", "ERROR")
+            return False
+        try:
+            fx, fy = float(drag["from"][0]), float(drag["from"][1])
+            tx, ty = float(drag["to"][0]), float(drag["to"][1])
+        except (KeyError, TypeError, ValueError, IndexError):
+            self._graph._log(f"[v4] 「{argv.node_name}」drag.from / drag.to 须为两个归一化数，"
+                             f"收到 {drag!r}", "ERROR")
+            return False
+        if not all(0.0 <= v <= 1.0 for v in (fx, fy, tx, ty)):
+            self._graph._log(f"[v4] 「{argv.node_name}」drag 坐标越界 {drag!r}（口径 0..1）",
+                             "ERROR")
+            return False
+        duration_ms = float(drag.get("duration_ms", 500))
+        duration_ms = min(3000.0, max(50.0, duration_ms))
+        self._graph._log(f"[v4] 「{argv.node_name}」拖拽 ({fx:.3f},{fy:.3f})→"
+                         f"({tx:.3f},{ty:.3f}) {duration_ms:.0f}ms", "DEBUG")
+        ok = _dispatch_drag(
+            self._graph, argv.node_name, fx, fy, tx, ty, int(duration_ms),
+            frame_size=_resolve_frame_size(self._graph),
+        )
         self._sleep_after(p)
         return ok
 
@@ -1128,6 +1186,7 @@ class NavGraph:
     """
 
     CLICK_POLL_S = 0.05   # 点击结果轮询间隔
+    CLICK_TIMEOUT_S = 20.0  # 拖动结果等待上限（submit 同步完成，仅防卡死）
     FOREGROUND_WARN_S = 5.0  # 前台校验告警节流（dwell 重试 600ms 一次，防空降）
 
     def __init__(self, ctx):
@@ -1490,6 +1549,46 @@ class NavGraph:
             self._last_click_error = "submit"
             return False
         deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if not self.ctx.lifecycle.running:
+                self._last_click_error = "stopped"
+                return False
+            res = clicker.consume_result()
+            if res is not None:
+                ok = bool(res.get("ok"))
+                if not ok:
+                    self._last_click_error = "navigate"
+                return ok
+            time.sleep(self.CLICK_POLL_S)
+        self._last_click_error = "navigate"
+        return False
+
+    def drag(self, from_cx: float, from_cy: float, to_cx: float, to_cy: float,
+             duration_ms: int) -> bool:
+        """执行一次拖拽并等结果。模式与意图每次同步（设置页可热切）。
+
+        与 click 共用 Clicker 与失败原因槽；前台模式同样不抢前台。内置 Swipe 在
+        v4 控制器下全部占位（假成功），列表滚动只能走这条真实输入通道。
+        """
+        self._last_click_error = ""
+        if not self.ctx.lifecycle.running:
+            self._last_click_error = "stopped"
+            return False
+        clicker = self._ensure_clicker()
+        clicker.set_mode(self.ctx.click_mode)
+        clicker.set_intent(self.ctx.intent_mode)
+        if clicker.need_foreground and not is_foreground(self.ctx.hwnd):
+            self._last_click_error = "not_foreground"
+            now = time.monotonic()
+            if now - self._last_fg_warn >= self.FOREGROUND_WARN_S:
+                self._last_fg_warn = now
+                self._log("[v4] 游戏窗口非前台，取消本次拖动（安全策略：不抢前台；"
+                          "可切后台(消息)方式或把游戏带到前台）", "WARNING")
+            return False
+        if not clicker.submit_drag(from_cx, from_cy, to_cx, to_cy, duration_ms=duration_ms):
+            self._last_click_error = "submit"
+            return False
+        deadline = time.monotonic() + self.CLICK_TIMEOUT_S
         while time.monotonic() < deadline:
             if not self.ctx.lifecycle.running:
                 self._last_click_error = "stopped"

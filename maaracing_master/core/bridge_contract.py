@@ -317,9 +317,9 @@ BRIDGES: dict[str, dict[str, Any]] = {
         "impl_class": "InputAction",
         "title": "MaaRM_Input 参数",
         "description": (
-            "输入原语：归一化固定坐标点（point）或手柄按键（button），二者必须且只能给一个。"
-            "实现会再判一次并记 ERROR；schema 这边用 oneOf 两分支提前拦住（point 通路只认 "
-            "timeout_s、button 通路只认 duration，wait_after_ms 共用）"
+            "输入原语：归一化固定坐标点（point）、手柄按键（button）或归一化拖拽"
+            "（drag，列表滚动），三者必须且只能给一个。实现会再判一次并记 ERROR；"
+            "schema 用 oneOf 三分支提前拦住"
         ),
         "keys": {
             "point": {"kind": "point", "desc": "归一化坐标 [x, y]，各分量 ∈ [0,1]"},
@@ -332,35 +332,52 @@ BRIDGES: dict[str, dict[str, Any]] = {
                     "扳机 LT/RT 是模拟量，不在表内"
                 ),
             },
+            "drag": {
+                "kind": "object",
+                "desc": (
+                    "按下-移动-抬起轨迹，用于列表滚动。from/to 为归一化 [x, y]；"
+                    "duration_ms 是按下到抬起总时长（缺省 500，过短会被游戏当成点击）。"
+                    "内置 Swipe 在 v4 控制器下全占位，拖拽必须走这条真实输入通道"
+                ),
+                "props": {
+                    "from": {"kind": "point", "required": True},
+                    "to": {"kind": "point", "required": True},
+                    "duration_ms": {"kind": "num", "min": 50, "max": 3000},
+                },
+            },
             "timeout_s": {
                 "kind": "num",
-                "desc": "point 通路的导航到位等待上限（秒，缺省 20.0）；button 通路不读",
+                "desc": "point 通路的导航到位等待上限（秒，缺省 20.0）；button/drag 通路不读",
                 "min": 0,
             },
             "duration": {
                 "kind": "num",
-                "desc": "button 通路的按住时长（秒，缺省 0.15）；point 通路不读",
+                "desc": "button 通路的按住时长（秒，缺省 0.15）；point/drag 通路不读",
                 "min": 0,
             },
             "wait_after_ms": {
                 "kind": "num",
-                "desc": "输入后固定停顿（毫秒，缺省 800），两种通路共用",
+                "desc": "输入后固定停顿（毫秒，缺省 800），三条通路共用",
                 "min": 0,
             },
         },
-        # 二选一：`oneOf` 两个分支，各分支要求自己的选择键、并显式禁止另一支的选择键与
-        # 专属旋钮（point 分支不许出现 button/duration；button 分支不许出现 point/timeout_s）。
-        # 都不给、或两支都给，都会同时不满足 → 编辑器当场标红，而不是等真机记 ERROR。
+        # 三选一：`oneOf` 三个分支，各分支要求自己的选择键、并显式禁止另两支的选择键与
+        # 专属旋钮。都不给、或同时给多支，都会同时不满足 → 编辑器当场标红。
         "variants": [
             {
                 "name": "point 通路（固定坐标，光标导航点击）",
                 "required": ["point"],
-                "forbidden": ["button", "duration"],
+                "forbidden": ["button", "drag", "duration"],
             },
             {
                 "name": "button 通路（按手柄键，不做光标导航）",
                 "required": ["button"],
-                "forbidden": ["point", "timeout_s"],
+                "forbidden": ["point", "drag", "timeout_s"],
+            },
+            {
+                "name": "drag 通路（按下-移动-抬起，列表滚动）",
+                "required": ["drag"],
+                "forbidden": ["point", "button", "timeout_s", "duration"],
             },
         ],
     },
