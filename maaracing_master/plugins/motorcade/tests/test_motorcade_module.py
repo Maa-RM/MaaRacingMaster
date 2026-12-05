@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from maaracing_master.core.logger import Logger
 from maaracing_master.plugins.motorcade import module as m
 
 
@@ -229,6 +230,11 @@ def test_shop_phase_runs_only_after_collection_returns_to_hall(env, monkeypatch)
     calls: list[str] = []
 
     class _StubBuyer:
+        last_outcome = "completed"
+        range_confirmed = True
+        last_leave_ok = True
+        purchased = 0
+
         def __init__(self, **kwargs) -> None:
             calls.append("buyer")
 
@@ -289,6 +295,11 @@ def test_collection_hands_over_at_map_without_closing_when_shop_on(env, monkeypa
     monkeypatch.setattr(m, "load_scan_params", lambda: {}, raising=False)
 
     class _Buyer:
+        last_outcome = "completed"
+        range_confirmed = True
+        last_leave_ok = True
+        purchased = 0
+
         def __init__(self, **kwargs) -> None:
             pass
 
@@ -474,3 +485,189 @@ def test_reward_popup_clicks_bottom_continue_zone():
     assert shop_reward["recognition"]["param"]["any_of"] == ["startup.spec.reward_title"]
     # 驱赶弹窗仍按识别框中心点击文字按钮（正常路径回归）
     assert graph["motorcade.驱赶弹窗"]["action"]["param"]["custom_action"] == "MaaRM_Click"
+
+
+# ---------- 业务卡：一次运行一张，终态显式提交 ----------
+
+
+@pytest.fixture
+def log_env(monkeypatch, tmp_path):
+    """真实 Logger + 导航图桩：看业务卡的开合与终态。"""
+    lg = Logger(tmp_path)
+    monkeypatch.setattr(m, "logger", lg)
+    ctx = _FakeCtx()
+    graphs: list[_FakeGraph] = []
+
+    def _make_graph(ctx):
+        g = _FakeGraph(ctx)
+        graphs.append(g)
+        return g
+
+    monkeypatch.setattr(m, "NavGraph", _make_graph)
+    monkeypatch.setattr(m, "return_to_hall", lambda graph, anchor: True)
+    return ctx, graphs, lg
+
+
+def _records(lg):
+    return [r for _s, r in lg._lines]
+
+
+def _group_events(lg):
+    return [r for r in _records(lg) if r["event_type"] in ("group_start", "group_end")]
+
+
+def _log_records(lg, level=None):
+    return [r for r in _records(lg)
+            if r["event_type"] == "log" and (level is None or r["level"] == level)]
+
+
+class _ShopBuyerStub:
+    """商店段收口桩：结构化属性即模块判断终态的唯一依据。"""
+
+    def __init__(self, *, outcome="completed", range_confirmed=True,
+                 leave_ok=True, purchased=0, stop=False) -> None:
+        self.last_outcome = outcome
+        self.range_confirmed = range_confirmed
+        self.last_leave_ok = leave_ok
+        self.purchased = purchased
+        self._stop = stop
+
+    def run(self) -> bool:
+        return True
+
+
+def _install_buyer(monkeypatch, ctx, **kwargs):
+    stub = _ShopBuyerStub(**kwargs)
+
+    def _make_buyer(**_kwargs):
+        if stub._stop:
+            ctx.lifecycle.running = False
+        return stub
+
+    monkeypatch.setattr(m.shop_flow, "ShopBuyer", _make_buyer)
+    monkeypatch.setattr(m, "load_scan_params", lambda: {}, raising=False)
+    return stub
+
+
+def test_single_business_group_and_success(log_env):
+    """正常收菜完成：整流程一个 group_start / 一个 group_end，终态 success。"""
+    ctx, _graphs, lg = log_env
+    mod = m.MotorcadeModule(ctx)
+    assert mod.start() is True
+    events = _group_events(lg)
+    assert [e["event_type"] for e in events] == ["group_start", "group_end"]
+    assert events[0]["title"] == "[车队经营]"
+    assert events[0]["kind"] == "session"
+    assert events[-1]["outcome"] == "success"
+    assert events[-1]["has_warning"] is False
+    assert not _log_records(lg, "ERROR")
+    gid = events[0]["group_id"]
+    assert all(r["group_id"] == gid for r in _log_records(lg)), "正文必须都归同一张卡"
+
+
+def test_shop_success_stays_in_the_same_group(log_env, monkeypatch):
+    """商店段不再另开组：成功购买也只落同一张业务卡。"""
+    ctx, _graphs, lg = log_env
+    _install_buyer(monkeypatch, ctx, outcome="completed",
+                   range_confirmed=True, leave_ok=True, purchased=2)
+    mod = m.MotorcadeModule(ctx)
+    mod.set_module_config({"auto_buy_parts": True})
+    assert mod.start() is True
+    events = _group_events(lg)
+    assert [e["event_type"] for e in events] == ["group_start", "group_end"]
+    assert events[-1]["outcome"] == "success"
+    assert any("已确认购买 2 笔" in r["message"] for r in _log_records(lg, "INFO"))
+
+
+def test_collection_stop_is_incomplete_without_error(log_env, monkeypatch):
+    """主动停止：终态 incomplete，停止事实 INFO「已停止」，不得再记 ERROR。"""
+    ctx, _graphs, lg = log_env
+
+    class _StopGraph(_FakeGraph):
+        def run(self, entry, reached=None, **kwargs):
+            self.last_outcome = "stopped"
+            ctx.lifecycle.running = False
+            return False
+
+    monkeypatch.setattr(m, "NavGraph", lambda _ctx: _StopGraph(_ctx))
+    mod = m.MotorcadeModule(ctx)
+    assert mod.start() is False
+    end = [e for e in _group_events(lg) if e["event_type"] == "group_end"]
+    assert len(end) == 1 and end[0]["outcome"] == "incomplete"
+    assert not _log_records(lg, "ERROR")
+    assert any("已停止" in r["message"] for r in _log_records(lg, "INFO"))
+
+
+def test_shop_stop_is_incomplete_without_error(log_env, monkeypatch):
+    ctx, _graphs, lg = log_env
+    _install_buyer(monkeypatch, ctx, stop=True)
+    mod = m.MotorcadeModule(ctx)
+    mod.set_module_config({"auto_buy_parts": True})
+    assert mod.start() is False
+    end = [e for e in _group_events(lg) if e["event_type"] == "group_end"]
+    assert len(end) == 1 and end[0]["outcome"] == "incomplete"
+    assert not _log_records(lg, "ERROR")
+    assert any("已停止" in r["message"] for r in _log_records(lg, "INFO"))
+
+
+def test_collection_failure_is_failure_with_error(log_env, monkeypatch):
+    ctx, _graphs, lg = log_env
+
+    class _DeadlineGraph(_FakeGraph):
+        def run(self, entry, reached=None, **kwargs):
+            self.last_outcome = "deadline"
+            return False
+
+    monkeypatch.setattr(m, "NavGraph", lambda _ctx: _DeadlineGraph(_ctx))
+    mod = m.MotorcadeModule(ctx)
+    assert mod.start() is False
+    end = [e for e in _group_events(lg) if e["event_type"] == "group_end"]
+    assert len(end) == 1 and end[0]["outcome"] == "failure"
+    assert any("收菜未完成（deadline）" in r["message"] for r in _log_records(lg, "ERROR"))
+
+
+def test_shop_range_unconfirmed_is_warning(log_env, monkeypatch):
+    """范围未确认：整卡 warning，正文给原因与已确认笔数。"""
+    ctx, _graphs, lg = log_env
+    _install_buyer(monkeypatch, ctx, outcome="range_unconfirmed",
+                   range_confirmed=False, leave_ok=True, purchased=2)
+    mod = m.MotorcadeModule(ctx)
+    mod.set_module_config({"auto_buy_parts": True})
+    assert mod.start() is True
+    end = [e for e in _group_events(lg) if e["event_type"] == "group_end"]
+    assert len(end) == 1 and end[0]["outcome"] == "warning"
+    assert end[0]["has_warning"] is True
+    warnings = [r["message"] for r in _log_records(lg, "WARNING")]
+    assert any("购买范围未确认" in msg and "2 笔" in msg for msg in warnings)
+
+
+def test_shop_leave_unconfirmed_is_warning(log_env, monkeypatch):
+    ctx, _graphs, lg = log_env
+    _install_buyer(monkeypatch, ctx, outcome="completed",
+                   range_confirmed=True, leave_ok=False, purchased=1)
+    mod = m.MotorcadeModule(ctx)
+    mod.set_module_config({"auto_buy_parts": True})
+    assert mod.start() is True
+    end = [e for e in _group_events(lg) if e["event_type"] == "group_end"]
+    assert len(end) == 1 and end[0]["outcome"] == "warning"
+    warnings = [r["message"] for r in _log_records(lg, "WARNING")]
+    assert any("退回大厅未确认" in msg and "1 笔" in msg for msg in warnings)
+
+
+def test_shop_exception_degrades_to_warning(log_env, monkeypatch):
+    """商店段异常只降级：整卡 warning，不产生 ERROR，也不让整轮失败。"""
+    ctx, _graphs, lg = log_env
+
+    class _BrokenBuyer:
+        def __init__(self, **kwargs) -> None:
+            raise RuntimeError("弹窗没识别出来")
+
+    monkeypatch.setattr(m.shop_flow, "ShopBuyer", _BrokenBuyer)
+    monkeypatch.setattr(m, "load_scan_params", lambda: {}, raising=False)
+    mod = m.MotorcadeModule(ctx)
+    mod.set_module_config({"auto_buy_parts": True})
+    assert mod.start() is True
+    end = [e for e in _group_events(lg) if e["event_type"] == "group_end"]
+    assert len(end) == 1 and end[0]["outcome"] == "warning"
+    assert not _log_records(lg, "ERROR")
+    assert any("商店段异常" in r["message"] for r in _log_records(lg, "WARNING"))

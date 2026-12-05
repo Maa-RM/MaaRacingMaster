@@ -104,11 +104,23 @@ class ShopBuyer:
         self._ocr = ocr if ocr is not None else RapidOcrEngine()
         self._sleep = sleep
         self.purchased = 0
+        # 结构化收口：模块据此提交业务卡终态，不再从布尔值与日志文本反推。
+        # last_outcome 取 entered / completed / stopped / enter_failed /
+        # shelf_unreadable / purchase_unknown / purchase_unconfirmed /
+        # range_unconfirmed / purchase_limit / deadline。
+        self.last_outcome = "not_started"
+        # 是否已确认「范围内没有待处理项」（仅正常扫到无候选且未确认数为 0 时为 True）。
+        self.range_confirmed = False
+        # 退场是否确认：None = 未尝试（停止或未进店），True/False = 退大厅的结果。
+        self.last_leave_ok: bool | None = None
 
     # ------------------------------------------------------------------ 主流程
 
     def run(self) -> bool:
-        """跑完一整段商店购买。返回 False = 被用户停止或基础设施失败。"""
+        """跑完一整段商店购买。返回 False = 被用户停止或进店失败。"""
+        self.last_outcome = "running"
+        self.range_confirmed = False
+        self.last_leave_ok = None
         if not self._enter():
             return False
         try:
@@ -135,17 +147,17 @@ class ShopBuyer:
         market = self._wait_probe(NODE_MARKET, MAP_PROBE_S)
         if market is ProbeOutcome.NOT_READY:
             self._log("[商店] 交易中心查询未取得结果，本次不进入商店", "WARNING")
-            return False
+            return self._give_up("enter_failed")
         if market is not ProbeOutcome.HIT:
             if not self._graph.run(NODE_OPEN_HALL, deadline_s=ENTRY_HALL_S):
                 self._log("[商店] 未能进入经营地图，跳过商店段", "WARNING")
-                return False
+                return self._give_up("enter_failed")
             if self._wait_probe(NODE_CONFIRM_MAP, ENTRY_HALL_S) is not ProbeOutcome.HIT:
                 self._log("[商店] 未能确认经营地图，跳过商店段", "WARNING")
-                return False
+                return self._give_up("enter_failed")
         for attempt in range(2):
             if not self._running():
-                return False
+                return self._give_up("enter_failed")
             if not self._graph.run(NODE_MARKET, deadline_s=NODE_SHORT_S):
                 self._log(f"[商店] 进店第 {attempt + 1} 次未到位，重试", "WARNING")
                 self._sleep(RESCAN_GAP_S)
@@ -153,7 +165,7 @@ class ShopBuyer:
             detail = self._wait_probe(NODE_MARKET_DETAIL, DIALOG_WAIT_S)
             if detail is ProbeOutcome.NOT_READY:
                 self._log("[商店] 交易中心详情查询未取得结果，本次不进入商店", "WARNING")
-                return False
+                return self._give_up("enter_failed")
             if detail is not ProbeOutcome.HIT:
                 self._log(f"[商店] 进店第 {attempt + 1} 次未到位，重试", "WARNING")
                 self._sleep(RESCAN_GAP_S)
@@ -165,13 +177,19 @@ class ShopBuyer:
             ready = self._wait_probe(NODE_SHOP_READY, DIALOG_WAIT_S)
             if ready is ProbeOutcome.NOT_READY:
                 self._log("[商店] 商店就绪查询未取得结果，本次不进入商店", "WARNING")
-                return False
+                return self._give_up("enter_failed")
             if ready is ProbeOutcome.HIT:
                 self._log("[商店] 已进入经营商店")
+                self.last_outcome = "entered"
                 return True
             self._log(f"[商店] 进店第 {attempt + 1} 次未到位，重试", "WARNING")
             self._sleep(RESCAN_GAP_S)
         self._log("[商店] 交易中心入口未打通，跳过商店段", "WARNING")
+        return self._give_up("enter_failed")
+
+    def _give_up(self, outcome: str) -> bool:
+        """进店失败收口：用户停止优先于入口失败，两者都写结构化原因。"""
+        self.last_outcome = "stopped" if not self._running() else outcome
         return False
 
     def _wait_probe(self, node: str, timeout_s: float) -> ProbeOutcome:
@@ -200,7 +218,8 @@ class ShopBuyer:
     def _leave(self) -> None:
         if not self._running():
             return
-        if not return_to_hall(self._graph, HALL_ANCHOR):
+        self.last_leave_ok = bool(return_to_hall(self._graph, HALL_ANCHOR))
+        if not self.last_leave_ok and self._running():
             self._log("[商店] 退回大厅未确认，交由后续模块自行落位", "WARNING")
 
     # ------------------------------------------------------------------ 购买循环
@@ -210,9 +229,11 @@ class ShopBuyer:
         rescanned = False
         while time.monotonic() < deadline and self.purchased < self._cfg.max_purchases:
             if not self._running():
+                self.last_outcome = "stopped"
                 return
             before = self._scan()
             if before is None:
+                self.last_outcome = "shelf_unreadable"
                 self._log("[商店] 本帧没取到货架，结束购买", "WARNING")
                 return
             self._log(self._summary(before))
@@ -222,27 +243,49 @@ class ShopBuyer:
                     self._log("[商店] 有卡没读明白，重扫一次", "WARNING")
                     self._sleep(RESCAN_GAP_S)
                     continue
-                self._log("[商店] 未确认扫全，退出商店" if before.uncertain
-                          else "[商店] 无可买项", "WARNING" if before.uncertain else "INFO")
+                if before.uncertain:
+                    self.last_outcome = "range_unconfirmed"
+                    self._log("[商店] 未确认扫全，退出商店", "WARNING")
+                else:
+                    self.last_outcome = "completed"
+                    self.range_confirmed = True
+                    self._log("[商店] 无可买项")
                 return
             rescanned = False
             item = before.candidates[0]
             result = self._buy_one(item)
-            if result == _RESULT_STOPPED:
-                return
             if result in (_RESULT_BOUGHT, _RESULT_BOUGHT_UNCONFIRMED):
                 self.purchased += 1
                 if result == _RESULT_BOUGHT_UNCONFIRMED:
                     # 本笔已买到，但界面没有确认恢复到可继续购买：不能再派下一笔。
-                    self._log("[商店] 奖励弹窗未确认关闭，停止本轮后续购买", "WARNING")
+                    if not self._running():
+                        self.last_outcome = "stopped"
+                    else:
+                        self.last_outcome = "purchase_unconfirmed"
+                        self._log("[商店] 奖励弹窗未确认关闭，停止本轮后续购买", "WARNING")
+                    return
+                if not self._running():
+                    # 单笔已确认后又收到停止：保留笔数，停止优先。
+                    self.last_outcome = "stopped"
                     return
                 self._reconcile(before)
                 continue
+            if not self._running():
+                # 单笔动作期间被停止：停止优先于这笔的结果未确认。
+                self.last_outcome = "stopped"
+                return
+            if result == _RESULT_STOPPED:
+                self.last_outcome = "stopped"
+                return
             if result == _RESULT_NO_MONEY:
                 self._log(f"[商店] {item.name} 余额不足，继续看后面的卡", "WARNING")
                 continue
+            self.last_outcome = "purchase_unknown"
             self._log("[商店] 购买结果不明确，结束购买", "WARNING")
             return
+        # 笔数上限或总时限先到：没有一次「范围已确认」的收尾扫描，不能算买全。
+        self.last_outcome = (
+            "purchase_limit" if self.purchased >= self._cfg.max_purchases else "deadline")
         self._log(f"[商店] 本轮购买结束（{self.purchased} 笔）")
 
     def _scan(self) -> shop.Selection | None:
@@ -255,7 +298,7 @@ class ShopBuyer:
             frame, self._params["shelf_zone"],
             min_score=float(self._params["text"]["block_min_score"]))
         if blocks is None:
-            self._log("[商店] 文字检测引擎不可用，跳过商店段", "ERROR")
+            self._log("[商店] 文字检测引擎不可用，跳过商店段", "WARNING")
             return None
         return shop.scan(frame, blocks, self._params, scope=self._cfg.scope)
 

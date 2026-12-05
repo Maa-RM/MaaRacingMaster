@@ -123,7 +123,9 @@ def _buyer(graph, ctx, sleeps=None):
 def test_entry_failure_gives_up_without_buying(env):
     scans, leaves = env
     graph = _Graph(run_ok=False)
-    assert _buyer(graph, _Ctx()).run() is False
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is False
+    assert buyer.last_outcome == "enter_failed"
     assert graph.clicks == []
     assert leaves == []
 
@@ -142,7 +144,11 @@ def test_empty_shelf_finishes_and_returns_to_hall(env):
     scans, leaves = env
     scans.append(_selection(remaining=0))
     graph = _Graph(hits=_ENTERED)
-    assert _buyer(graph, _Ctx()).run() is True
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    assert buyer.last_outcome == "completed"
+    assert buyer.range_confirmed is True
+    assert buyer.last_leave_ok is True
     assert leaves == [1]
     assert shop_flow.NODE_BUY not in graph.runs
 
@@ -155,6 +161,8 @@ def test_uncertain_page_is_resent_once_then_given_up(env):
     assert buyer.run() is True
     assert scans == []
     assert buyer.purchased == 0
+    assert buyer.last_outcome == "range_unconfirmed"
+    assert buyer.range_confirmed is False
 
 
 def test_successful_purchase_claims_reward_and_reconciles(env):
@@ -168,6 +176,8 @@ def test_successful_purchase_claims_reward_and_reconciles(env):
     buyer = _buyer(graph, _Ctx())
     assert buyer.run() is True
     assert buyer.purchased == 1
+    assert buyer.last_outcome == "completed"
+    assert buyer.range_confirmed is True
     assert graph.clicks and graph.clicks[0][:2] == pytest.approx((0.3, 0.2))
     assert shop_flow.NODE_MAX in graph.runs and shop_flow.NODE_BUY in graph.runs
     assert leaves == [1]
@@ -204,8 +214,34 @@ def test_user_stop_during_purchase_returns_false(env):
                    on_click=ctx.lifecycle.request_stop)
     # 点卡时用户叫停：不出现购买弹窗，流程应立刻收手
     graph.hits.add(shop_flow.NODE_BUY_DIALOG)
-    assert _buyer(graph, ctx).run() is False
+    buyer = _buyer(graph, ctx)
+    assert buyer.run() is False
+    assert buyer.last_outcome == "stopped"
     assert leaves == []
+
+
+def test_engine_unavailable_is_warning_not_error(env, monkeypatch):
+    """检测引擎不可用属于可跳过的降级：WARNING，且不得让业务卡失败。"""
+    monkeypatch.setattr(
+        shop_flow, "get_det_engine",
+        lambda: MagicMock(recognize_blocks_in=lambda *a, **k: None))
+    graph = _Graph(hits=_ENTERED)
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    assert buyer.last_outcome == "shelf_unreadable"
+    buyer._log.assert_any_call("[商店] 文字检测引擎不可用，跳过商店段", "WARNING")
+    assert not [c for c in buyer._log.call_args_list
+                if len(c.args) > 1 and c.args[1] == "ERROR"]
+
+
+def test_leave_unconfirmed_is_recorded(env, monkeypatch):
+    scans, _ = env
+    scans.append(_selection(remaining=0))
+    monkeypatch.setattr(shop_flow, "return_to_hall", lambda graph, anchor: False)
+    buyer = _buyer(_Graph(hits=_ENTERED), _Ctx())
+    assert buyer.run() is True
+    assert buyer.last_outcome == "completed"
+    assert buyer.last_leave_ok is False
 
 
 def test_reconcile_reports_unverified_when_scans_are_not_comparable(env):
