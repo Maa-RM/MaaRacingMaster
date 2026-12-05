@@ -347,6 +347,10 @@ tasker.post_task("日常清理").wait()
 - `roi`(在哪儿找) / `box`(找到了哪儿) / `target`(对哪儿动手) 三分，各有 `*_offset`；
   `target` 默认 `true`=用命中框，也可填节点名/`[Anchor]名`/坐标。
 
+- **输入原语**：内置 `Click` / `Swipe` 在本项目的 v4 控制器下全部占位（`return True` 假成功），
+  真实输入只走 `MaaRM_Click` / `MaaRM_Input`。列表滚动用 `MaaRM_Input` 的 `drag`
+  （归一化 from/to + duration_ms），不要用内置 `Swipe`；`truth` 会直接拦红。
+
 - `inverse=true` 时"点击自身"失效（实际没识别到东西），必须显式 `target`。
 
 - `[JumpBack]`（替代已废弃 is\_sub/interrupt）= 状态回退原语；**错误处理路径（on\_error）
