@@ -405,6 +405,17 @@ class _FakeEffective(_NoInstantiateModule):
         return out
 
 
+class _FakeEffectiveOn(_FakeEffective):
+    """合并态夹具：默认录制开，直行档必须联动关。"""
+
+    ID = "fake_effective_on"
+    DEFAULT_MODULE_CONFIG = {"drive_mode": "straight", "record_mode": True}
+
+    @classmethod
+    def config_summary(cls, config):
+        return [f"record={config['record_mode']}"]
+
+
 class _FakeLegacySparse(_NoInstantiateModule):
     """旧接口夹具：只有同时收到档位与数量时才钳制，单键补丁按原值保留。"""
 
@@ -503,6 +514,23 @@ def test_effective_projection_keeps_declared_keys_and_defaults(monkeypatch):
     monkeypatch.setattr(sc, "MODULE_REGISTRY", {_FakeEffective.ID: _FakeEffective})
     eff = sc._project_config(_FakeEffective.ID, {"record_mode": True})
     assert eff == {"drive_mode": "straight", "record_mode": False}
+
+
+def test_effective_view_and_summary_share_projection(monkeypatch):
+    """未运行时表单与摘要读同一份有效配置：联动修正不能被稀疏投影丢掉。
+
+    夹具默认录制为开；提交只带档位时，存档只有档位（稀疏），但表单视图与
+    摘要都必须看到直行档强制关录制的联动结果。
+    """
+    monkeypatch.setattr(sc, "MODULE_REGISTRY", {_FakeEffectiveOn.ID: _FakeEffectiveOn})
+    monkeypatch.setattr(sc, "module_expired", lambda mid: False)
+    svc = _svc(monkeypatch, selected=_FakeEffectiveOn.ID)
+
+    svc.set_module_config({"module_id": _FakeEffectiveOn.ID,
+                           "config": {"drive_mode": "straight"}})
+    _, cfg, _ = svc.get_module_config({"module_id": _FakeEffectiveOn.ID})
+    assert cfg["record_mode"] is False, "表单视图必须是有效配置"
+    assert cfg["_summary"] == ["record=False"], "摘要与表单同源"
 
 
 def test_legacy_hook_keeps_sparse_single_key_patch(monkeypatch):

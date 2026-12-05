@@ -1494,6 +1494,10 @@ class SidecarService:
             rev = self._module_config_rev.get(module_id, 0)
         if cached:
             view.update(cached)
+        if _uses_effective_config(module_id):
+            # 合并态插件：表单与摘要读同一份有效配置。稀疏槽本身不展开联动键，
+            # 只在这里投影，持久化仍保持提交键集合。
+            view = _project_config(module_id, view)
         return self._attach_config_meta(module_id, view, rev=rev)
 
     def get_module_config(self, params):
