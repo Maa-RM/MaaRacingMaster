@@ -12,9 +12,10 @@
 from __future__ import annotations
 
 from maaracing_master.core.base import ActivityContext, ActivityModule
+from maaracing_master.core.builtin_steps import STARTUP_IMAGE_DIR, STARTUP_PIPELINE
 from maaracing_master.core.hall_return import return_to_hall
 from maaracing_master.core.logger import logger
-from maaracing_master.core.nav_graph import CORE_RES_DIR, NavGraph
+from maaracing_master.core.nav_graph import NavGraph
 
 from . import RES_DIR, shop_flow
 from .manifest import ID as _PLUGIN_ID
@@ -199,10 +200,10 @@ class MotorcadeModule(ActivityModule):
             # 开组后的所有出口都在 try 内：图加载/跑图失败也不能漏收组
             graph = NavGraph(self.ctx)
             graph.add_plugin(RES_DIR / "pipeline", RES_DIR / "image")
-            # 大厅锚点（motorcade.点返回 的 next 终点）按引用取自启动链 bundle，
+            # 大厅锚点（motorcade.点返回 的 next 终点）与清场/结算的规格节点
+            # （startup.spec.*）都取自启动链 bundle；位置定义只有 builtin_steps 一份，
             # 装配时一并 post（业务层引用通用层，方向合法）
-            graph.add_plugin(CORE_RES_DIR / "startup" / "pipeline.json",
-                             CORE_RES_DIR / "startup" / "image")
+            graph.add_plugin(STARTUP_PIPELINE, STARTUP_IMAGE_DIR)
             self._graph = graph
             self._sync_log_group()   # 图对象晚于开组创建：补一次组号同步
             if not graph.load():
