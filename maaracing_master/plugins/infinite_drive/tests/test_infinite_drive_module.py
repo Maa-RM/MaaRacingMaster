@@ -1681,7 +1681,8 @@ def test_settle_end_returns_to_activity_and_starts_new_round(monkeypatch) -> Non
     monkeypatch.setattr(mod, "_drive", lambda phase: True)
     monkeypatch.setattr(mod, "_read_settlement", lambda: None)
     monkeypatch.setattr(mod, "_read_level", lambda: 1)
-    monkeypatch.setattr(mod, "_tlog", lambda msg, level="INFO": logs.append(msg))
+    monkeypatch.setattr(mod, "_tlog",
+                        lambda msg, level="INFO", progress=None: logs.append(msg))
 
     assert mod._run_flow(0) is True
     assert mod._round_no == 2
@@ -1708,7 +1709,8 @@ def test_settle_end_unknown_aborts_instead_of_promoting(monkeypatch) -> None:
     logs: list[str] = []
     _stub_flow_steps(monkeypatch, mod)
     monkeypatch.setattr(mod, "_read_settlement", lambda: None)
-    monkeypatch.setattr(mod, "_tlog", lambda msg, level="INFO": logs.append(msg))
+    monkeypatch.setattr(mod, "_tlog",
+                        lambda msg, level="INFO", progress=None: logs.append(msg))
 
     assert mod._run_flow(0) is False
     assert mod._round_no == 1, "落点未知时不得再开下一轮"
@@ -1719,7 +1721,8 @@ def test_settle_end_logs_failure_and_full_clear(monkeypatch) -> None:
     """终局日志按战绩记录区分失败与本轮跑满；活动页不在位不判终局。"""
     mod = _step_module(_ModeLandedGraph())
     logs: list[tuple[str, str]] = []
-    monkeypatch.setattr(mod, "_tlog", lambda msg, level="INFO": logs.append((msg, level)))
+    monkeypatch.setattr(mod, "_tlog",
+                        lambda msg, level="INFO", progress=None: logs.append((msg, level)))
 
     mod._current_level = 3
     mod.last_settlement = {"record": {"level": 3, "level_total": 5, "cleared": False}}

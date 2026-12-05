@@ -897,6 +897,15 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; position: 
 }
 .log-section--expandable .log-section-head { cursor: pointer; }
 .log-section--expandable .log-section-head:hover { background: var(--maarm-border-light); }
+/* 卡头第二行：生产侧进度句（fields.progress）。折叠态可见，展开态仍留在卡头上方；
+   空内容不占位，避免无进度的卡多出一条空白。 */
+.log-section-progress {
+  padding: 0 8px 4px;
+  color: var(--maarm-foreground-secondary);
+  font-size: 12px; line-height: 18px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.log-section-progress:empty { display: none; }
 .log-section-meta { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
 .log-section-meta .log-time { color: var(--maarm-foreground-muted); flex-shrink: 0; }
 .log-count {

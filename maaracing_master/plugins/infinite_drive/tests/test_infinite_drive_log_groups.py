@@ -270,7 +270,7 @@ def test_each_round_group_closes_once(tmp_path, monkeypatch):
 
     first_body = [r["message"] for r in recs
                   if r["event_type"] == "log" and r["group_id"] == starts[0]["group_id"]]
-    assert any("录制关" in msg and "全程直行" in msg and "连刷2轮" in msg
+    assert any("录制关闭" in msg and "全程直行" in msg and "连刷 2 轮" in msg
                for msg in first_body), first_body
 
 
@@ -315,7 +315,8 @@ def test_pick_cards_logs_progress_in_round_group(tmp_path, monkeypatch):
     recs = _recs(lg)
     _assert_all_paired(recs)
     body = [r for r in recs if r["event_type"] == "log" and r["group_id"] == gid]
-    assert any("选卡阶段 card1" in r["message"] for r in body), body
+    assert any("正在选卡（第一阶段）" in r["message"] for r in body), body
+    assert body[0]["fields"] == {"progress": "正在选卡（第一阶段）"}
 
 
 def test_drive_logs_progress_in_round_group(tmp_path, monkeypatch):
@@ -335,7 +336,8 @@ def test_drive_logs_progress_in_round_group(tmp_path, monkeypatch):
     recs = _recs(lg)
     _assert_all_paired(recs)
     body = [r for r in recs if r["event_type"] == "log" and r["group_id"] == gid]
-    assert any("驾驶阶段 p1" in r["message"] for r in body), body
+    assert any("正在驾驶（第一阶段" in r["message"] for r in body), body
+    assert body[0]["fields"] == {"progress": "驾驶中（第一阶段）"}
 
 
 # ---------- 轮尾显式终态 ----------

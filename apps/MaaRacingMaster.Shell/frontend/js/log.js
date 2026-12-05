@@ -97,9 +97,13 @@
     time.textContent = ts;
     meta.appendChild(time);
     head.appendChild(meta);
+    // 卡头第二行：生产侧随日志带来的进度句（fields.progress），折叠态也可见。
+    const progress = document.createElement('div');
+    progress.className = 'log-section-progress';
     const body = document.createElement('div');
     body.className = 'log-section-body';
     sec.appendChild(head);
+    sec.appendChild(progress);
     sec.appendChild(body);
     $('log-area').appendChild(sec);
     bindSectionToggle(sec);
@@ -225,7 +229,13 @@
   // ---------- 结构化管线：组事件开合卡，组内行进卡体，无组行收进容器卡 ----------
   function _fieldsSuffix(fields) {
     if (!fields) return '';
-    return Object.keys(fields).map((k) => ' · ' + k + ': ' + fields[k]).join('');
+    // progress 只上卡头第二行，不重复拼进正文。
+    return Object.keys(fields).filter((k) => k !== 'progress')
+      .map((k) => ' · ' + k + ': ' + fields[k]).join('');
+  }
+  function _setProgress(sec, text) {
+    const el = sec && sec.querySelector('.log-section-progress');
+    if (el && text) el.textContent = text;
   }
   function renderEvents(events, truncated) {
     const area = $('log-area');
@@ -280,6 +290,9 @@
         _bareDrop();
       }
       const lvl = levelClassMap[rec.level] ? rec.level : 'INFO';
+      if (g && g.sec && rec.fields && rec.fields.progress) {
+        _setProgress(g.sec, rec.fields.progress);
+      }
       const suffix = _fieldsSuffix(rec.fields);
       const rawText = '[' + rec.ts + '] [' + rec.level + '] ' + (rec.message || '') + suffix;
       if (!g || !g.sec) {
