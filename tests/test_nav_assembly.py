@@ -77,6 +77,7 @@ def fake_ctx() -> SimpleNamespace:
     return SimpleNamespace(
         connect=lambda: True,
         check_window_aspect=lambda: True,
+        bind_tasker=lambda *_args, **_kwargs: None,
         lifecycle=SimpleNamespace(
             running=True,
             sleep=lambda _seconds: True,
@@ -89,36 +90,89 @@ def fake_ctx() -> SimpleNamespace:
     )
 
 
-def _instrument_nav(monkeypatch) -> list[tuple[list[Path], list[Path]]]:
-    """把 load/run 换成记录桩：load 捕获有序目录，run 直接按到达收尾。"""
-    captured: list[tuple[list[Path], list[Path]]] = []
+class _CapturedJob:
+    """Resource.post_pipeline 的作业桩：同步完成且成功。"""
 
-    def fake_load(self) -> bool:
-        captured.append((
+    failed = False
+
+    def wait(self):
+        return self
+
+
+class _CapturingResource:
+    """Resource 替身：在真实合并器提交的那一刻读走实际内容。
+
+    生产合并器 `_post_pipeline_merged` 会把多目录复制进临时目录再 post，临时目录
+    随即删除。这里在 `post_pipeline()` 边界同步解析，既保留真实合并/冲突判定，
+    也拿到 `.jsonc` 与 `default_pipeline.json` 处理后的实际文件集，不再维护第二套
+    加载逻辑。
+    """
+
+    def __init__(self, sink: list[dict[str, dict]]) -> None:
+        self._sink = sink
+
+    def register_custom_recognition(self, *_args, **_kwargs) -> None:
+        pass
+
+    def register_custom_action(self, *_args, **_kwargs) -> None:
+        pass
+
+    def get_node_data(self, _name):
+        return None
+
+    def post_pipeline(self, target):
+        root = Path(target)
+        docs: dict[str, dict] = {}
+        files = [root] if root.is_file() else sorted(root.rglob("*"))
+        for path in files:
+            if not path.is_file() or path.suffix not in (".json", ".jsonc"):
+                continue
+            if path.name == "default_pipeline.json":
+                continue
+            rel = path.name if root.is_file() else path.relative_to(root).as_posix()
+            docs[rel] = json.loads(path.read_text(encoding="utf-8-sig"))
+        self._sink.append(docs)
+        return _CapturedJob()
+
+
+class _Capture:
+    def __init__(self) -> None:
+        self.runs: list[tuple[list[Path], list[Path]]] = []
+        self.submitted: list[dict[str, dict]] = []
+
+
+def _instrument_nav(monkeypatch) -> _Capture:
+    """保留真实 load（含生产合并/冲突判定），只在 post_pipeline 出入口取证。"""
+    capture = _Capture()
+    real_load = ng.NavGraph.load
+
+    def recording_load(self) -> bool:
+        capture.runs.append((
             [Path(p).resolve() for p in self._pipeline_dirs],
             [Path(p).resolve() for p in self.image_dirs],
         ))
-        self._loaded = True
-        return True
+        return real_load(self)
 
     def fake_run(self, _entry, _reached=None, **_kwargs) -> bool:
         # 真实 run 会先 load；启动链入口不在外部显式 load，这里补齐同一语义。
-        if not self._loaded:
-            self.load()
+        if not self._loaded and not self.load():
+            self._outcome = "load_failed"
+            return False
         self._outcome = "reached"
         return True
 
-    monkeypatch.setattr(ng.NavGraph, "load", fake_load)
+    monkeypatch.setattr(ng.NavGraph, "load", recording_load)
     monkeypatch.setattr(ng.NavGraph, "run", fake_run)
-    return captured
+    monkeypatch.setattr(ng, "Resource", lambda: _CapturingResource(capture.submitted))
+    return capture
 
 
 def _resolved(*paths: Path) -> list[Path]:
     return [Path(p).resolve() for p in paths]
 
 
-def _run_startup_entry(monkeypatch, pure_maa) -> list[tuple[list[Path], list[Path]]]:
-    captured = _instrument_nav(monkeypatch)
+def _run_startup_entry(monkeypatch, pure_maa) -> _Capture:
+    capture = _instrument_nav(monkeypatch)
     step = LaunchGameStep(SimpleNamespace(intent_mode=False))
     session = StepSession(SimpleNamespace(ctx=fake_ctx()), needs=())
     assert step._enter_hall(
@@ -126,58 +180,54 @@ def _run_startup_entry(monkeypatch, pure_maa) -> list[tuple[list[Path], list[Pat
         lambda _msg, _level="INFO": None,
         cfg={}, allow_restart=False,
     ) is True
-    return captured
+    return capture
 
 
-def _run_motorcade_entry(monkeypatch, pure_maa) -> list[tuple[list[Path], list[Path]]]:
-    captured = _instrument_nav(monkeypatch)
+def _run_motorcade_entry(monkeypatch, pure_maa) -> _Capture:
+    capture = _instrument_nav(monkeypatch)
     # 收菜后回大厅是另一条图外流程，与本测试的装配断言无关，桩掉避免真实 probe。
     monkeypatch.setattr(motorcade_module, "return_to_hall", lambda _g, _a: True)
     monkeypatch.setattr(motorcade_module, "logger", _StubLogger())
     module = motorcade_module.MotorcadeModule(fake_ctx())
     assert module.start() is True
-    return captured
+    return capture
 
 
 def _run_infinite_drive_entry(
     monkeypatch, pure_maa,
-) -> list[tuple[list[Path], list[Path]]]:
-    captured = _instrument_nav(monkeypatch)
+) -> _Capture:
+    capture = _instrument_nav(monkeypatch)
     monkeypatch.setattr(infinite_module, "logger", _StubLogger())
     module = infinite_module.InfiniteDriveModule(fake_ctx())
     # 流程推进不在本测试范围：桩成直接成功，避免真实图任务与驾驶链路。
     monkeypatch.setattr(module, "_run_flow", lambda _index: True)
     assert module.start() is True
-    return captured
+    return capture
 
 
 # ---------------------------------------------------------------------------
 # 按捕获范围做闭合校验
 # ---------------------------------------------------------------------------
 
-def _read_captured_graph(pipeline_items: list[Path]) -> dict:
-    """按捕获的有序目录读取真源，合并成与运行期一致的节点图。"""
+def _read_captured_graph(docs: dict[str, dict]) -> dict:
+    """把 post_pipeline 实际收到的文件合并成与运行期一致的节点图。"""
     graph: dict = {}
-    for item in pipeline_items:
-        files = sorted(Path(item).rglob("*.json")) if Path(item).is_dir() else [Path(item)]
-        for path in files:
-            if path.name == "default_pipeline.json":
-                continue
-            doc = json.loads(path.read_text(encoding="utf-8-sig"))
-            for name, node in doc.items():
-                if isinstance(name, str) and not name.startswith("$"):
-                    graph[name] = node
+    for doc in docs.values():
+        for name, node in doc.items():
+            if isinstance(name, str) and not name.startswith("$"):
+                graph[name] = node
+    return graph
     return graph
 
 
-def _assert_closure(pipeline_items: list[Path]) -> None:
-    errors, _warns = truth.validate_graph(_read_captured_graph(pipeline_items))
+def _assert_closure(docs: dict[str, dict]) -> None:
+    errors, _warns = truth.validate_graph(_read_captured_graph(docs))
     assert errors == [], "按实际装图范围的图闭合校验失败：\n" + "\n".join(errors)
 
 
-def _assert_startup_specs(pipeline_items: list[Path]) -> None:
+def _assert_startup_specs(docs: dict[str, dict]) -> None:
     """把「按名直驱」的规格回读到装载边界：缺了就在装配处报出，不等运行期静默未命中。"""
-    graph = _read_captured_graph(pipeline_items)
+    graph = _read_captured_graph(docs)
     missing = [name for name in STARTUP_SPECS if name not in graph]
     assert not missing, f"实际装图缺少启动链规格：{missing}"
 
@@ -187,17 +237,17 @@ def _assert_startup_specs(pipeline_items: list[Path]) -> None:
 # ---------------------------------------------------------------------------
 
 def test_startup_entry_assembly_and_closure(monkeypatch, pure_maa) -> None:
-    captured = _run_startup_entry(monkeypatch, pure_maa)
-    pipeline, images = captured[-1]
+    capture = _run_startup_entry(monkeypatch, pure_maa)
+    pipeline, images = capture.runs[-1]
     assert pipeline == _resolved(CORE_RES_DIR / "pipeline", STARTUP_PIPELINE)
     assert images == _resolved(CORE_RES_DIR / "image", STARTUP_IMAGE)
-    _assert_closure(pipeline)
-    _assert_startup_specs(pipeline)
+    _assert_closure(capture.submitted[-1])
+    _assert_startup_specs(capture.submitted[-1])
 
 
 def test_motorcade_entry_assembly_and_closure(monkeypatch, pure_maa) -> None:
-    captured = _run_motorcade_entry(monkeypatch, pure_maa)
-    pipeline, images = captured[-1]
+    capture = _run_motorcade_entry(monkeypatch, pure_maa)
+    pipeline, images = capture.runs[-1]
     assert pipeline == _resolved(
         CORE_RES_DIR / "pipeline",
         motorcade.RES_DIR / "pipeline",
@@ -208,13 +258,13 @@ def test_motorcade_entry_assembly_and_closure(monkeypatch, pure_maa) -> None:
         motorcade.RES_DIR / "image",
         STARTUP_IMAGE,
     )
-    _assert_closure(pipeline)
-    _assert_startup_specs(pipeline)
+    _assert_closure(capture.submitted[-1])
+    _assert_startup_specs(capture.submitted[-1])
 
 
 def test_infinite_drive_entry_assembly_and_closure(monkeypatch, pure_maa) -> None:
-    captured = _run_infinite_drive_entry(monkeypatch, pure_maa)
-    pipeline, images = captured[-1]
+    capture = _run_infinite_drive_entry(monkeypatch, pure_maa)
+    pipeline, images = capture.runs[-1]
     assert pipeline == _resolved(
         CORE_RES_DIR / "pipeline",
         infinite_drive.PIPELINE_DIR,
@@ -225,8 +275,8 @@ def test_infinite_drive_entry_assembly_and_closure(monkeypatch, pure_maa) -> Non
         infinite_drive.IMAGE_DIR,
         STARTUP_IMAGE,
     )
-    _assert_closure(pipeline)
-    _assert_startup_specs(pipeline)
+    _assert_closure(capture.submitted[-1])
+    _assert_startup_specs(capture.submitted[-1])
 
 
 # ---------------------------------------------------------------------------
@@ -234,8 +284,8 @@ def test_infinite_drive_entry_assembly_and_closure(monkeypatch, pure_maa) -> Non
 # ---------------------------------------------------------------------------
 
 def _motorcade_graph(monkeypatch, pure_maa) -> dict:
-    captured = _run_motorcade_entry(monkeypatch, pure_maa)
-    return _read_captured_graph(captured[-1][0])
+    capture = _run_motorcade_entry(monkeypatch, pure_maa)
+    return _read_captured_graph(capture.submitted[-1])
 
 
 def _first_routed_motorcade_node(graph: dict) -> str:
@@ -338,14 +388,40 @@ def test_template_search_order_prefers_first_image_dir(tmp_path, monkeypatch) ->
 # 5. .jsonc 单文件同样被 add_plugin 接受（不改 truth 的解析能力）
 # ---------------------------------------------------------------------------
 
-def test_add_plugin_accepts_single_jsonc_file(pure_maa, tmp_path) -> None:
+def test_add_plugin_accepts_single_jsonc_file(monkeypatch, pure_maa, tmp_path) -> None:
+    capture = _instrument_nav(monkeypatch)
     pipeline_file = tmp_path / "extra.jsonc"
-    pipeline_file.write_text("{}", encoding="utf-8")
+    pipeline_file.write_text(
+        '{"extra.node": {"recognition": {"type": "DirectHit"}}}', encoding="utf-8")
     image_dir = tmp_path / "image"
     image_dir.mkdir()
 
     graph = ng.NavGraph(fake_ctx())
     graph.add_plugin(pipeline_file, image_dir)
+    assert graph.load() is True
 
     assert Path(pipeline_file) in graph._pipeline_dirs
     assert Path(image_dir) in graph.image_dirs
+    assert "extra.node" in _read_captured_graph(capture.submitted[-1])
+    assert any("extra.jsonc" in docs for docs in capture.submitted)
+
+
+def test_same_relative_filename_across_sources_is_rejected(
+    monkeypatch, pure_maa, tmp_path,
+) -> None:
+    """生产合并器拒绝同相对名的两份真源；测试必须吃到同一份判定。"""
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    (a / "collision.json").write_text(
+        '{"a.node": {"recognition": {"type": "DirectHit"}}}', encoding="utf-8")
+    (b / "collision.json").write_text(
+        '{"b.node": {"recognition": {"type": "DirectHit"}}}', encoding="utf-8")
+
+    capture = _instrument_nav(monkeypatch)
+    graph = ng.NavGraph(fake_ctx())
+    graph.add_plugin(a, tmp_path / "img-a")
+    graph.add_plugin(b, tmp_path / "img-b")
+
+    assert graph.load() is False, "同相对名真源必须按生产规则拒绝装图"
+    assert capture.submitted == [], "冲突应在提交 post_pipeline 之前拦下"
