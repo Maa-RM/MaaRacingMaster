@@ -809,6 +809,15 @@ class InfiniteDriveModule(ActivityModule):
                 stage, node, phase = FLOW[index]
                 self._stage_name = stage
                 self._stage_index = index
+                if (stage == "入口·娱乐玩法"
+                        and self._graph.run(STEP_CONFIRM["入口·极速狂飙"],
+                                            STEP_CONFIRM["入口·极速狂飙"],
+                                            save=NAV_SAVE)):
+                    # 游戏记住上次位置，可能直接落在本活动的模式页：点左列
+                    # 娱乐玩法 tab 会把页面拉回去。模式页在位时跳过该入口步，
+                    # 下一步的落地确认自然免点，直接走关卡挑战。
+                    index += 1
+                    continue
                 if stage in OPTIONAL_STAGES:
                     if not self._graph.run(_CAR_SELECT_ANCHOR, _CAR_SELECT_ANCHOR,
                                            save=NAV_SAVE):
@@ -968,11 +977,23 @@ class InfiniteDriveModule(ActivityModule):
                 # 落地确认没过窗就重发点击，settle 判「已生效」不豁免（见方法
                 # docstring）；重发前做一次偶发弹窗兜底（限频）——奖励链/通行证
                 # 升级这类弹窗盖住按钮时，重发的识别永远落空，先赶再发。
+                hall = self._poll_hall()
+                if hall is True:
+                    return False
+                if hall is None:
+                    # 大厅查询本次没取得结果：未知不构成「还在流程内」的证据，
+                    # 本轮不派发原动作，等下一次观测或预算耗尽。
+                    send_click = False
+                    continue
                 slide = _STEP_SLIDE_BEFORE_RETRY.get(stage)
                 if slide:
-                    self._graph.run(slide, slide, save=NAV_SAVE)
+                    slid = self._graph.run(slide, slide, save=NAV_SAVE)
                     if self._hall_reset:
                         return False
+                    # 滑动节点的 next 已经点过一次；本次重试只等落地确认，
+                    # 避免同一次重试里再点一遍入口。滑动没执行才走原重发。
+                    send_click = not slid
+                    continue
                 self._sweep_transient_popup()
                 if self._hall_reset:
                     return False
