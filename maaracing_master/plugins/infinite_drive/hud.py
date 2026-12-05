@@ -422,7 +422,7 @@ class HudObserver:
         # False = 只做内存时钟（latest() 可用），不建目录、不写 hud.jsonl/meta。
         # 宏回放的 HUD 只服务时间对齐与阶段结束兜底，不该留下调试产物。
         self.persist = bool(persist)
-        # 派发时刻捕获的业务组号（驾驶阶段卡）；worker 不读线程局部当前组。
+        # 派发时刻捕获的业务组号（本轮轮次卡）；worker 不读线程局部当前组。
         self._group_id = group_id
         self._frame_source = frame_source
         # 引擎与区域都可注入（测试注入假引擎，不加载真模型）；注入 None 时按真源懒加载
