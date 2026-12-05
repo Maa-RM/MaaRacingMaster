@@ -452,7 +452,7 @@ class MaaRacingMasterController:
                             f"{module_id}: missing capabilities: {sorted(missing)}"
                         )
                     # 模块配置注入（GUI 设置的循环上限、策略 profile 等）：
-                    # 模块未定义 set_module_config 时静默跳过（如 racing 暂不支持）。
+                    # 有待注入的配置却没有入口，说明插件声明与实际实现不一致，必须可见。
                     if module_config:
                         setter = getattr(module, "set_module_config", None)
                         if callable(setter):
@@ -461,6 +461,10 @@ class MaaRacingMasterController:
                                 g.log(f"[controller] 模块{module_id!r}配置已注入: {sorted(module_config.keys())}")
                             except Exception as exc:  # noqa: BLE001
                                 g.log(f"[controller] 模块{module_id!r}配置注入失败: {exc}", "WARNING")
+                        else:
+                            g.log(
+                                f"[controller] 模块{module_id!r}未实现 set_module_config，"
+                                f"本次配置未注入: {sorted(module_config.keys())}", "WARNING")
                     self.active_module = module
                     self._active_module_id = module_id
                 # 调试作用域：段收尾必须早于 ctx.close（渲染器租约与最后几帧）。

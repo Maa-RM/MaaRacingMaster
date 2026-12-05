@@ -128,6 +128,16 @@ def test_happy_path_two_groups_in_order(env):
     assert mod.calls[0][0] == "config" and ("start", None) in mod.calls
 
 
+def test_config_without_setter_logs_warning(env, monkeypatch):
+    """有待注入配置却没有入口：不再静默，警告留在运行启动组内。"""
+    c, rec, mod = env
+    monkeypatch.delattr(type(mod), "set_module_config")
+    c.start_module("fake", None, {"max_daily_loops": 50})
+    assert ("log", "g-1", "WARNING",
+            "[controller] 模块'fake'未实现 set_module_config，"
+            "本次配置未注入: ['max_daily_loops']") in rec.events
+
+
 def test_current_module_id_uses_registry_key_not_class_attr(env):
     """活动身份取注册键：实例没有类 ID 也能对上，收尾后清空。
 
