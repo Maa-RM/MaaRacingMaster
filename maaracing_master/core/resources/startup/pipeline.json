@@ -219,9 +219,10 @@
         "timeout": 500,
         "rate_limit": 0
     },
-    "startup.popup.continue": {
+    "startup.spec.reward_title": {
         "attach": {
-            "_label": "奖励结算页：认「奖励」标题并点底部「点击屏幕继续」区（不点标题框——多行弹窗展开时标题上移会误点进卡片详情）。全局模板 common_popup_reward_title（模块共用），搜索区取竖向 0~0.58H 中心带——标题纵向位置随弹窗版式漂移（实测 y≈0.05 与 y≈0.28 两档），收窄到某次的框会漏检"
+            "_anchor_only": true,
+            "_label": "奖励聚合弹窗标题规格（唯一真源）：全局模板 common_popup_reward_title（模块共用），搜索区取竖向 0~0.58H 中心带——标题纵向位置随弹窗版式漂移（实测 y≈0.05 与 y≈0.28 两档），收窄到某次的框会漏检。只判不点：启动链、车队清场与商店结算按名引用它，动作与节奏留给消费者"
         },
         "recognition": {
             "type": "Custom",
@@ -232,6 +233,22 @@
                     "templates": ["common_popup_reward_title.png"],
                     "threshold": 0.85
                 }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 500,
+        "rate_limit": 0
+    },
+    "startup.popup.continue": {
+        "attach": {
+            "_label": "奖励结算页：识别规格引用 startup.spec.reward_title（不复制参数），命中即点底部「点击屏幕继续」区（不点标题框——多行弹窗展开时标题上移会误点进卡片详情）"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["startup.spec.reward_title"]
             }
         },
         "action": {

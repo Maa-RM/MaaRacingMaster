@@ -227,12 +227,16 @@ def test_login_click_has_no_gamepad_override():
 
 @pytest.mark.skipif(not PIPELINE.is_file(), reason="启动链真源不存在")
 def test_reward_popup_continue_clicks_bottom_zone():
-    """奖励结算页认「奖励」标题后点底部「点击屏幕继续」区，不点标题框中心。"""
+    """奖励结算页按名引用「奖励」标题规格，点底部「点击屏幕继续」区，不点标题框。"""
     graph, _ = _graph()
+    spec = graph["startup.spec.reward_title"]
+    assert spec["attach"].get("_anchor_only") is True
+    assert spec["action"]["param"] == {}, "规格只判不点：动作必须留空"
+    assert _templates(spec) == ["common_popup_reward_title.png"]
+
     node = graph["startup.popup.continue"]
-    assert node["recognition"]["param"]["custom_recognition_param"]["templates"] == [
-        "common_popup_reward_title.png"
-    ]
+    assert node["recognition"]["type"] == "Or"
+    assert node["recognition"]["param"]["any_of"] == ["startup.spec.reward_title"]
     action = node["action"]["param"]
     assert action["custom_action"] == "MaaRM_Input"
     x, y = action["custom_action_param"]["point"]

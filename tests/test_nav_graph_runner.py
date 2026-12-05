@@ -296,6 +296,8 @@ def test_input_action_point_rejects_zero_box_unless_inverse(pure_maa):
 def test_reward_nodes_reject_click_when_template_callback_crashes():
     """真实 MaaFW 回归：模板识别回调抛异常时，两处奖励弹窗节点不得盲点底部。
 
+    两处节点的识别都按 Or 引用 `startup.spec.reward_title`，框架执行子项识别时
+    回调里的 node_name 是规格节点名——异常仍必须让消费者不点击、不判成功。
     独立子进程构造原生句柄，避免把 Maa C 句柄析构带进主 pytest 进程。
     """
     repo = Path(__file__).resolve().parents[1]
@@ -367,8 +369,8 @@ for img_path, entry, add_motorcade in (
         entry,
         pipeline_override={entry: {"next": [], "on_error": []}},
     ).wait()
-    assert crash_calls and all(n == entry for n in crash_calls), (
-        f"{entry} 异常识别回调未实际执行: {crash_calls}"
+    assert crash_calls and all(n == "startup.spec.reward_title" for n in crash_calls), (
+        f"{entry} 异常识别回调未在奖励标题规格上执行: {crash_calls}"
     )
     assert clicks == [], f"{entry} 识别异常时仍触发了点击: {clicks}"
     assert any(lvl == "ERROR" and "识别框为空" in msg for lvl, msg in logs), (

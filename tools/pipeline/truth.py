@@ -1152,15 +1152,14 @@ TEMPLATE_SITES: dict[str, tuple[tuple[str, str], ...]] = {
                               ("inf_drive_score_rate.png", "module")),
     "motorcade.__confirm.经营主页": (("common_back.png", "reco"),),
     "motorcade.升级箭头门": (("motorcade_visit_upgrade_arrow.png", "reco"),),
-    "motorcade.奖励弹窗": (("common_popup_reward_title.png", "reco"),),
     "startup.anchor.hall_manager": (("startup_hall_manager_icon.png", "reco"),),
     "startup.login.engine_start": (("startup_login_engine_start.png", "reco"),),
-    "startup.popup.continue": (("common_popup_reward_title.png", "reco"),),
     "startup.spec.back": (("common_back.png", "reco"),),
     "startup.spec.close_x": (("common_close_dark.png", "reco"),
                              ("common_close_light.png", "reco")),
     "startup.spec.home": (("common_home.png", "reco"),),
     "startup.spec.race_btn": (("startup_hall_race_btn.png", "reco"),),
+    "startup.spec.reward_title": (("common_popup_reward_title.png", "reco"),),
 }
 
 # 带字模板存量台账（键 = 节点|文件）：只许删不许加。条目消失即说明该处已迁移，必须同步
@@ -1194,9 +1193,8 @@ TEXT_BTN_DEBT: frozenset[str] = frozenset({
     "infinite_drive.选车.r1|inf_car_confirm_btn.png",
     "infinite_drive.选车.r2|inf_car_confirm_btn.png",
     "infinite_drive.driving|inf_drive_score_rate.png",
-    "motorcade.奖励弹窗|common_popup_reward_title.png",
     "startup.login.engine_start|startup_login_engine_start.png",
-    "startup.popup.continue|common_popup_reward_title.png",
+    "startup.spec.reward_title|common_popup_reward_title.png",
 })
 
 

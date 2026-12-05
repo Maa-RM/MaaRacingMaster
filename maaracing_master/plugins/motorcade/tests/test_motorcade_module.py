@@ -452,7 +452,7 @@ def test_back_and_home_are_two_entries():
 
 
 def test_reward_popup_clicks_bottom_continue_zone():
-    """奖励弹窗识别「奖励」标题，但必须点底部「点击屏幕继续」区而非标题框。
+    """奖励弹窗按名引用启动链的「奖励」标题规格，但必须点底部继续区而非标题框。
 
     多行奖励弹窗展开时标题会从 y≈0.28 上移到 y≈0.08，点标题框中心会在点击前
     停顿后落入第一行卡片并点开详情卡；底部提示区位于全部卡片与下翻箭头之下。
@@ -463,12 +463,14 @@ def test_reward_popup_clicks_bottom_continue_zone():
 
     graph = json.loads((RES_DIR / "pipeline" / "motorcade.json").read_text(encoding="utf-8"))
     reward = graph["motorcade.奖励弹窗"]
-    assert reward["recognition"]["param"]["custom_recognition_param"]["templates"] == [
-        "common_popup_reward_title.png"
-    ]
+    assert reward["recognition"]["type"] == "Or"
+    assert reward["recognition"]["param"]["any_of"] == ["startup.spec.reward_title"]
     action = reward["action"]["param"]
     assert action["custom_action"] == "MaaRM_Input"
     x, y = action["custom_action_param"]["point"]
     assert 0.45 <= x <= 0.55 and 0.91 <= y <= 0.96, f"落点不在底部继续提示带: {x}, {y}"
+    # 商店结算直接接纯规格，缩短追溯链（不再经清场节点转一层）
+    shop_reward = graph["motorcade._shop.奖励"]
+    assert shop_reward["recognition"]["param"]["any_of"] == ["startup.spec.reward_title"]
     # 驱赶弹窗仍按识别框中心点击文字按钮（正常路径回归）
     assert graph["motorcade.驱赶弹窗"]["action"]["param"]["custom_action"] == "MaaRM_Click"

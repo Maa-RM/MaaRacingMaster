@@ -633,7 +633,7 @@ core 自带一份 `resources/achievements.json`，`mod_id` 固定为 `core`（�
 
 **职责**：`find_title`（中心带找「奖励」标题 → 弹窗在位判据）+ `read_cards`（标题以下按卡底白色标签条锚定卡片 → `RewardCard(rect, count_crop)` 载荷）。**只给几何，不认物品**：卡里是什么、数量语义、值不值得记全是领域知识，留各消费者自己的层。
 
-**为什么住 core**：游戏所有值得记录的物品都按同一个「奖励」弹窗模板发放（全游戏级 UI 模式，非某模块私有）；识别与几何解析只此一份，物品识别未来在 `RewardCard` 载荷上搭建。模板 `common_popup_reward_title.png` 与启动链 `startup.popup.continue` 同一份真源（全局模板目录）。
+**为什么住 core**：游戏所有值得记录的物品都按同一个「奖励」弹窗模板发放（全游戏级 UI 模式，非某模块私有）；识别与几何解析只此一份，物品识别未来在 `RewardCard` 载荷上搭建。模板 `common_popup_reward_title.png` 与启动链规格节点 `startup.spec.reward_title` 同一份真源（全局模板目录）。
 
 **已知边界（脚手架范围，非缺陷）**：多行分页的截断行卡片（无白色标签条）不识别；几何比例（卡顶 = 条顶 − 4.1×条高、计数带 = 条顶以上 30% 图区高）由三张金样标定，`tests/test_core_reward_popup.py` 锁行为——换皮肤导致标签条形态变化时按同口径重标。
 - 引擎会保留插件移除后残留的 `global_id` 进度（**不清洗**）：插件临时不可用与真删除没法区分，清掉就等于误伤。

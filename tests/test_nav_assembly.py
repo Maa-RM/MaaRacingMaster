@@ -34,6 +34,14 @@ CORE_RES_DIR = ng.CORE_RES_DIR
 STARTUP_PIPELINE = CORE_RES_DIR / "startup" / "pipeline.json"
 STARTUP_IMAGE = CORE_RES_DIR / "startup" / "image"
 CROSS_DOMAIN_NODE = "infinite_drive.点比赛"
+# 实际装图必须带上的启动链规格：前三项由 core.hall_return 按名直驱（图级闭合
+# 看不见这条通道），最后一项由三处奖励识别按 Or 引用。
+STARTUP_SPECS = (
+    "startup.spec.close_x",
+    "startup.spec.back",
+    "startup.spec.home",
+    "startup.spec.reward_title",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -167,6 +175,13 @@ def _assert_closure(pipeline_items: list[Path]) -> None:
     assert errors == [], "按实际装图范围的图闭合校验失败：\n" + "\n".join(errors)
 
 
+def _assert_startup_specs(pipeline_items: list[Path]) -> None:
+    """把「按名直驱」的规格回读到装载边界：缺了就在装配处报出，不等运行期静默未命中。"""
+    graph = _read_captured_graph(pipeline_items)
+    missing = [name for name in STARTUP_SPECS if name not in graph]
+    assert not missing, f"实际装图缺少启动链规格：{missing}"
+
+
 # ---------------------------------------------------------------------------
 # 1/2. 三条入口的有序装配 + 按捕获范围闭合
 # ---------------------------------------------------------------------------
@@ -177,6 +192,7 @@ def test_startup_entry_assembly_and_closure(monkeypatch, pure_maa) -> None:
     assert pipeline == _resolved(CORE_RES_DIR / "pipeline", STARTUP_PIPELINE)
     assert images == _resolved(CORE_RES_DIR / "image", STARTUP_IMAGE)
     _assert_closure(pipeline)
+    _assert_startup_specs(pipeline)
 
 
 def test_motorcade_entry_assembly_and_closure(monkeypatch, pure_maa) -> None:
@@ -193,6 +209,7 @@ def test_motorcade_entry_assembly_and_closure(monkeypatch, pure_maa) -> None:
         STARTUP_IMAGE,
     )
     _assert_closure(pipeline)
+    _assert_startup_specs(pipeline)
 
 
 def test_infinite_drive_entry_assembly_and_closure(monkeypatch, pure_maa) -> None:
@@ -209,6 +226,7 @@ def test_infinite_drive_entry_assembly_and_closure(monkeypatch, pure_maa) -> Non
         STARTUP_IMAGE,
     )
     _assert_closure(pipeline)
+    _assert_startup_specs(pipeline)
 
 
 # ---------------------------------------------------------------------------

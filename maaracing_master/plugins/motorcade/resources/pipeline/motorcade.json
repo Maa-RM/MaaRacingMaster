@@ -34,24 +34,12 @@
     },
     "motorcade.奖励弹窗": {
         "attach": {
-            "_label": "清场层：收取/派遣结果聚合弹窗（认「奖励」标题，点底部「点击屏幕继续」区而非标题框——多行弹窗展开时标题上移、原坐标落入卡片区会点开详情卡；分页由下一轮覆盖）"
+            "_label": "清场层：收取/派遣结果聚合弹窗（识别规格引用启动链 startup.spec.reward_title，不复制模板参数，点底部「点击屏幕继续」区而非标题框——多行弹窗展开时标题上移、原坐标落入卡片区会点开详情卡；分页由下一轮覆盖）"
         },
         "recognition": {
-            "type": "Custom",
+            "type": "Or",
             "param": {
-                "custom_recognition": "MaaRM_Template",
-                "custom_recognition_param": {
-                    "rect": [
-                        0.0,
-                        0.0,
-                        1.0,
-                        0.58
-                    ],
-                    "templates": [
-                        "common_popup_reward_title.png"
-                    ],
-                    "threshold": 0.85
-                }
+                "any_of": ["startup.spec.reward_title"]
             }
         },
         "action": {
@@ -1619,12 +1607,12 @@
         "attach": {
             "_anchor_only": true,
             "_module_driven": true,
-            "_label": "结算：购买后全屏「奖励」弹窗（按名引用 motorcade.奖励弹窗 的识别规格，动作点底部继续区，不复制模板参数）"
+            "_label": "结算：购买后全屏「奖励」弹窗（直接引用启动链识别规格 startup.spec.reward_title，动作点底部继续区，不复制模板参数）"
         },
         "recognition": {
             "type": "Or",
             "param": {
-                "any_of": ["motorcade.奖励弹窗"]
+                "any_of": ["startup.spec.reward_title"]
             }
         },
         "action": {

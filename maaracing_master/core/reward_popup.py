@@ -45,7 +45,8 @@ __all__ = [
 ]
 
 # 标题识别：模板与搜索区（中心带）。模板住 core/resources/image/（全局模板），
-# 与启动链 startup.popup.continue 节点同一份真源——改名晋升的共同消费者。
+# 与启动链规格节点 startup.spec.reward_title 同一份真源——模块侧控制环走不了图引用，
+# 只能直接按文件名取同一张图，改模板名时两处一起改。
 TITLE_TEMPLATE = "common_popup_reward_title.png"
 TITLE_SEARCH_BAND = (0.0, 0.0, 1.0, 0.58)  # [x0,y0,x1,y1] 归一化中心带（竖向上半）
 TITLE_THRESHOLD = 0.85
@@ -79,7 +80,7 @@ def find_title(frame_rgb: np.ndarray, *,
                threshold: float = TITLE_THRESHOLD) -> Box | None:
     """奖励弹窗在位判据：中心带内找「奖励」标题。返回标题框像素矩形，未命中 None。
 
-    阈值与启动链 `startup.popup.continue` 节点同口径（0.85）；三张金样实测
+    阈值与启动链 `startup.spec.reward_title` 规格同口径（0.85）；三张金样实测
     1.000 / 0.970 / 0.966，漂移报警由金样测试承担。
     """
     H, W = frame_rgb.shape[:2]
