@@ -38,7 +38,11 @@ train = [
 include = ["maaracing_master*"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "maaracing_master/plugins/infinite_drive/tests"]
+# 默认收集 = 根测试（宿主协议/双根/跨层护栏）+ 各现役插件自己的 tests/。
+# 归档插件不参与默认收集：`-m 'not retired'` 只过滤标记，目录仍会被递归扫描，
+# 所以用 norecursedirs 排除 _archive（需要复跑时显式指定目录，见下方注释）。
+testpaths = ["tests", "maaracing_master/plugins"]
+norecursedirs = ["_archive", "*.egg", ".*", "build", "CVS", "dist", "node_modules", "venv", "{arch}"]
 # 单测只覆盖纯逻辑模块，避免拉入 maa/opencv 等重量级依赖
 # retired：归档插件的回归锁。需要复跑时显式指定目录：
 # `pytest maaracing_master/plugins/_archive/<插件>/tests -m retired`。
