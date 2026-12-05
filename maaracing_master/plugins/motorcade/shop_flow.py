@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from maaracing_master.core.hall_return import return_to_hall
-from maaracing_master.core.nav_graph import ProbeOutcome
+from maaracing_master.core.nav_graph import PROBE_BUDGET_S, ProbeOutcome
 from maaracing_master.core.ocr import OcrBlock, RapidOcrEngine, get_det_engine
 
 from . import shop
@@ -59,11 +59,17 @@ RESCAN_GAP_S = 0.6
 POLL_S = 0.25
 
 _RESULT_BOUGHT = "bought"
+_RESULT_BOUGHT_UNCONFIRMED = "bought_unconfirmed"
 _RESULT_NO_MONEY = "unaffordable"
 _RESULT_UNKNOWN = "unknown"
 _RESULT_STOPPED = "stopped"
 
 _DIGITS_RE = re.compile(r"\d+")
+
+
+def _probe_budget(deadline: float) -> float:
+    """单次探针预算不超过业务等待的剩余量：外层截止时间不是摆设。"""
+    return max(0.05, min(PROBE_BUDGET_S, deadline - time.monotonic()))
 
 
 class LogFn(Protocol):
@@ -171,21 +177,22 @@ class ShopBuyer:
     def _wait_probe(self, node: str, timeout_s: float) -> ProbeOutcome:
         """反复只读探测某节点，直到命中或超时。
 
-        超时时区分证据强度：期间见过有效未命中才返回 `MISS`；一次有效结果都没
-        取得过返回 `NOT_READY`，调用方不得借它触发入口退路或重复付费动作。
+        超时时只认**最后一拍**的证据：期间见过有效未命中、之后一直没查成，不能
+        拿早期 MISS 驱动入口退路——最近一次观测已经是未知，页面状态就不再确定。
         """
         deadline = time.monotonic() + timeout_s
-        saw_miss = False
-        while time.monotonic() < deadline:
+        last: ProbeOutcome = ProbeOutcome.NOT_READY
+        while True:
             if not self._running():
                 return ProbeOutcome.NOT_READY
-            outcome = self._graph.probe(node)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return last
+            outcome = self._graph.probe(node, budget_s=_probe_budget(deadline))
             if outcome is ProbeOutcome.HIT:
                 return ProbeOutcome.HIT
-            if outcome is ProbeOutcome.MISS:
-                saw_miss = True
+            last = outcome
             self._sleep(POLL_S)
-        return ProbeOutcome.MISS if saw_miss else ProbeOutcome.NOT_READY
 
     def _leave(self) -> None:
         if not self._running():
@@ -220,8 +227,12 @@ class ShopBuyer:
             result = self._buy_one(item)
             if result == _RESULT_STOPPED:
                 return
-            if result == _RESULT_BOUGHT:
+            if result in (_RESULT_BOUGHT, _RESULT_BOUGHT_UNCONFIRMED):
                 self.purchased += 1
+                if result == _RESULT_BOUGHT_UNCONFIRMED:
+                    # 本笔已买到，但界面没有确认恢复到可继续购买：不能再派下一笔。
+                    self._log("[商店] 奖励弹窗未确认关闭，停止本轮后续购买", "WARNING")
+                    return
                 self._reconcile(before)
                 continue
             if result == _RESULT_NO_MONEY:
@@ -282,9 +293,9 @@ class ShopBuyer:
 
         outcome = self._wait_outcome()
         if outcome == "reward":
-            self._claim_reward()
+            closed = self._claim_reward()
             self._log(f"[商店] 已购买 {item.name} · 消耗 {dialog['consume']}", "INFO")
-            return _RESULT_BOUGHT
+            return _RESULT_BOUGHT if closed else _RESULT_BOUGHT_UNCONFIRMED
         if outcome == "no_money":
             self._close_dialog()
             return _RESULT_NO_MONEY
@@ -299,19 +310,20 @@ class ShopBuyer:
         return _RESULT_UNKNOWN
 
     def _wait_dialog(self) -> ProbeOutcome:
-        """等购买弹窗出现；超时区分有效未命中与未取得结果。"""
+        """等购买弹窗出现；超时只认最后一拍的证据。"""
         deadline = time.monotonic() + DIALOG_WAIT_S
-        saw_miss = False
-        while time.monotonic() < deadline:
+        last: ProbeOutcome = ProbeOutcome.NOT_READY
+        while True:
             if not self._running():
                 return ProbeOutcome.NOT_READY
-            outcome = self._graph.probe(NODE_BUY_DIALOG)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return last
+            outcome = self._graph.probe(NODE_BUY_DIALOG, budget_s=_probe_budget(deadline))
             if outcome is ProbeOutcome.HIT:
                 return ProbeOutcome.HIT
-            if outcome is ProbeOutcome.MISS:
-                saw_miss = True
+            last = outcome
             self._sleep(POLL_S)
-        return ProbeOutcome.MISS if saw_miss else ProbeOutcome.NOT_READY
 
     def _read_dialog(self) -> dict:
         """读弹窗里的品名 / 限购 / 消耗。读不到给 None，不猜。"""
@@ -353,13 +365,15 @@ class ShopBuyer:
         """
         deadline = time.monotonic() + OUTCOME_WAIT_S
         last_all_miss = False
-        while time.monotonic() < deadline:
+        while True:
             if not self._running():
                 return "stopped"
-            reward = self._graph.probe(NODE_REWARD)
+            if time.monotonic() >= deadline:
+                break
+            reward = self._graph.probe(NODE_REWARD, budget_s=_probe_budget(deadline))
             if reward is ProbeOutcome.HIT:
                 return "reward"
-            no_money = self._graph.probe(NODE_NO_MONEY)
+            no_money = self._graph.probe(NODE_NO_MONEY, budget_s=_probe_budget(deadline))
             if no_money is ProbeOutcome.HIT:
                 return "no_money"
             last_all_miss = (reward is ProbeOutcome.MISS
@@ -367,29 +381,36 @@ class ShopBuyer:
             self._sleep(POLL_S)
         return "timeout" if last_all_miss else "unknown"
 
-    def _claim_reward(self) -> None:
-        """点掉奖励弹窗（可能多页），直到有效确认它不在。
+    def _claim_reward(self) -> bool:
+        """点掉奖励弹窗（可能多页）。返回 True 仅当有效确认它已不在。
 
-        购买事实已由奖励命中确认，弹窗关没关妥不改变这笔购买；`NOT_READY`
-        只表示这次没查成，不能当作「已关闭」提前结束，否则下一张卡可能点在
-        残留弹窗上。等待有界，超时留痕。
+        购买事实已由奖励命中确认，弹窗关没关妥不改变这笔购买；但「这笔买到了」
+        不等于「界面已恢复到可继续购买」——`NOT_READY` 只表示这次没查成，不能
+        当作已关闭，否则下一张卡可能点在残留弹窗上。等待有界，未确认就如实返回
+        False，由购买循环收手。
         """
         for _ in range(3):
-            if not self._graph.run(NODE_REWARD, deadline_s=NODE_SHORT_S):
-                return
+            if not self._running():
+                return False
+            self._graph.run(NODE_REWARD, deadline_s=NODE_SHORT_S)
             deadline = time.monotonic() + NODE_SHORT_S
-            while time.monotonic() < deadline:
+            while True:
                 if not self._running():
-                    return
-                outcome = self._graph.probe(NODE_REWARD)
+                    return False
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self._log("[商店] 奖励弹窗关闭未确认（查询未取得结果）", "WARNING")
+                    return False
+                outcome = self._graph.probe(NODE_REWARD,
+                                            budget_s=_probe_budget(deadline))
                 if outcome is ProbeOutcome.MISS:
-                    return
+                    return True
                 if outcome is ProbeOutcome.HIT:
                     break  # 还有一页，回到外层再点
                 self._sleep(POLL_S)
-            else:
-                self._log("[商店] 奖励弹窗关闭未确认（查询未取得结果）", "WARNING")
-                return
+        # 页数上限用完仍能命中：没有确认关闭。
+        self._log("[商店] 奖励弹窗多页未点完，界面未确认恢复", "WARNING")
+        return False
 
     def _close_dialog(self) -> None:
         """关掉当前弹窗：先按关闭叉，认不出再退回一层。"""

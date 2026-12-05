@@ -57,6 +57,20 @@ class _Graph:
         return True
 
 
+class _RewardOnceGraph(_Graph):
+    """奖励弹窗：首次命中确认购买，之后的关闭查询给有效未命中。"""
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._reward_hits = 0
+
+    def probe(self, node, *, budget_s=None):
+        if node == shop_flow.NODE_REWARD:
+            self._reward_hits += 1
+            return ProbeOutcome.HIT if self._reward_hits == 1 else ProbeOutcome.MISS
+        return super().probe(node)
+
+
 def _item(**over) -> shop.ShopItem:
     base = dict(
         cell=shop.Cell(0, 0, (0.2, 0.1, 0.4, 0.3)),
@@ -150,7 +164,7 @@ def test_successful_purchase_claims_reward_and_reconciles(env):
         _selection(remaining=0),      # 买后对账：总量下降
         _selection(remaining=0),      # 下一轮：没有可买
     ])
-    graph = _Graph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG, shop_flow.NODE_REWARD})
+    graph = _RewardOnceGraph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG})
     buyer = _buyer(graph, _Ctx())
     assert buyer.run() is True
     assert buyer.purchased == 1
@@ -201,7 +215,7 @@ def test_reconcile_reports_unverified_when_scans_are_not_comparable(env):
         _selection(uncertain=1, remaining=7, cells=9),   # 格数变了 → 不可比
         _selection(remaining=7),
     ])
-    graph = _Graph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG, shop_flow.NODE_REWARD})
+    graph = _RewardOnceGraph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG})
     buyer = _buyer(graph, _Ctx())
     assert buyer.run() is True
     buyer._log.assert_any_call(
@@ -219,7 +233,7 @@ def test_reconcile_treats_fewer_limit_rows_as_comparable(env):
         _selection(remaining=5, limit_rows=7),   # 格数没变、限购行少一条 → 可比
         _selection(remaining=5, limit_rows=7),
     ])
-    graph = _Graph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG, shop_flow.NODE_REWARD})
+    graph = _RewardOnceGraph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG})
     buyer = _buyer(graph, _Ctx())
     assert buyer.run() is True
     assert not any("未核实" in str(c.args) for c in buyer._log.call_args_list)
@@ -232,6 +246,27 @@ def test_entry_query_unknown_does_not_fall_back_to_hall(env):
     """交易中心查询未取得结果 → 不回退大厅入口，直接放弃本段。"""
     scans, leaves = env
     graph = _Graph(unready={shop_flow.NODE_MARKET})
+    assert _buyer(graph, _Ctx()).run() is False
+    assert shop_flow.NODE_OPEN_HALL not in graph.runs
+    assert leaves == []
+
+
+def test_entry_stale_miss_then_unknown_does_not_fall_back_to_hall(env, monkeypatch):
+    """先见 MISS、随后一直查不成：最后一拍是未知，不能按入口退路重进。"""
+    scans, leaves = env
+    monkeypatch.setattr(shop_flow, "MAP_PROBE_S", 0.05)
+    monkeypatch.setattr(shop_flow, "POLL_S", 0.01)
+
+    class _StaleMissGraph(_Graph):
+        def probe(self, node, *, budget_s=None):
+            if node == shop_flow.NODE_MARKET:
+                self.market_probes = getattr(self, "market_probes", 0) + 1
+                if self.market_probes == 1:
+                    return ProbeOutcome.MISS
+                return ProbeOutcome.NOT_READY
+            return super().probe(node)
+
+    graph = _StaleMissGraph()
     assert _buyer(graph, _Ctx()).run() is False
     assert shop_flow.NODE_OPEN_HALL not in graph.runs
     assert leaves == []
@@ -267,14 +302,10 @@ def test_outcome_query_unknown_is_not_reported_as_no_feedback(env):
 
 
 def test_claim_reward_unknown_is_not_treated_as_closed(env, monkeypatch):
-    """奖励弹窗查询未知：不能当作已关闭；有界等待后留痕，购买事实不变。"""
+    """奖励弹窗关闭未知：购买事实保留，但不能接着派下一笔购买。"""
     monkeypatch.setattr(shop_flow, "NODE_SHORT_S", 0.01)
     scans, _ = env
-    scans.extend([
-        _selection([_item()], remaining=7),
-        _selection(remaining=0),
-        _selection(remaining=0),
-    ])
+    scans.append(_selection([_item(name="第一张"), _item(name="第二张")], remaining=7))
 
     class _RewardUnknownGraph(_Graph):
         def probe(self, node, *, budget_s=None):
@@ -290,3 +321,5 @@ def test_claim_reward_unknown_is_not_treated_as_closed(env, monkeypatch):
     assert buyer.run() is True
     assert buyer.purchased == 1
     buyer._log.assert_any_call("[商店] 奖励弹窗关闭未确认（查询未取得结果）", "WARNING")
+    buyer._log.assert_any_call("[商店] 奖励弹窗未确认关闭，停止本轮后续购买", "WARNING")
+    assert graph.runs.count(shop_flow.NODE_BUY) == 1, "界面未确认恢复时不得再派下一笔购买"
