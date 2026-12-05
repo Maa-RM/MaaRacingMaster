@@ -323,3 +323,12 @@ def test_claim_reward_unknown_is_not_treated_as_closed(env, monkeypatch):
     buyer._log.assert_any_call("[商店] 奖励弹窗关闭未确认（查询未取得结果）", "WARNING")
     buyer._log.assert_any_call("[商店] 奖励弹窗未确认关闭，停止本轮后续购买", "WARNING")
     assert graph.runs.count(shop_flow.NODE_BUY) == 1, "界面未确认恢复时不得再派下一笔购买"
+
+
+def test_probe_budget_exhausted_returns_zero(monkeypatch):
+    """回执窗口耗尽后预算为 0：调用方不得再开新查询，更不能拿迟到结果判余额不足。"""
+    clock = {"t": 100.0}
+    monkeypatch.setattr(shop_flow.time, "monotonic", lambda: clock["t"])
+    assert shop_flow._probe_budget(100.0) == 0.0
+    assert shop_flow._probe_budget(99.0) == 0.0
+    assert shop_flow._probe_budget(100.1) > 0.0

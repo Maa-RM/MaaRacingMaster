@@ -68,8 +68,8 @@ _DIGITS_RE = re.compile(r"\d+")
 
 
 def _probe_budget(deadline: float) -> float:
-    """单次探针预算不超过业务等待的剩余量：外层截止时间不是摆设。"""
-    return max(0.05, min(PROBE_BUDGET_S, deadline - time.monotonic()))
+    """单次探针预算不超过业务等待的剩余量；耗尽返回 0，调用方不得再开新查询。"""
+    return max(0.0, min(PROBE_BUDGET_S, deadline - time.monotonic()))
 
 
 class LogFn(Protocol):
@@ -188,7 +188,10 @@ class ShopBuyer:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return last
-            outcome = self._graph.probe(node, budget_s=_probe_budget(deadline))
+            budget = _probe_budget(deadline)
+            if budget <= 0:
+                return last
+            outcome = self._graph.probe(node, budget_s=budget)
             if outcome is ProbeOutcome.HIT:
                 return ProbeOutcome.HIT
             last = outcome
@@ -319,7 +322,10 @@ class ShopBuyer:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return last
-            outcome = self._graph.probe(NODE_BUY_DIALOG, budget_s=_probe_budget(deadline))
+            budget = _probe_budget(deadline)
+            if budget <= 0:
+                return last
+            outcome = self._graph.probe(NODE_BUY_DIALOG, budget_s=budget)
             if outcome is ProbeOutcome.HIT:
                 return ProbeOutcome.HIT
             last = outcome
@@ -370,10 +376,16 @@ class ShopBuyer:
                 return "stopped"
             if time.monotonic() >= deadline:
                 break
-            reward = self._graph.probe(NODE_REWARD, budget_s=_probe_budget(deadline))
+            budget = _probe_budget(deadline)
+            if budget <= 0:
+                break
+            reward = self._graph.probe(NODE_REWARD, budget_s=budget)
             if reward is ProbeOutcome.HIT:
                 return "reward"
-            no_money = self._graph.probe(NODE_NO_MONEY, budget_s=_probe_budget(deadline))
+            budget = _probe_budget(deadline)
+            if budget <= 0:
+                break
+            no_money = self._graph.probe(NODE_NO_MONEY, budget_s=budget)
             if no_money is ProbeOutcome.HIT:
                 return "no_money"
             last_all_miss = (reward is ProbeOutcome.MISS
@@ -401,8 +413,12 @@ class ShopBuyer:
                 if remaining <= 0:
                     self._log("[商店] 奖励弹窗关闭未确认（查询未取得结果）", "WARNING")
                     return False
+                budget = _probe_budget(deadline)
+                if budget <= 0:
+                    self._log("[商店] 奖励弹窗关闭未确认（查询未取得结果）", "WARNING")
+                    return False
                 outcome = self._graph.probe(NODE_REWARD,
-                                            budget_s=_probe_budget(deadline))
+                                            budget_s=budget)
                 if outcome is ProbeOutcome.MISS:
                     return True
                 if outcome is ProbeOutcome.HIT:
