@@ -208,6 +208,9 @@ class MotorcadeModule(ActivityModule):
             # 本模块没有阶段，任何起点都不是合法断点（GUI 也不提供选择，直调才可能传进来）
             raise ValueError(f"[{type(self).ID}] 无细分阶段，不接受断点起点「{start_from}」")
         self._open_grp("[车队经营]", "session")
+        buy_text = (f"配件购买（{_SCOPE_LABELS[self._buy_scope]}）"
+                    if self._auto_buy_parts else "不购买配件")
+        self._tlog(f"[车队经营] 本次运行：收菜 · {buy_text}")
         ok = False
         # 未走到任何已知出口（跑图异常）时按 failure 收尾，不让业务卡悬空。
         outcome = "failure"
