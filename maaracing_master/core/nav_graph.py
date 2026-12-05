@@ -654,6 +654,15 @@ class ProbeAction(CustomAction):
                                           error="无识别详情")
                 return True
             hit = bool(getattr(detail, "hit", False))
+            if hit:
+                # 识别回调抛异常时，MaaFW 5.12.3 仍返回 hit=True 与零面积框。
+                # 零框不是页面证据：必须归入本次未取得结果，不能报 HIT。
+                box = _extract_reco_box(getattr(detail, "box", None))
+                if box is not None and (box[2] <= 0 or box[3] <= 0):
+                    self._graph._commit_probe(
+                        pid, outcome=ProbeOutcome.NOT_READY,
+                        error="识别框为空（识别链异常）")
+                    return True
             if not hit:
                 err = _recognizer_error(detail)
                 if err:
@@ -763,7 +772,7 @@ def _extract_reco_box(raw_box) -> tuple[float, float, float, float] | None:
 
 
 def _check_reco_box(
-    graph, argv, *, allow_inverse: bool = False,
+    graph, argv, *, allow_inverse: bool = False, action_word: str = "点击",
 ) -> tuple[bool, tuple[float, float, float, float] | None]:
     """校验识别命中框非空；回调异常时 MaaFW 会带着零面积框 (0,0,0,0) 进动作。
 
@@ -782,7 +791,7 @@ def _check_reco_box(
         # 错位或无依据的屏幕位置——拒绝执行，节点走 on_error，故障留在日志里。
         graph._log(
             f"[v4] 「{argv.node_name}」识别框为空 (rect=({rx},{ry},{rw},{rh}))，"
-            "拒绝点击——请排查识别链路", "ERROR")
+            f"拒绝{action_word}——请排查识别链路", "ERROR")
         return False, None
     return True, box
 
@@ -1023,6 +1032,9 @@ class InputAction(CustomAction):
             return False
         duration_ms = float(drag.get("duration_ms", 500))
         duration_ms = min(3000.0, max(50.0, duration_ms))
+        ok_box, _box = _check_reco_box(self._graph, argv, action_word="拖动")
+        if not ok_box:
+            return False
         self._graph._log(f"[v4] 「{argv.node_name}」拖拽 ({fx:.3f},{fy:.3f})→"
                          f"({tx:.3f},{ty:.3f}) {duration_ms:.0f}ms", "DEBUG")
         ok = _dispatch_drag(
@@ -1192,6 +1204,7 @@ class NavGraph:
     def __init__(self, ctx):
         self.ctx = ctx
         self._last_fg_warn = 0.0
+        self._last_drag_mode_warn = 0.0
         self.image_dirs = [CORE_RES_DIR / "image"]
         # core 侧跨模块内容按存在性纳入：共享默认值文件（default_pipeline.json）
         # 常驻；共用链节点目录尚无内容，目录不存在或无 json 时不该让 load() 对着
@@ -1574,6 +1587,16 @@ class NavGraph:
         if not self.ctx.lifecycle.running:
             self._last_click_error = "stopped"
             return False
+        if self.ctx.click_mode == "bg_winpos":
+            # bg_winpos 承诺「游戏动、鼠标不动」，连续拖动无法维持这个语义；
+            # 拒绝而不是偷偷移动光标，用户需要显式切到前台或 bg_cursor 模式。
+            self._last_click_error = "mode_unsupported"
+            now = time.monotonic()
+            if now - self._last_drag_mode_warn >= self.FOREGROUND_WARN_S:
+                self._last_drag_mode_warn = now
+                self._log("[v4] 后台移窗口模式不支持拖拽，请切换「前台」或"
+                          "「后台(鼠标动)」模式", "WARNING")
+            return False
         clicker = self._ensure_clicker()
         clicker.set_mode(self.ctx.click_mode)
         clicker.set_intent(self.ctx.intent_mode)
@@ -1585,7 +1608,10 @@ class NavGraph:
                 self._log("[v4] 游戏窗口非前台，取消本次拖动（安全策略：不抢前台；"
                           "可切后台(消息)方式或把游戏带到前台）", "WARNING")
             return False
-        if not clicker.submit_drag(from_cx, from_cy, to_cx, to_cy, duration_ms=duration_ms):
+        if not clicker.submit_drag(
+            from_cx, from_cy, to_cx, to_cy, duration_ms=duration_ms,
+            should_abort=lambda: self.ctx.lifecycle.running,
+        ):
             self._last_click_error = "submit"
             return False
         deadline = time.monotonic() + self.CLICK_TIMEOUT_S

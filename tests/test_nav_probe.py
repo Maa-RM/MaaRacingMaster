@@ -217,6 +217,21 @@ def test_probe_action_valid_miss_reports_miss(pure_maa, tmp_path):
     assert rec.error == ""
 
 
+def test_probe_action_zero_box_hit_reports_not_ready(pure_maa, tmp_path):
+    """回调异常时 MaaFW 仍返回 hit=True 与零面积框：不能当 HIT 或 MISS。
+
+    零框不是页面证据，只能归入本次未取得结果。否则上层会把异常当「页面在位」，
+    继续派发依赖该页面的动作。
+    """
+    graph = _graph(pure_maa, tmp_path, _Job(done_after=0.0))
+    context = MagicMock()
+    context.run_recognition.return_value = MagicMock(
+        hit=True, box=(0, 0, 0, 0), detail={})
+    rec = _run_probe_action(graph, context)
+    assert rec.outcome is ng.ProbeOutcome.NOT_READY
+    assert "识别框为空" in rec.error
+
+
 def test_commit_rejects_stale_and_unknown_ids(pure_maa, tmp_path):
     """提交闸门：stale 与不存在的 id 一律拒绝，绝不重建、绝不覆盖。"""
     graph = _graph(pure_maa, tmp_path, _Job(done_after=0.0))

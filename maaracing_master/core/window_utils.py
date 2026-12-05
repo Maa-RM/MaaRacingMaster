@@ -68,6 +68,7 @@ MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
 MOUSEEVENTF_MOVE = 0x0001
 MOUSEEVENTF_ABSOLUTE = 0x8000
+MOUSEEVENTF_VIRTUALDESK = 0x4000
 KEYEVENTF_KEYUP = 0x0002
 # F13：标准键盘不存在该键，无任何系统/应用组合键副作用，用于解除前台锁定的安全注入键
 VK_F13 = 0x7C
@@ -264,29 +265,38 @@ def send_left_click(down_up_gap_ms: int = 30) -> bool:
 
 
 def send_left_drag(sx1: int, sy1: int, sx2: int, sy2: int,
-                   duration_ms: int = 400, steps: int = 24) -> bool:
+                   duration_ms: int = 400, steps: int = 24,
+                   should_abort=None) -> bool:
     """前台(鼠标)：按住左键从 (sx1, sy1) 平滑拖到 (sx2, sy2)，最后抬起。
 
     v4 控制器没有可用 Swipe（内置动作全占位），列表滚动只能走这条真实输入通道。
     移动必须走 SendInput 绝对坐标——只调 SetCursorPos 不产生游戏可读的原始鼠标
-    移动事件，表现是光标动了、列表没动。steps 只影响轨迹平滑度；duration_ms 是
-    按下到抬起的总时长，过短会被游戏当成点击。
+    移动事件，表现是光标动了、列表没动。坐标按**虚拟桌面**编码，副屏负坐标也
+    落在正确位置。should_abort 为真时立即抬键退出，停止不会拖着按键不放。
     """
+    def _aborted() -> bool:
+        return bool(should_abort and should_abort())
+
+    # SM_XVIRTUALSCREEN/SM_YVIRTUALSCREEN/SM_CXVIRTUALSCREEN/SM_CYVIRTUALSCREEN
+    vx = int(_UD.GetSystemMetrics(76))
+    vy = int(_UD.GetSystemMetrics(77))
+    vw = max(1, int(_UD.GetSystemMetrics(78)))
+    vh = max(1, int(_UD.GetSystemMetrics(79)))
+
     def _mouse(flags: int, x: int | None = None, y: int | None = None) -> bool:
         inp = _INPUT()
         inp.type = INPUT_MOUSE
         inp.u.mi.dwFlags = flags
         if x is not None and y is not None:
-            sw = max(1, int(_UD.GetSystemMetrics(0)))
-            sh = max(1, int(_UD.GetSystemMetrics(1)))
-            inp.u.mi.dx = int(round(x * 65535 / sw))
-            inp.u.mi.dy = int(round(y * 65535 / sh))
+            inp.u.mi.dx = int(round((x - vx) * 65535 / vw))
+            inp.u.mi.dy = int(round((y - vy) * 65535 / vh))
         else:
             inp.u.mi.dx = 0
             inp.u.mi.dy = 0
         return _UD.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT)) == 1
 
-    move_flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE
+    move_flags = (MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE
+                  | MOUSEEVENTF_VIRTUALDESK)
     if not _mouse(move_flags, sx1, sy1):
         return False
     if not _mouse(MOUSEEVENTF_LEFTDOWN):
@@ -295,6 +305,9 @@ def send_left_drag(sx1: int, sy1: int, sx2: int, sy2: int,
     n = max(1, int(steps))
     gap = max(0.005, (max(1, duration_ms) / 1000.0) / n)
     for i in range(1, n + 1):
+        if _aborted():
+            _mouse(MOUSEEVENTF_LEFTUP)
+            return False
         t = i / n
         x = int(round(sx1 + (sx2 - sx1) * t))
         y = int(round(sy1 + (sy2 - sy1) * t))
@@ -416,11 +429,12 @@ def bg_click_cursor_pos(hwnd: int, client_x: int, client_y: int,
 
 def bg_drag_cursor_pos(hwnd: int, client_x1: int, client_y1: int,
                        client_x2: int, client_y2: int,
-                       duration_ms: int = 400, steps: int = 24) -> bool:
+                       duration_ms: int = 400, steps: int = 24,
+                       should_abort=None) -> bool:
     """鼠标动、游戏不动：向窗口发按下/移动/抬起消息，光标跟随轨迹后归位。
 
-    后台移窗口（bg_winpos）的「鼠标不动」语义无法用于拖动，调用方统一走本函数；
-    游戏是否接受消息级拖动仍以真机为准，失败会由 MaaRM_Input 记日志。
+    后台移窗口（bg_winpos）的「鼠标不动」语义无法用于拖动，调用方应直接拒绝；
+    本函数只服务 bg_cursor。should_abort 为真时抬键并恢复光标，不在停止后继续拖。
     """
     if not hwnd or not _UD.IsWindow(hwnd) or _UD.IsIconic(hwnd):
         return False
@@ -443,6 +457,8 @@ def bg_drag_cursor_pos(hwnd: int, client_x1: int, client_y1: int,
         n = max(1, int(steps))
         gap = max(0.005, (max(1, duration_ms) / 1000.0) / n)
         for i in range(1, n + 1):
+            if should_abort and should_abort():
+                return False
             t = i / n
             cx = int(round(client_x1 + (client_x2 - client_x1) * t))
             cy = int(round(client_y1 + (client_y2 - client_y1) * t))

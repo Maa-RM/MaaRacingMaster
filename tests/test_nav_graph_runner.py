@@ -264,6 +264,24 @@ def test_input_action_rejects_multiple_selectors(pure_maa):
     graph.drag.assert_not_called()
 
 
+def test_input_action_drag_rejects_zero_box(pure_maa):
+    """识别回调异常时框架带着零面积框进动作：拖拽与固定坐标点击一样拒发。"""
+    graph = MagicMock()
+    graph.frame_size.return_value = (1280, 720)
+    act = ng.InputAction(graph)
+    argv = MagicMock()
+    argv.node_name = "infinite_drive.__boot.滑左列"
+    argv.custom_action_param = json.dumps({
+        "drag": {"from": [0.078, 0.8], "to": [0.078, 0.52], "duration_ms": 500},
+        "wait_after_ms": 0,
+    })
+    argv.box = (0, 0, 0, 0)
+    argv.reco_detail = SimpleNamespace(hit=True)
+    assert act.run(None, argv) is False
+    graph.drag.assert_not_called()
+    assert any("识别框为空" in str(c) for c in graph._log.call_args_list)
+
+
 def test_input_action_point_publishes_intent_and_warns_on_failure(pure_maa):
     """固定坐标点击与框点击共用意图发布与失败日志：Studio 准星落在真实点位，失败不静默。"""
     graph = MagicMock()
