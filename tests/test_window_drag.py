@@ -55,6 +55,23 @@ def test_drag_aborts_and_releases_without_trajectory(monkeypatch):
     assert len(calls) == 3, "中止后不再发轨迹"
 
 
+def test_drag_runs_full_trajectory_when_not_aborted(monkeypatch):
+    """should_abort=False（继续运行）必须完整走轨迹。
+
+    回归锁：调用方曾把 lifecycle.running 直接传成 should_abort，运行中返回 True，
+    拖拽在按下后第一拍就抬键，退化成一次点击。
+    """
+    calls = _patch_mouse(monkeypatch)
+    ok = ww.send_left_drag(100, 540, 100, 360, duration_ms=400, steps=2,
+                           should_abort=lambda: False)
+    assert ok is True
+    moves = [c for c in calls if c[0] == (
+        ww.MOUSEEVENTF_MOVE | ww.MOUSEEVENTF_ABSOLUTE | ww.MOUSEEVENTF_VIRTUALDESK)]
+    assert len(moves) == 3, "起点 + 两步轨迹"
+    assert calls[1][0] == ww.MOUSEEVENTF_LEFTDOWN
+    assert calls[-1][0] == ww.MOUSEEVENTF_LEFTUP
+
+
 @pytest.mark.parametrize("mode", ["bg_winpos"])
 def test_bg_winpos_rejects_drag_without_touching_cursor(monkeypatch, mode):
     called: list[tuple] = []

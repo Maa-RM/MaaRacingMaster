@@ -1610,7 +1610,9 @@ class NavGraph:
             return False
         if not clicker.submit_drag(
             from_cx, from_cy, to_cx, to_cy, duration_ms=duration_ms,
-            should_abort=lambda: self.ctx.lifecycle.running,
+            # should_abort 的语义是「返回 True = 需要中止」；running=True 表示
+            # 继续运行，必须取反。传反会在按下后第一拍就抬键，退化成一次点击。
+            should_abort=lambda: not self.ctx.lifecycle.running,
         ):
             self._last_click_error = "submit"
             return False
