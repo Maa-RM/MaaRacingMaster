@@ -64,7 +64,7 @@ MaaRacingMaster.exe（薄 Launcher → app\ 下 Shell；exe manifest 自动 UAC 
 | 光标导航引擎（保留未接线） / 虚拟手柄 | `core/gamepad_cursor.py`（不接入点击方式，见其类说明）+ `core/resources/stick_speed_model.json` |
 | 截图采集 / 帧通路 | `core/wgcap.py`（拓扑约束见 [ADR-0003](adr/0003-arch-core-运行时拓扑硬约束.md)，不得新起截图通路） |
 | 日志级别 / 通道 / 落盘 | `core/logger.py` + [core/CODE_WIKI.md §1.5](../maaracing_master/core/CODE_WIKI.md) |
-| 业务日志卡（分组 / 归组 / 卡片粒度） | 插件 `module.py` 的开组与组内记录（`_open_grp` / `_end_grp` / `_tlog`）；组协议见 [core/CODE_WIKI.md §1.5.2](../maaracing_master/core/CODE_WIKI.md#152-组协议结构化日志adr-0007)，归属登记与机检见 [tests/log_sites.py](../tests/log_sites.py) |
+| 业务日志卡（分组 / 归组 / 卡片粒度） | 插件 `module.py` 的开组与组内记录（`_open_grp` / `_end_grp` / `_tlog`）；组协议见 [core/CODE_WIKI.md §1.5.2](../maaracing_master/core/CODE_WIKI.md#152-组协议结构化日志adr-0007)，面板信息密度与文案纪律见[前端 README](../apps/MaaRacingMaster.Shell/frontend/README.md#运行日志卡片)，归属登记与机检见 [tests/log_sites.py](../tests/log_sites.py) |
 | 模板图与锚点（采集 / ROI） | [tools/pipeline/README.md](../tools/pipeline/README.md)（采集工作流 + 校验器；**仅符号类目标需要**，文字目标按 ADR-0029 走 OCR 免采集） |
 | 文字识别（OCR）引擎与调参 | `core/ocr.py`（跨插件共享底座的唯一真源）+ [core/CODE_WIKI.md §1.11](../maaracing_master/core/CODE_WIKI.md)；插件侧只留「文本怎么解释」的领域口径 |
 | 新节点识别件选型（OCR / ColorMatch / 模板） | [ADR-0029](adr/0029-arch-global-识别件选型定为文字优先三问.md)「文字优先三问」；桥实现 `core/nav_graph.py`（`MaaRM_Template` / `MaaRM_Ocr` / `MaaRM_ColorMatch`），弹窗文案兜底 `core/advance.py` |
