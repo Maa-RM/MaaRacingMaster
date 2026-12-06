@@ -555,14 +555,26 @@ class CloseGameStep(BuiltinStep):
         if hwnd:
             log(f"正在关闭游戏进程 (hwnd={hwnd})…")
         result = game_process.close_game(hwnd, exe_name)
-        _report_log(log, result, "INFO" if "已关闭" in result else "WARNING")
+        level = ("INFO" if result.outcome in ("closed", "not_running", "no_window")
+                 else "WARNING")
+        _report_log(log, result.message, level)
         # 关掉后窗口句柄即失效：清掉连接态，下一次运行会重新查找窗口
         self.app.forget_window()
+        if result.confirmed:
+            self.last_outcome = "completed"
+        elif result.outcome == "no_window":
+            # 没有可关的目标（没开游戏 / 没装游戏）：跳过，不算失败。
+            self.last_outcome = "skipped"
+        else:
+            self.last_outcome = "failed"
+        ok = result.confirmed or result.outcome == "no_window"
         if bool(cfg.get("exit_app")):
-            _report_log(log, "本轮结束后退出程序")
-            self.app.request_exit()
-        self.last_outcome = "completed"
-        return True
+            if result.confirmed:
+                _report_log(log, "本轮结束后退出程序")
+                self.app.request_exit()
+            else:
+                _report_log(log, "游戏未确认关闭，已取消退出程序", "WARNING")
+        return ok
 
 
 # 注册表：id → 类。core 侧只认这两条边，不认识任何插件。

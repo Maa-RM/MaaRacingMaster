@@ -582,14 +582,18 @@ class MaaRacingMasterController:
         self._last_run_natural = False
         self._last_step_outcome = "failed"
         cfg = dict(step_config or {})
-        step = cls(self, grp=g)
-        session = StepSession(self, step.required_resources(cfg), grp=g)
-        scope = self._open_debug_scope(step_id, cls.NAME)
 
         step_ok = False
         teardown_ok = True
+        scope = None
+        session = None
         self._step_active = True
         try:
+            # 构造与资源求值也可能抛（配置面/资源声明坏了）：与 run 放在同一异常
+            # 边界里，组才能「开一次、收一次」，而不是开组后静默悬挂。
+            step = cls(self, grp=g)
+            session = StepSession(self, step.required_resources(cfg), grp=g)
+            scope = self._open_debug_scope(step_id, cls.NAME)
             step_ok = bool(step.run(cfg, self.stop_event, g.log, session))
             self._last_step_outcome = step.last_outcome
         except BaseException:
@@ -598,8 +602,10 @@ class MaaRacingMasterController:
         finally:
             try:
                 # 先收调试作用域，再释放会话（Context / 手柄 / 采集）
-                self._close_debug_scope(scope, self._last_step_outcome or "failed")
-                teardown_ok = session.close()
+                if scope is not None:
+                    self._close_debug_scope(scope, self._last_step_outcome or "failed")
+                if session is not None:
+                    teardown_ok = session.close()
             except Exception as exc:  # noqa: BLE001 —— close 约定不抛，这里只防御
                 teardown_ok = False
                 g.log(f"会话收尾异常: {exc!r}", "ERROR")

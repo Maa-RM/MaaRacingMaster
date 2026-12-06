@@ -23,6 +23,7 @@ import os
 import re
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from maaracing_master.core.logger import logger
@@ -232,8 +233,12 @@ def game_running(exe_name: str) -> bool:
         _kernel32.CloseHandle(snap)
 
 
-def terminate_by_exe(exe_name: str) -> int:
-    """按进程名结束全部同名进程，返回结束的数量（窗口找不到时的兜底）。"""
+def terminate_by_exe(exe_name: str) -> tuple[int, int]:
+    """按进程名结束全部同名进程，返回 (结束数量, 拒绝访问数量)。
+
+    两个数必须分开：0 结束可能是「本来就没有」，也可能是「有进程但打不开」。
+    关闭终态要据此区分「已不在运行」与「未能关闭」。
+    """
     class PROCESSENTRY32W(ctypes.Structure):
         _fields_ = [
             ("dwSize", wt.DWORD), ("cntUsage", wt.DWORD), ("th32ProcessID", wt.DWORD),
@@ -259,16 +264,20 @@ def terminate_by_exe(exe_name: str) -> int:
         _kernel32.CloseHandle(snap)
 
     n = 0
+    denied = 0
     for pid in pids:
         h = _kernel32.OpenProcess(_PROCESS_TERMINATE, False, pid)
         if not h:
+            denied += 1
             continue
         try:
             if _kernel32.TerminateProcess(h, 1):
                 n += 1
+            else:
+                denied += 1
         finally:
             _kernel32.CloseHandle(h)
-    return n
+    return n, denied
 
 
 # --------------------------------------------------------------------------
@@ -398,7 +407,8 @@ def close_launcher() -> str:
         if not game_running(LAUNCHER_EXE_NAME):
             return "closed"
         time.sleep(0.5)
-    if terminate_by_exe(LAUNCHER_EXE_NAME) and not game_running(LAUNCHER_EXE_NAME):
+    killed, _ = terminate_by_exe(LAUNCHER_EXE_NAME)
+    if killed and not game_running(LAUNCHER_EXE_NAME):
         return "closed"
     return "left_running"
 
@@ -615,21 +625,49 @@ def wait_for_window(exe_name: str, timeout_s: float, stop_event=None) -> int:
     return 0
 
 
-def close_game(hwnd: int = 0, exe_name: str = "") -> str:
+@dataclass(frozen=True)
+class CloseResult:
+    """关闭游戏的业务终态。
+
+    只有 `confirmed` 表示「已确认关闭或本来就没在运行」；权限不足、结果未知、
+    没有可关目标都不算——调用方据此决定能不能接着退出本程序。
+    """
+
+    outcome: str  # closed / not_running / no_window / denied / unknown
+    message: str
+
+    @property
+    def confirmed(self) -> bool:
+        return self.outcome in ("closed", "not_running")
+
+    def __bool__(self) -> bool:
+        return self.confirmed
+
+
+def close_game(hwnd: int = 0, exe_name: str = "") -> CloseResult:
     """关闭游戏：优先按窗口句柄结束进程，找不到窗口时按进程名兜底。
 
-    返回人类可读的结果串（供调用方写日志），失败不抛异常——关闭失败要能在日志里
-    看见原因，而不是把整轮打成异常退出。
+    返回结构化终态而不是成败串。失败不抛异常——关闭失败要能在日志里看见原因，
+    而不是把整轮打成异常退出；但也不能把「没确认关掉」当成关掉了。
     """
     if hwnd:
         try:
-            terminate_process_by_hwnd(hwnd)
-            return "游戏进程已关闭"
+            code = terminate_process_by_hwnd(hwnd)
         except Exception as exc:  # noqa: BLE001
             logger.log(f"[game] 按窗口关闭失败，改按进程名兜底: {exc!r}", "WARNING")
+            code = -1
+        if code == 0:
+            return CloseResult("closed", "游戏进程已关闭")
+        if code == 5:
+            return CloseResult("denied", "关闭游戏被拒绝（权限不足）")
+        logger.log(f"[game] taskkill 返回 {code}，改按进程名兜底", "DEBUG")
     if exe_name:
-        n = terminate_by_exe(exe_name)
-        if n:
-            return f"游戏进程已关闭（按进程名结束 {n} 个）"
-        return "未找到运行中的游戏进程"
-    return "未找到游戏窗口，跳过关闭"
+        killed, denied = terminate_by_exe(exe_name)
+        if killed:
+            return CloseResult("closed", f"游戏进程已关闭（按进程名结束 {killed} 个）")
+        if denied:
+            return CloseResult("denied", f"游戏进程未能关闭（{denied} 个拒绝访问）")
+        if game_running(exe_name):
+            return CloseResult("unknown", "游戏进程仍在运行，关闭结果未知")
+        return CloseResult("not_running", "未找到运行中的游戏进程")
+    return CloseResult("no_window", "未找到游戏窗口，跳过关闭")

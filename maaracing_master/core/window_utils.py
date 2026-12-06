@@ -721,10 +721,11 @@ def hwnd_from_pid(pid: int) -> int:
     return _cache.get("hwnd", 0)
 
 
-def terminate_process_by_hwnd(hwnd: int) -> None:
-    """根据窗口句柄终结其所属进程（含子进程树）。用于「运行结束后自动关闭游戏」。
+def terminate_process_by_hwnd(hwnd: int) -> int:
+    """根据窗口句柄终结其所属进程（含子进程树），返回 taskkill 退出码。
 
     经由 GetWindowThreadProcessId 取 PID → taskkill /T 连子树一并杀。
+    退出码交给调用方判读：0 = 已结束，5 = 拒绝访问，其余 = 未确认。
     """
     if not hwnd:
         raise ValueError("hwnd 为空")
@@ -732,11 +733,12 @@ def terminate_process_by_hwnd(hwnd: int) -> None:
     _UD.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     if not pid.value:
         raise RuntimeError("无法由 hwnd 获取 PID")
-    # capture_output 抑制 taskkill 中文输出刷到控制台；check=False 失败时返回非零码由调用方判读
-    subprocess.run(
+    # capture_output 抑制 taskkill 中文输出刷到控制台；check=False 由退出码判定结果
+    proc = subprocess.run(
         ["taskkill", "/PID", str(pid.value), "/F", "/T"],
         timeout=15, check=False, capture_output=True,
     )
+    return int(proc.returncode or 0)
 
 
 def has_physical_controller() -> bool:
