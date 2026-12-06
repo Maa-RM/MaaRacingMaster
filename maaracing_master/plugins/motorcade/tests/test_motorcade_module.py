@@ -558,6 +558,7 @@ def test_single_business_group_and_success(log_env):
     assert [e["event_type"] for e in events] == ["group_start", "group_end"]
     assert events[0]["title"] == "[车队经营]"
     assert events[0]["kind"] == "session"
+    assert events[0]["fields"] == {"module_name": "车队经营"}
     assert events[-1]["outcome"] == "success"
     assert events[-1]["has_warning"] is False
     assert not _log_records(lg, "ERROR")
@@ -566,17 +567,33 @@ def test_single_business_group_and_success(log_env):
 
 
 def test_report_layers_on_business_card(log_env):
-    """任务开始与结束是 L2 汇报；中间收菜结果可按需降为 L3 细则。"""
+    """开始是细则，关掉自动购买时只汇报收菜与退场结果。"""
     ctx, _graphs, lg = log_env
     mod = m.MotorcadeModule(ctx)
     assert mod.start() is True
     logs = _log_records(lg)
-    assert logs[0]["fields"] == {"layer": "report", "report_status": "running"}
+    assert logs[0]["fields"] == {"layer": "detail"}
     assert "任务 车队经营 开始" in logs[0]["message"]
-    end = logs[-1]
-    assert end["fields"]["layer"] == "report"
-    assert end["fields"]["report_status"] in ("success", "warning")
-    assert "用时" in end["message"]
+    reports = [row for row in logs if row["fields"]["layer"] == "report"]
+    assert reports == [logs[-1]]
+    assert reports[0]["fields"]["report_status"] == "success"
+    assert "收菜完成，已回到大厅" in reports[0]["message"]
+
+
+def test_unexpected_return_to_hall_exception_closes_failed_group(log_env, monkeypatch):
+    ctx, _graphs, lg = log_env
+
+    def broken_return(*_args):
+        raise RuntimeError("退场异常")
+
+    monkeypatch.setattr(m, "return_to_hall", broken_return)
+    with pytest.raises(RuntimeError, match="退场异常"):
+        m.MotorcadeModule(ctx).start()
+
+    events = _group_events(lg)
+    assert [e["event_type"] for e in events] == ["group_start", "group_end"]
+    assert events[-1]["outcome"] == "failure"
+    assert all(r["fields"]["layer"] == "detail" for r in _log_records(lg))
 
 
 def test_shop_success_stays_in_the_same_group(log_env, monkeypatch):
@@ -590,7 +607,10 @@ def test_shop_success_stays_in_the_same_group(log_env, monkeypatch):
     events = _group_events(lg)
     assert [e["event_type"] for e in events] == ["group_start", "group_end"]
     assert events[-1]["outcome"] == "success"
-    assert any("已确认购买 2 笔" in r["message"] for r in _log_records(lg, "INFO"))
+    reports = [r for r in _log_records(lg) if r["fields"]["layer"] == "report"]
+    assert len(reports) == 1
+    assert "已确认购买 2 笔" in reports[0]["message"]
+    assert reports[0]["seq"] < events[-1]["seq"]
 
 
 def test_collection_stop_is_incomplete_without_error(log_env, monkeypatch):
@@ -666,6 +686,8 @@ def test_shop_leave_unconfirmed_is_warning(log_env, monkeypatch):
     assert len(end) == 1 and end[0]["outcome"] == "warning"
     warnings = [r["message"] for r in _log_records(lg, "WARNING")]
     assert any("退回大厅未确认" in msg and "1 笔" in msg for msg in warnings)
+    reports = [r for r in _log_records(lg) if r["fields"]["layer"] == "report"]
+    assert len(reports) == 1 and "退回大厅未确认" in reports[0]["message"]
 
 
 def test_shop_exception_degrades_to_warning(log_env, monkeypatch):

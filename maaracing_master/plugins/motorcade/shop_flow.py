@@ -101,11 +101,9 @@ class ShopBuyer:
         self._ctx = ctx
         self._params = params
         self._cfg = cfg
-        # 商店内部的逐笔、扫卡与重试默认是 L3 证据；只有显式 layer="report" 的
-        # 行才成为业务卡上的 L2 汇报。raw_log 保留原始回调供测试断言。
-        def _shop_log(msg: str, level: str = "INFO", *,
-                      layer: str = "detail", status: str | None = None) -> None:
-            log(msg, level, layer=layer, status=status)
+        # 商店内部保留过程证据，模块在购买和退场都结束后汇报结果。
+        def _shop_log(msg: str, level: str = "INFO") -> None:
+            log(msg, level, layer="detail", status=None)
 
         self._log = _shop_log
         self.raw_log = log
@@ -187,8 +185,7 @@ class ShopBuyer:
                 self._log("[商店] 商店就绪查询未取得结果，本次不进入商店", "WARNING")
                 return self._give_up("enter_failed")
             if ready is ProbeOutcome.HIT:
-                self._log("[商店] 已进入经营商店。", layer="report",
-                          status="running")
+                self._log("[商店] 已进入经营商店。")
                 self.last_outcome = "entered"
                 return True
             self._log(f"[商店] 进店第 {attempt + 1} 次未到位，重试", "WARNING")
@@ -254,13 +251,11 @@ class ShopBuyer:
                     continue
                 if before.uncertain:
                     self.last_outcome = "range_unconfirmed"
-                    self._log("[商店] 未确认扫全，退出商店。", "WARNING",
-                              layer="report", status="warning")
+                    self._log("[商店] 未确认扫全，退出商店。", "WARNING")
                 else:
                     self.last_outcome = "completed"
                     self.range_confirmed = True
-                    self._log("[商店] 无可买项。", layer="report",
-                              status="success")
+                    self._log("[商店] 无可买项。")
                 return
             rescanned = False
             item = before.candidates[0]

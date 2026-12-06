@@ -519,11 +519,10 @@ class InfiniteDriveModule(ActivityModule):
     # 落入「其他日志」。start 的 finally 只做兜底收组，正常轮尾已收时幂等空转。
 
     def _tlog(self, msg: str, level: str = "INFO", *,
-              layer: str = "report", status: str | None = None) -> None:
+              layer: str = "detail", status: str | None = None) -> None:
         """阶段日志：开组期间归当前组，无组时落普通日志（测试桩/前提判定）。
 
-        `layer=report` 是 L2 汇报行（缺省），`detail` 是挂最近汇报的 L3 细则；
-        `status` 是 L2 徽章（running/success/warning/error/incomplete），只由生产侧给。
+        `layer=report` 标记轮次结果，`detail` 标记过程和诊断。`status` 提供汇报状态。
         """
         fields: dict[str, str] = {"layer": layer}
         if status:
@@ -534,13 +533,16 @@ class InfiniteDriveModule(ActivityModule):
         else:
             logger.log(msg, level)
 
-    def _open_grp(self, title: str, kind: str) -> None:
+    def _open_grp(self, title: str, kind: str, *, round_no: int | None = None) -> None:
         """开业务组；上一组先按组内告警/错误自动收尾，并把组号同步给导航图。"""
         if getattr(logger, "group", None) is None:
             logger.log(title)   # 测试桩无 group()：保留 legacy 单行行为
             return
         self._end_grp()
-        self._log_grp = logger.group(title, kind=kind)
+        fields: dict[str, str | int] = {"module_name": self.NAME}
+        if round_no is not None:
+            fields["round_no"] = round_no
+        self._log_grp = logger.group(title, kind=kind, fields=fields)
         self._sync_log_group()
 
     def _end_grp(self, outcome: str | None = None) -> None:
@@ -814,7 +816,7 @@ class InfiniteDriveModule(ActivityModule):
             self._round_no = round_no
             self._round_stamp = time.strftime("%Y%m%d_%H%M%S")
             # 组边界即轮次边界：一轮一张卡，选卡与驾驶只写本轮阶段进度。
-            self._open_grp(f"[极速狂飙] 第 {round_no} 轮", "session")
+            self._open_grp(f"[极速狂飙] 第 {round_no} 轮", "session", round_no=round_no)
             round_started = time.monotonic()
             if round_no == 1:
                 rounds_text = ("不限轮数" if self._round_total <= 0
@@ -823,12 +825,13 @@ class InfiniteDriveModule(ActivityModule):
                     f"[极速狂飙] 任务 极速狂飙 第 {round_no} 轮 开始："
                     f"{rounds_text}，驾驶模式为「{_DRIVE_MODES[self._drive_mode]}」，"
                     f"录制{'开启' if self._record_mode else '关闭'}。",
-                    "INFO", status="running")
+                    "INFO")
             else:
                 self._tlog(f"[极速狂飙] 任务 极速狂飙 第 {round_no} 轮 开始。",
-                           "INFO", status="running")
+                           "INFO")
             # 异常路径的保守终态；正常轮尾改写为 success / warning。
             outcome = "failure"
+            settled = False
             self._round_win_unknown = False
             try:
                 while index < len(FLOW):
@@ -860,7 +863,7 @@ class InfiniteDriveModule(ActivityModule):
                             self._current_level = level
                             self._tlog(f"[无限驾驶] 第 {level} 关开始，"
                                        f"目标分 {self._target_score()}。",
-                                       "INFO", status="running")
+                                       "INFO")
                         else:
                             self._tlog(f"[无限驾驶] 准备页关卡 {level}（目标 {_TARGET_LEVEL} 关），"
                                        "转放弃归零", "INFO")
@@ -926,6 +929,7 @@ class InfiniteDriveModule(ActivityModule):
                                 # 终局结算（挑战失败 / 本轮关卡跑满）：结算按钮是「结束」，已回
                                 # 活动页且游戏自动归零进度——本轮到此为止，回关卡挑战开
                                 # 下一轮（break 走轮尾的常规收尾，轮数照常计入）。
+                                settled = True
                                 break
                     self._hall_reset = False
                     self._last_hall = None
@@ -935,21 +939,21 @@ class InfiniteDriveModule(ActivityModule):
                 index = LOOP_START_INDEX
                 # 结算到位但胜负面未解析：流程可继续，轮卡按 warning 收。
                 outcome = "warning" if self._round_win_unknown else "success"
+                if self._running and round_no == self._round_total:
+                    self._tlog(f"[极速狂飙] 已刷满设定的 {self._round_total} 轮，本次运行完成。")
             finally:
                 # 每个已起的轮卡都在这里收口一次；start 的 finally 只兜底。
-                elapsed = max(0, int(round(time.monotonic() - round_started)))
-                tail = {
-                    "success": ("结束", "success"),
-                    "warning": ("结束，有未确认项", "warning"),
-                    "failure": ("失败", "error"),
-                    "incomplete": ("已停止", "incomplete"),
-                }.get(outcome, ("结束", "error"))
-                self._tlog(f"[极速狂飙] 第 {round_no} 轮{tail[0]}，"
-                           f"用时 {elapsed} 秒。", status=tail[1])
+                if not settled:
+                    elapsed = max(0, int(round(time.monotonic() - round_started)))
+                    tail = {
+                        "success": ("结束", "success"),
+                        "warning": ("结束，有未确认项", "warning"),
+                        "failure": ("失败", "error"),
+                        "incomplete": ("已停止", "incomplete"),
+                    }[outcome]
+                    self._tlog(f"[极速狂飙] 第 {round_no} 轮{tail[0]}，"
+                               f"用时 {elapsed} 秒。", layer="report", status=tail[1])
                 self._end_grp(outcome)
-        if self._running and self._round_total > 0:
-            self._tlog(f"[极速狂飙] 已刷满设定的 {self._round_total} 轮，本次运行完成。",
-                       "INFO", layer="detail")
         return True
 
     def _alive(self) -> bool:
@@ -1080,8 +1084,7 @@ class InfiniteDriveModule(ActivityModule):
         assert self._graph is not None
         assert self.ctx is not None
         phase_label = "第一阶段" if phase == "card1" else "第二阶段"
-        self._tlog(f"[无限驾驶] 正在选卡（{phase_label}）。", "INFO",
-                   status="running")
+        self._tlog(f"[无限驾驶] 正在选卡（{phase_label}）。", "INFO")
         max_picks = 1 if phase == "card1" else flow_data.CARD2_MAX_PICKS
         for _ in range(max_picks + PICK_RESEND_BUDGET):
             if not self._running:
@@ -1382,15 +1385,15 @@ class InfiniteDriveModule(ActivityModule):
         if (rec.get("cleared") is True and isinstance(level, int)
                 and isinstance(total, int) and level >= total):
             self._tlog(f"[无限驾驶] {where}挑战成功，本轮关卡已跑满；点「结束」回活动页，"
-                       "进度已归零。", "INFO", status="success")
+                       "进度已归零。", "INFO", layer="report", status="success")
         elif rec.get("cleared") is False:
             self._tlog(f"[无限驾驶] {where}挑战失败；点「结束」回活动页，进度已归零。",
-                       "WARNING", status="success")
+                       "WARNING", layer="report", status="success")
         else:
             # 结算页在位但胜负面读不出：流程仍可继续，轮卡按 warning 收。
             self._round_win_unknown = True
             self._tlog(f"[无限驾驶] {where}终局（胜负面未解析）；已回活动页，进度已归零。",
-                       "WARNING", status="warning")
+                       "WARNING", layer="report", status="warning")
         self._current_level = 0
         return True
 
@@ -1535,8 +1538,7 @@ class InfiniteDriveModule(ActivityModule):
         assert self.ctx is not None
         label = "录制采集" if self._record_mode else _DRIVE_MODES[self._drive_mode]
         phase_label = "第一阶段" if phase == "p1" else "第二阶段"
-        self._tlog(f"[无限驾驶] 正在驾驶（{phase_label}，{label}）。", "INFO",
-                   status="running")
+        self._tlog(f"[无限驾驶] 正在驾驶（{phase_label}，{label}）。", "INFO")
         end_node = _DRIVE_END[phase]
         deadline = time.monotonic() + _DRIVE_DURATION[phase] + flow_data.DRIVE_END_MARGIN_S
         driver = self._lane_drive

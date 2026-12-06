@@ -13,7 +13,10 @@
 """
 from types import SimpleNamespace
 
+import pytest
+
 from maaracing_master.core.logger import Logger
+from maaracing_master.core.nav_graph import ProbeOutcome
 from maaracing_master.plugins.infinite_drive import module as imod
 
 
@@ -52,12 +55,15 @@ class _AllOkGraph:
         return True
 
     def probe(self, *_args, **_kwargs):
-        from maaracing_master.core.nav_graph import ProbeOutcome
-
         return ProbeOutcome.MISS
 
     def set_log_group(self, _gid) -> None:
         pass
+
+
+class _ModeGraph(_AllOkGraph):
+    def probe(self, node, **_kwargs):
+        return ProbeOutcome.HIT if node == imod._MODE_ANCHOR else ProbeOutcome.MISS
 
 
 def _flow_module(monkeypatch, *, round_total: int = 1):
@@ -264,6 +270,10 @@ def test_each_round_group_closes_once(tmp_path, monkeypatch):
     recs = _recs(lg)
     starts = [r for r in recs if r["event_type"] == "group_start"]
     assert [r["title"] for r in starts] == ["[极速狂飙] 第 1 轮", "[极速狂飙] 第 2 轮"]
+    assert [r["fields"] for r in starts] == [
+        {"module_name": "极速狂飙", "round_no": 1},
+        {"module_name": "极速狂飙", "round_no": 2},
+    ]
     assert [r["outcome"] for r in _round_ends(lg)] == ["success", "success"]
     assert lg._groups == {}
     _assert_all_paired(recs)
@@ -271,7 +281,7 @@ def test_each_round_group_closes_once(tmp_path, monkeypatch):
     first_logs = [r for r in recs
                   if r["event_type"] == "log" and r["group_id"] == starts[0]["group_id"]]
     first = first_logs[0]
-    assert first["fields"] == {"layer": "report", "report_status": "running"}
+    assert first["fields"] == {"layer": "detail"}
     assert "任务 极速狂飙 第 1 轮 开始" in first["message"]
     last = first_logs[-1]
     assert last["fields"]["layer"] == "report"
@@ -324,8 +334,7 @@ def test_pick_cards_logs_progress_in_round_group(tmp_path, monkeypatch):
     _assert_all_paired(recs)
     body = [r for r in recs if r["event_type"] == "log" and r["group_id"] == gid]
     assert any("正在选卡（第一阶段）" in r["message"] for r in body), body
-    assert body[0]["fields"] == {"layer": "report",
-                                 "report_status": "running"}
+    assert body[0]["fields"] == {"layer": "detail"}
 
 
 def test_pick_cards_failure_marks_detail(tmp_path, monkeypatch):
@@ -365,27 +374,30 @@ def test_drive_logs_progress_in_round_group(tmp_path, monkeypatch):
     _assert_all_paired(recs)
     body = [r for r in recs if r["event_type"] == "log" and r["group_id"] == gid]
     assert any("正在驾驶（第一阶段" in r["message"] for r in body), body
-    assert body[0]["fields"] == {"layer": "report",
-                                 "report_status": "running"}
+    assert body[0]["fields"] == {"layer": "detail"}
 
 
 # ---------- 轮尾显式终态 ----------
 
-def test_round_terminal_success_even_when_challenge_failed(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("cleared", "level", "result"), [
+    (True, 5, "挑战成功"),
+    (False, 1, "挑战失败"),
+])
+def test_round_terminal_success_for_confirmed_settlement(tmp_path, monkeypatch, cleared, level, result):
     """胜负已确认且执行正常：挑战失败也只记正文，轮卡仍 success。"""
     lg = Logger(tmp_path)
     monkeypatch.setattr(imod, "logger", lg)
     m = _flow_module(monkeypatch, round_total=1)
 
-    def _settle():
-        m._tlog("[无限驾驶] 第 1/5 关挑战失败；点「结束」回活动页，进度已归零",
-                "WARNING")
-        return True
-
-    monkeypatch.setattr(m, "_settle_ends_run", _settle)
+    m._graph = _ModeGraph()
+    m.last_settlement = {"record": {"level": level, "level_total": 5, "cleared": cleared}}
     assert m._run_flow(0) is True
     end = _round_ends(lg)[0]
-    assert end["outcome"] == "success" and end["has_warning"] is True
+    assert end["outcome"] == "success" and end["has_warning"] is not cleared
+    reports = [r for r in _recs(lg) if r["event_type"] == "log"
+               and r["group_id"] == end["group_id"] and r["fields"]["layer"] == "report"]
+    assert len(reports) == 1 and result in reports[0]["message"]
+    assert reports[0]["seq"] < end["seq"]
 
 
 def test_round_terminal_warning_when_settlement_unconfirmed(tmp_path, monkeypatch):
@@ -394,20 +406,16 @@ def test_round_terminal_warning_when_settlement_unconfirmed(tmp_path, monkeypatc
     monkeypatch.setattr(imod, "logger", lg)
     m = _flow_module(monkeypatch, round_total=1)
 
-    class _ModeGraph(_AllOkGraph):
-        def probe(self, node, **_kwargs):
-            from maaracing_master.core.nav_graph import ProbeOutcome
-
-            return (ProbeOutcome.HIT if node == imod._MODE_ANCHOR
-                    else ProbeOutcome.MISS)
-
     m._graph = _ModeGraph()
     m.last_settlement = {}
     assert m._run_flow(0) is True
     recs = _recs(lg)
     end = _round_ends(lg)[0]
     assert end["outcome"] == "warning" and end["has_warning"] is True
-    assert any("胜负面未解析" in r["message"] for r in recs if r["event_type"] == "log")
+    reports = [r for r in recs if r["event_type"] == "log"
+               and r["group_id"] == end["group_id"] and r["fields"]["layer"] == "report"]
+    assert len(reports) == 1 and "胜负面未解析" in reports[0]["message"]
+    assert reports[0]["seq"] < end["seq"]
     _assert_all_paired(recs)
 
 

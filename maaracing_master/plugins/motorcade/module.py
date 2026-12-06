@@ -11,8 +11,6 @@
 
 from __future__ import annotations
 
-import time
-
 from maaracing_master.core.base import ActivityContext, ActivityModule
 from maaracing_master.core.builtin_steps import STARTUP_IMAGE_DIR, STARTUP_PIPELINE
 from maaracing_master.core.hall_return import return_to_hall
@@ -159,8 +157,7 @@ class MotorcadeModule(ActivityModule):
               layer: str = "report", status: str | None = None) -> None:
         """阶段日志：开组期间归当前组，无组时落普通日志（测试桩/前提判定）。
 
-        `layer=report` 是 L2 汇报行（缺省），`detail` 是挂最近汇报的 L3 细则；
-        `status` 是 L2 徽章（running/success/warning/error/incomplete），只由生产侧给。
+        `layer=report` 标记阶段结果，`detail` 标记过程和诊断。`status` 提供汇报状态。
         """
         fields: dict[str, str] = {"layer": layer}
         if status:
@@ -177,7 +174,7 @@ class MotorcadeModule(ActivityModule):
             logger.log(title)   # 测试桩无 group()：保留 legacy 单行行为
             return
         self._end_grp()
-        self._log_grp = logger.group(title, kind=kind)
+        self._log_grp = logger.group(title, kind=kind, fields={"module_name": self.NAME})
         self._sync_log_group()
 
     def _end_grp(self, outcome: str | None = None) -> None:
@@ -217,13 +214,12 @@ class MotorcadeModule(ActivityModule):
         if start_from is not None:
             # 本模块没有阶段，任何起点都不是合法断点（GUI 也不提供选择，直调才可能传进来）
             raise ValueError(f"[{type(self).ID}] 无细分阶段，不接受断点起点「{start_from}」")
-        started = time.monotonic()
         self._open_grp("[车队经营]", "session")
         if self._auto_buy_parts:
             start_msg = f"任务 车队经营 开始：收菜，并按「{_SCOPE_LABELS[self._buy_scope]}」范围购买配件。"
         else:
             start_msg = "任务 车队经营 开始：收菜，不购买配件。"
-        self._tlog(f"[车队经营] {start_msg}", status="running")
+        self._tlog(f"[车队经营] {start_msg}", layer="detail")
         ok = False
         # 未走到任何已知出口（跑图异常）时按 failure 收尾，不让业务卡悬空。
         outcome = "failure"
@@ -249,7 +245,7 @@ class MotorcadeModule(ActivityModule):
                 # 出口没认到、图按老路经「点返回」退回了大厅：任务走完了，按完成
                 # 处理，但如实记降级——这一步没停在预期位置，商店段会走大厅入口。
                 self._tlog("[车队经营] 地图出口未认到，已按原路退回大厅。", "WARNING",
-                           status="warning")
+                           layer="detail")
                 ok = True
                 at_map = False
             if not ok:
@@ -285,19 +281,15 @@ class MotorcadeModule(ActivityModule):
                            layer="detail")
             else:
                 self._tlog("[车队经营] 收菜完成，已退回大厅。",
-                           status="success")
+                           layer="detail" if self._auto_buy_parts else "report",
+                           status=None if self._auto_buy_parts else "success")
             if self._auto_buy_parts:
                 ok, outcome = self._run_shop_phase(graph)
             return ok
+        except BaseException:
+            outcome = "failure"
+            raise
         finally:
-            elapsed = max(0, int(round(time.monotonic() - started)))
-            tail = {
-                "incomplete": ("任务已停止", "incomplete"),
-                "failure": ("任务失败", "error"),
-                "warning": ("任务完成，有未确认项", "warning"),
-                "success": ("任务完成", "success"),
-            }.get(outcome, ("任务结束", "error"))
-            self._tlog(f"[车队经营] {tail[0]}，用时 {elapsed} 秒。", status=tail[1])
             self._end_grp(outcome)
 
     def _running(self) -> bool:
@@ -312,7 +304,7 @@ class MotorcadeModule(ActivityModule):
         """
         ctx = self.ctx
         assert ctx is not None, "离线模式（ctx=None）不可调用商店段"
-        self._tlog("[车队经营] 收菜完成，正在购买配件。", status="success")
+        self._tlog("[车队经营] 收菜完成，正在购买配件。", layer="detail")
         try:
             params = load_scan_params()
             buyer = shop_flow.ShopBuyer(

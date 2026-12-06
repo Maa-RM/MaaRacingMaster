@@ -196,8 +196,8 @@ def test_insufficient_money_closes_dialog_and_keeps_trying(env):
     assert shop_flow.NODE_CLOSE in graph.runs
 
 
-def test_shop_logs_mark_report_and_detail(env):
-    """进店与范围结论是 L2 汇报；扫卡与重试是 L3 细则。"""
+def test_shop_logs_are_details_until_module_reports_outcome(env):
+    """进店与扫卡均保留原始诊断，由模块在退场后汇报最终结果。"""
     scans, _ = env
     scans.extend([_selection(remaining=7)])
     graph = _Graph(hits=_ENTERED)
@@ -205,9 +205,8 @@ def test_shop_logs_mark_report_and_detail(env):
     assert buyer.run() is True
     calls = buyer.raw_log.call_args_list
     assert any(c.args[:2] == ("[商店] 已进入经营商店。", "INFO")
-               and c.kwargs.get("layer") == "report"
-               and c.kwargs.get("status") == "running" for c in calls)
-    assert any(c.kwargs.get("layer") == "detail" for c in calls)
+               for c in calls)
+    assert all(c.kwargs == {"layer": "detail", "status": None} for c in calls)
 
 
 def test_unclear_outcome_stops_buying(env):
