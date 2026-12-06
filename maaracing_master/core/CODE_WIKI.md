@@ -184,7 +184,7 @@
 
 - **事件三型**：`log` / `group_start` / `group_end`；record 字段含 `schema_version, seq, event_type, group_id, session_id, ts, channel, level, kind, title, message, fields, outcome, has_warning, has_error, duration_ms`。
 - **kind**：机器枚举（`session` / `phase` / `loop` / `step` / `lifecycle`）。`lifecycle` 是宿主生命周期家务组（运行启动/收尾）：前端不建卡，组内行走「其他日志」门槛（ADR-0032）。
-- **progress 字段**：插件随组内 log 事件带 `fields={"progress": "<汇报句>"}`，前端只把它渲染到卡头第二行（折叠态可见），不拼进正文、不二次加工；值是完整短句，随状态变化更新，不按帧刷。
+- **显示层级字段**：插件随组内 log 事件带 `fields={"layer": "report"|"detail", "report_status": "running|success|warning|error|incomplete"}`。`report`（缺省）是 L2 汇报行，按时间追加、不改写；`detail` 是归属最近一条 L2 的 L3 细则，默认折叠。L2 徽章只读 `report_status`，前端不按级别或文本推导；旧记录无字段时按 L2 兼容、不挂徽章。
 - **API**：`logger.group(title, kind, channel)` → `GroupHandle`（`.log()` / `.end(outcome=None)` / `with` 糖）；`log(msg, level, channel, *, group_id=, fields=)` 返回 seq。`end` **首调定终态、重复调幂等**（墓碑 + `double_end` 计数）；野 `group_id` 降级为无组 + 计数。跨线程传**捕获的 group_id**（句柄不跨线程传递，方案 A 裁定）。
 - **状态模型**：开组即 `running`；`end` 缺省按组内 ERROR/WARNING **自动推导** failure/warning/success；显式 success 可与 has_warning 并存（WARNING=可恢复降级约定）；`Logger.close()`（sidecar 唯一收尾路径）把开着的组补 `incomplete`，只执行一次。
 - **双投影**：文件=全事件流，组以 GH 风格 `::group:: 标题` / `::endgroup:: outcome` 标记（`%`→`%25`、`:`→`%3A`、换行→`%0A`）；GUI 文本行=仅 `log` 事件（`fetch_logs` 过渡期同返 `lines` 与 `events`，含 `next_seq/truncated/gap/schema_version/session_id`）。

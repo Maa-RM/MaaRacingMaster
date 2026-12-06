@@ -897,15 +897,27 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; position: 
 }
 .log-section--expandable .log-section-head { cursor: pointer; }
 .log-section--expandable .log-section-head:hover { background: var(--maarm-border-light); }
-/* 卡头第二行：生产侧进度句（fields.progress）。折叠态可见，展开态仍留在卡头上方；
-   空内容不占位，避免无进度的卡多出一条空白。 */
-.log-section-progress {
-  padding: 0 8px 4px;
-  color: var(--maarm-foreground-secondary);
-  font-size: 12px; line-height: 18px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+/* L1 卡片容器：无组头，只做模块分隔；第一行就是 L2 汇报。 */
+.log-section--group { padding: 2px 8px; }
+/* L2 状态汇报行：徽章 + 一句汇报 + 细则条数 + 时间；只追加，不改写。 */
+.log-report {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 8px; margin: 2px -4px;
+  border-radius: var(--maarm-radius-sm);
+  user-select: none;
+  transition: background var(--maarm-duration-fast) ease;
 }
-.log-section-progress:empty { display: none; }
+.log-report--expandable { cursor: pointer; }
+.log-report--expandable:hover { background: var(--maarm-border-light); }
+.log-report .log-report-msg { font-weight: 600; color: var(--maarm-foreground); }
+/* L3 细则：默认折叠，只跟随自己那条 L2 展开。 */
+.log-report-detail {
+  height: 0; overflow: hidden;
+  interpolate-size: allow-keywords;
+  transition: height var(--maarm-duration-base) cubic-bezier(0.22, 1, 0.36, 1);
+}
+.log-report--open + .log-report-detail { height: auto; }
+.log-report-detail .log-line { padding-left: 24px; }
 .log-section-meta { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
 .log-section-meta .log-time { color: var(--maarm-foreground-muted); flex-shrink: 0; }
 .log-count {

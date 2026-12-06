@@ -33,17 +33,7 @@
     warn: ['log-status--warn', '警告'],  err: ['log-status--err', '失败'],
     part: ['log-status--part', '未完成'],
   };
-  function setPill(sec, key) {
-    let pill = sec.querySelector('.log-status');
-    if (!pill) {
-      pill = document.createElement('span');
-      sec.querySelector('.log-section-head').prepend(pill);
-    }
-    pill.className = 'log-status ' + STATUS[key][0];
-    pill.textContent = STATUS[key][1];
-  }
-
-  const _openGroups = new Map(); // group_id → { sec }
+  const _openGroups = new Map(); // group_id → { sec, report }
 
   // ---------- 复制/导出事实源（契约 §8 第 10 步）：渲染过的记录原样留存 ----------
   // 显示文本由记录拼装（含 seq/ts/group_id，fields 逐行 `key: value`），与文件日志
@@ -226,16 +216,68 @@
     _syncTopBtn();
   }
 
-  // ---------- 结构化管线：组事件开合卡，组内行进卡体，无组行收进容器卡 ----------
+  // ---------- 结构化管线：L1 卡片容器 / L2 汇报行 / L3 细则 ----------
+  // 显示字段只参与渲染，不重复拼进正文。
+  const HIDDEN_FIELDS = new Set(['layer', 'report_status', 'progress']);
+  const REPORT_STATUS = {
+    running: ['run', '进行中'], success: ['ok', '成功'],
+    warning: ['warn', '警告'], error: ['err', '失败'],
+    incomplete: ['part', '未完成'],
+  };
   function _fieldsSuffix(fields) {
     if (!fields) return '';
-    // progress 只上卡头第二行，不重复拼进正文。
-    return Object.keys(fields).filter((k) => k !== 'progress')
+    return Object.keys(fields).filter((k) => !HIDDEN_FIELDS.has(k))
       .map((k) => ' · ' + k + ': ' + fields[k]).join('');
   }
-  function _setProgress(sec, text) {
-    const el = sec && sec.querySelector('.log-section-progress');
-    if (el && text) el.textContent = text;
+  // L1：只做模块分隔，不渲染组标题、不折叠。
+  function _makeGroupShell(kind) {
+    const sec = document.createElement('div');
+    sec.className = 'log-section log-section--' + kind + ' log-section--group';
+    $('log-area').appendChild(sec);
+    return sec;
+  }
+  // L2：状态汇报行 + 它自己的 L3 容器。文本与状态一旦落 DOM 不再改写。
+  function _makeReport(sec, rec) {
+    const line = document.createElement('div');
+    line.className = 'log-line log-report';
+    const status = rec.fields && rec.fields.report_status;
+    if (status && REPORT_STATUS[status]) {
+      const pill = document.createElement('span');
+      pill.className = 'log-status ' + REPORT_STATUS[status][0];
+      pill.textContent = REPORT_STATUS[status][1];
+      line.appendChild(pill);
+    }
+    const msg = document.createElement('span');
+    msg.className = 'log-msg log-report-msg';
+    msg.textContent = rec.message || '';
+    line.appendChild(msg);
+    const meta = document.createElement('span');
+    meta.className = 'log-section-meta';
+    const count = document.createElement('span');
+    count.className = 'log-count';
+    count.textContent = '0';
+    const time = document.createElement('span');
+    time.className = 'log-time';
+    time.textContent = rec.ts || '';
+    meta.appendChild(count);
+    meta.appendChild(time);
+    line.appendChild(meta);
+
+    const detail = document.createElement('div');
+    detail.className = 'log-report-detail';
+    line.addEventListener('click', () => {
+      if (!line.classList.contains('log-report--expandable')) return;
+      line.classList.toggle('log-report--open');
+      _syncTopBtn();
+    });
+    sec.appendChild(line);
+    sec.appendChild(detail);
+    return { line, detail, count };
+  }
+  function _addDetail(report, rowEl) {
+    report.detail.appendChild(rowEl);
+    report.count.textContent = String(Number(report.count.textContent || 0) + 1);
+    report.line.classList.add('log-report--expandable');
   }
   function renderEvents(events, truncated) {
     const area = $('log-area');
@@ -256,43 +298,25 @@
         }
         const kind = (rec.kind === 'phase' || rec.kind === 'session' || rec.kind === 'loop')
           ? rec.kind : 'session';
-        const title = rec.title || '';
-        const sec = _makeSection(kind, rec.ts, title,
-                                 '[' + rec.ts + '] [INFO] ' + title, 'run');
-        _openGroups.set(rec.group_id, { sec });
-        _bareDrop(); // 组卡在场即断开散行序列，后续散行另起容器
+        const sec = _makeGroupShell(kind);
+        _openGroups.set(rec.group_id, { sec, report: null });
+        _bareDrop(); // L1 卡片在场即断开散行序列，后续散行另起容器
         return;
       }
       if (rec.event_type === 'group_end') {
-        const g = _openGroups.get(rec.group_id);
-        if (!g) return; // 无头组的 end 先到（start 被环形冲出）：正文行会建匿名卡，这里静默
+        // L1 只收边界：组标题与组 outcome 不再改写面板内容。
         _openGroups.delete(rec.group_id);
-        if (!g.sec) return; // lifecycle 组不挂徽章
-        const pill = { success: 'ok', warning: 'warn', failure: 'err',
-                       incomplete: 'part' }[rec.outcome] || 'ok';
-        setPill(g.sec, pill);
-        // 叙事视图（ADR-0025）：只有真异常（failure）自动展开——警告与未完成
-        // 由卡头徽章承载信号（手动停止的原因用户自己刚按下），展开是留给异常
-        // 的信号，多数情况保持折叠。由 outcome 驱动，前端不读正文内容；空身卡
-        // 不展开，与「可点性=内容存在」同口径（没有可看的东西就不给展开态）。
-        if (rec.outcome === 'failure' && g.sec.classList.contains('log-section--expandable')) {
-          g.sec.classList.add('log-section--open');
-          _syncTopBtn();
-        }
         return;
       }
       // log 事件
       let g = rec.group_id ? _openGroups.get(rec.group_id) : null;
       if (rec.group_id && !g) {
-        // 无头组：组开事件已被环形缓冲冲出——建匿名卡收正文，不丢行
-        g = { sec: _makeSection('session', rec.ts, '…（更早的组头已截断）', '', null) };
+        // 无头组：组开事件已被环形缓冲冲出——建 L1 容器收正文，不丢行
+        g = { sec: _makeGroupShell('session'), report: null };
         _openGroups.set(rec.group_id, g);
         _bareDrop();
       }
       const lvl = levelClassMap[rec.level] ? rec.level : 'INFO';
-      if (g && g.sec && rec.fields && rec.fields.progress) {
-        _setProgress(g.sec, rec.fields.progress);
-      }
       const suffix = _fieldsSuffix(rec.fields);
       const rawText = '[' + rec.ts + '] [' + rec.level + '] ' + (rec.message || '') + suffix;
       if (!g || !g.sec) {
@@ -300,7 +324,12 @@
         _bareAdd(rec.ts, lvl, _makeRow(lvl, (rec.message || '') + suffix, rawText));
         return;
       }
-      addRow(g.sec, _makeRow(lvl, (rec.message || '') + suffix, rawText));
+      if (rec.fields && rec.fields.layer === 'detail' && g.report) {
+        _addDetail(g.report, _makeRow(lvl, (rec.message || '') + suffix, rawText));
+        return;
+      }
+      // L2：缺省行与显式 report 都建汇报行；第一条即 detail 时降级为 L2，不丢行。
+      g.report = _makeReport(g.sec, rec);
     });
     fitTitles();
     if (followBottom) area.scrollTop = area.scrollHeight;

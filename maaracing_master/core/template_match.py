@@ -279,9 +279,10 @@ def _note_scale(name: str, scale: float | None) -> None:
     if key in _SCALE_NOTED:
         return
     _SCALE_NOTED.add(key)
+    # 采集纪律的提醒只进文件：面板是玩家叙事，不承载模板重裁这类开发告警。
     logger.log(
         f"模板「{name}」在 {scale:g} 档命中（多尺度把非 1:1 的模板兜住了）——"
-        f"按采集纪律应重裁成 720p 1:1，尺度档只当兜底", "WARNING")
+        f"按采集纪律应重裁成 720p 1:1，尺度档只当兜底", "DEBUG")
 
 
 def color_assert_ok(frame: np.ndarray, box: Box, sub_rect_norm: list[float],
