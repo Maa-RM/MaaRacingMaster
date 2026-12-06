@@ -326,11 +326,21 @@
     meta.appendChild(time);
     head.appendChild(msg);
     head.appendChild(meta);
+    // 阶段块头就是本阶段孤儿细则的折叠开关：L2 展开即露出 L3，不另起一行「细则」。
+    const detail = document.createElement('div');
+    detail.className = 'log-report-detail';
     const body = document.createElement('div');
     body.className = 'log-stage-body';
     sec.appendChild(head);
+    sec.appendChild(detail);
     sec.appendChild(body);
-    return { kind: 'stage', sec, body, reports: [], zone: null };
+    const zone = { line: head, detail, meta, count: 0 };
+    head.addEventListener('click', () => {
+      if (!zone.count) return;
+      head.classList.toggle('log-report--open');
+      _syncTopBtn();
+    });
+    return { kind: 'stage', sec, body, reports: [], zone };
   }
 
   // 正文落卡的那一刻 L1 卡头才获得可点承诺（--expandable），空卡不给；L2 阶段块不折叠。
@@ -384,14 +394,15 @@
     if (level === 'ERROR') host.line.classList.add('log-report--open');
   }
 
-  // 块内「细则」折叠区：还没有汇报可挂的细则落这里（实时建、默认折叠、之后不搬动）。
+  // 孤儿细则的落点：L2 阶段块直接挂在块头下（块头即折叠开关，计数胶囊在时间左侧）；
+  // L1 任务卡建一行「过程记录」折叠区（实时建、默认折叠、之后不搬动）。
   function _groupZone(g) {
     if (g.zone) return g.zone;
     const line = document.createElement('div');
-    line.className = 'log-line log-report';
+    line.className = 'log-line log-report log-zone';
     const msg = document.createElement('span');
     msg.className = 'log-msg log-report-msg';
-    msg.textContent = '细则';
+    msg.textContent = '过程记录';
     const meta = document.createElement('span');
     meta.className = 'log-report-meta';
     const chip = document.createElement('span');

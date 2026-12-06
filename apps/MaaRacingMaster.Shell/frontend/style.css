@@ -903,7 +903,8 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; position: 
 .log-section--group .log-section-head { margin: 0 -8px; }
 .log-section--group .log-section-head .log-msg { flex: 0 1 auto; }
 /* L2 阶段块：嵌在 L1 卡体内，左侧竖线标出「任务里的一个阶段」。头 = 开始句 + 开组时间
-   （不回写终态与用时）；正文 = 阶段成果汇报 + 细则折叠区。
+   （不回写终态与用时），同时是本阶段细则的折叠开关（L2 展开即露出 L3，计数胶囊在时间左侧）；
+   正文 = 阶段成果汇报。
    头同时挂 .log-line：选择器带 .log-line 提权，否则后声明的同级规则会顶掉内衬与对齐。 */
 .log-stage {
   border-left: 2px solid var(--maarm-border-light);
@@ -914,29 +915,35 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; position: 
   display: flex; align-items: baseline; gap: 8px;
   padding: 6px 0 4px; font-size: 12px;
   color: var(--maarm-foreground-secondary);
+  border-radius: var(--maarm-radius-sm);
 }
 .log-stage-head .log-msg { flex: 0 1 auto; font-weight: 600; color: var(--maarm-foreground); }
 .log-stage-meta { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
 .log-stage-meta .log-time { font-size: 11px; color: var(--maarm-foreground-dim); }
-.log-stage-body > :first-child { border-top: none; }
 /* L2 汇报行：一句汇报 + 细则条数 + 时间；只追加，不改写，不挂行内徽章（状态由卡头状态位
-   与行文字色承载）。
+   与行文字色承载）。卡内不画行间分隔线——层级由字号与色承载，横线只会把正文切成碎片。
    选择器带 .log-line 提权：汇报行同时挂 .log-line，而 .log-line 的后声明同级规则会
    顶掉这里的内衬与基线对齐（正文左缘比卡头缩进 10px、上下只剩 2px）。 */
 .log-line.log-report {
   display: flex; align-items: baseline; gap: 8px;
-  padding: 7px 0; font-size: 13px; line-height: 1.5;
+  padding: 6px 0; font-size: 13px; line-height: 1.5;
   user-select: none;
   transition: background var(--maarm-duration-fast) ease;
 }
-.log-section--group .log-report { border-top: 1px solid var(--maarm-border-light); }
-.log-section--group .log-section-body > :first-child { border-top: none; }
 .log-report--expandable { cursor: pointer; }
 .log-report--expandable:hover { background: var(--maarm-surface-hover); }
 .log-report .log-report-msg { color: var(--maarm-foreground); }
 .log-report-meta { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
 .log-report-meta .log-time { font-size: 11px; color: var(--maarm-foreground-dim); flex-shrink: 0; }
-/* L3 细则：默认折叠，只跟随自己那条汇报（或块内「细则」区）展开；展开时用左侧竖线标出
+/* L1 卡内的「过程记录」：还没有汇报可挂的细则落这里。整行降级——12px、muted、胶囊紧跟
+   标签（不甩到最右），不与汇报行抢视觉层级；展开后细则用左侧竖线标出归属。 */
+.log-line.log-zone {
+  padding: 4px 0; font-size: 12px;
+  color: var(--maarm-foreground-muted);
+}
+.log-zone .log-report-msg { flex: 0 1 auto; color: var(--maarm-foreground-muted); font-weight: 400; }
+.log-zone .log-report-meta { margin-left: 6px; }
+/* L3 细则：默认折叠，只跟随自己那条汇报（或块头 /「过程记录」区）展开；展开时用左侧竖线标出
    归属。只有错误行自动展开，其余一律折叠。 */
 .log-report-detail {
   height: 0; overflow: hidden;
