@@ -619,10 +619,10 @@ class InfiniteDriveModule(ActivityModule):
     def start(self, start_from: str | None = None) -> bool:
         assert self.ctx is not None, "离线模式（ctx=None）不可调用 start()"
         if not self.ctx.connect():
-            logger.log("[无限驾驶] 窗口连接失败，模块终止", "ERROR")
+            logger.log("[极速狂飙] 窗口连接失败，模块终止", "ERROR")
             return False
         if not self.ctx.check_window_aspect():
-            logger.log("[无限驾驶] 游戏窗口不是 16:9（模板与 ROI 按 720p 设计），模块终止", "ERROR")
+            logger.log("[极速狂飙] 游戏窗口不是 16:9（模板与 ROI 按 720p 设计），模块终止", "ERROR")
             return False
         self._running = True
         # 启动决策同样过档位判据：绕过 set_module_config 写进来的录制态不生效。
@@ -642,7 +642,7 @@ class InfiniteDriveModule(ActivityModule):
             graph.add_plugin(STARTUP_PIPELINE, STARTUP_IMAGE_DIR)
             self._graph = graph
             if not graph.load():
-                self._tlog("[无限驾驶] 导航图加载失败，模块终止", "ERROR")
+                self._tlog("[极速狂飙] 资源加载失败，模块终止", "ERROR")
                 self._graph = None
                 return False
             index = 0
@@ -657,7 +657,7 @@ class InfiniteDriveModule(ActivityModule):
                     self._lane_drive = LaneDrive()
                     self._lane_drive.start()
                 except Exception as exc:  # noqa: BLE001 —— 模型缺失或会话启动失败
-                    self._tlog(f"[无限驾驶] 自动驾驶启动失败，请检查模型包：{exc}", "ERROR")
+                    self._tlog(f"[极速狂飙] 自动驾驶启动失败，请检查模型包：{exc}", "ERROR")
                     return False
             ok = self._run_flow(index)
         finally:
@@ -706,7 +706,7 @@ class InfiniteDriveModule(ActivityModule):
             session = make_session_dir(root, tag=_RECORD_TAG, stamp=stamp)
             picked = fresh_session_dir(root, session.name)
             if picked != session:
-                logger.log(f"[无限驾驶] 会话目录 {session.name} 已存在，改写到 {picked.name}",
+                logger.log(f"[极速狂飙] 会话目录 {session.name} 已存在，改写到 {picked.name}",
                            "WARNING")
             rec = DriveRecorder(picked, source=SOURCE_CONTROL)
             rec.start()
@@ -717,12 +717,12 @@ class InfiniteDriveModule(ActivityModule):
                 name="infinite_drive-rec-capture", daemon=True)
             self._record_thread.start()
             self._recorder = rec
-            logger.log(f"[无限驾驶] 全程录制开启 → {picked}", "INFO")
+            logger.log(f"[极速狂飙] 全程录制开启 → {picked}", "INFO")
         except Exception as exc:  # noqa: BLE001 —— 录制失败不阻断流程
             self._recorder = None
             self._record_thread = None
             self._record_stop = None
-            logger.log(f"[无限驾驶] 录制器启动失败（本轮不录制）: {exc!r}", "WARNING")
+            logger.log(f"[极速狂飙] 录制器启动失败（本轮不录制）: {exc!r}", "WARNING")
 
     def _record_sampler(self, rec: DriveRecorder, stop: threading.Event) -> None:
         """全程取帧线程：与流程线程同源 ``frame_with_age``（只读 WGC 中心缓存），
@@ -786,7 +786,7 @@ class InfiniteDriveModule(ActivityModule):
             return DebugPairWriter(behavior / f"{stamp}_p{phase_no}",
                                    phase=phase_no, round_no=self._round_no)
         except Exception as exc:  # noqa: BLE001 —— 取证是旁路，不阻断驾驶
-            self._tlog(f"[无限驾驶] 调试图落盘器启动失败（本轮不存图）: {exc!r}",
+            self._tlog(f"调试图落盘器启动失败（本轮不存图）: {exc!r}",
                        "WARNING", layer="detail")
             return None
 
@@ -797,7 +797,7 @@ class InfiniteDriveModule(ActivityModule):
             if (behavior / "manifest.json").is_file():
                 rebuild_drive_index(behavior)
         except Exception as exc:  # noqa: BLE001 —— 收尾失败不阻断流程
-            self._tlog(f"[无限驾驶] 驾驶取证索引重建失败: {exc!r}", "WARNING",
+            self._tlog(f"驾驶取证索引重建失败: {exc!r}", "WARNING",
                        layer="detail")
 
     # ---------- 流程推进 ----------
@@ -817,21 +817,16 @@ class InfiniteDriveModule(ActivityModule):
             self._round_stamp = time.strftime("%Y%m%d_%H%M%S")
             # 组边界即轮次边界：一轮一张卡，选卡与驾驶只写本轮阶段进度。
             self._open_grp(f"[极速狂飙] 第 {round_no} 轮", "session", round_no=round_no)
-            round_started = time.monotonic()
             if round_no == 1:
                 rounds_text = ("不限轮数" if self._round_total <= 0
                                else f"连刷 {self._round_total} 轮")
-                self._tlog(
-                    f"[极速狂飙] 任务 极速狂飙 第 {round_no} 轮 开始："
-                    f"{rounds_text}，驾驶模式为「{_DRIVE_MODES[self._drive_mode]}」，"
-                    f"录制{'开启' if self._record_mode else '关闭'}。",
-                    "INFO")
-            else:
-                self._tlog(f"[极速狂飙] 任务 极速狂飙 第 {round_no} 轮 开始。",
-                           "INFO")
+                mode_text = (_DRIVE_MODES[self._drive_mode]
+                             + ("，录制开启" if self._record_mode else ""))
+                self._tlog(f"{rounds_text}，{mode_text}")
             # 异常路径的保守终态；正常轮尾改写为 success / warning。
             outcome = "failure"
             settled = False
+            fail_reason: str | None = None
             self._round_win_unknown = False
             try:
                 while index < len(FLOW):
@@ -861,12 +856,9 @@ class InfiniteDriveModule(ActivityModule):
                         level = self._read_level()
                         if level is not None and level <= _TARGET_LEVEL:
                             self._current_level = level
-                            self._tlog(f"[无限驾驶] 第 {level} 关开始，"
-                                       f"目标分 {self._target_score()}。",
-                                       "INFO")
+                            self._tlog(f"第 {level} 关，目标分 {self._target_score()}")
                         else:
-                            self._tlog(f"[无限驾驶] 准备页关卡 {level}（目标 {_TARGET_LEVEL} 关），"
-                                       "转放弃归零", "INFO")
+                            self._tlog(f"准备页第 {level} 关（目标 {_TARGET_LEVEL} 关），放弃归零")
                             index = _GIVEUP_STAGE_INDEX
                             continue
                     elif stage == "准备·放弃":
@@ -889,8 +881,7 @@ class InfiniteDriveModule(ActivityModule):
                             resumed = self._resume_from(stage)
                             if resumed is None:
                                 if self._alive():
-                                    self._tlog(f"[无限驾驶] 「{stage}」未正常结束，本轮中止",
-                                               "WARNING", layer="detail")
+                                    fail_reason = f"「{stage}」未正常结束，本轮中止"
                                     outcome = "failure"
                                     return False
                                 outcome = "incomplete"
@@ -908,8 +899,7 @@ class InfiniteDriveModule(ActivityModule):
                             resumed = self._resume_from(stage)
                             if resumed is None:
                                 if self._alive():
-                                    self._tlog(f"[无限驾驶] 步骤「{stage}」未落地，本轮中止",
-                                               "WARNING", layer="detail")
+                                    fail_reason = f"步骤「{stage}」未落地，本轮中止"
                                     outcome = "failure"
                                     return False
                                 outcome = "incomplete"
@@ -921,6 +911,7 @@ class InfiniteDriveModule(ActivityModule):
                             if ended is None:
                                 # 落点未知：既不按终局收，也不按晋级继续开下一轮。
                                 if self._alive():
+                                    fail_reason = "终局落点未确认，本轮中止"
                                     outcome = "failure"
                                     return False
                                 outcome = "incomplete"
@@ -940,19 +931,18 @@ class InfiniteDriveModule(ActivityModule):
                 # 结算到位但胜负面未解析：流程可继续，轮卡按 warning 收。
                 outcome = "warning" if self._round_win_unknown else "success"
                 if self._running and round_no == self._round_total:
-                    self._tlog(f"[极速狂飙] 已刷满设定的 {self._round_total} 轮，本次运行完成。")
+                    self._tlog(f"已完成设定的 {self._round_total} 轮", layer="report")
             finally:
                 # 每个已起的轮卡都在这里收口一次；start 的 finally 只兜底。
                 if not settled:
-                    elapsed = max(0, int(round(time.monotonic() - round_started)))
-                    tail = {
-                        "success": ("结束", "success"),
-                        "warning": ("结束，有未确认项", "warning"),
-                        "failure": ("失败", "error"),
-                        "incomplete": ("已停止", "incomplete"),
-                    }[outcome]
-                    self._tlog(f"[极速狂飙] 第 {round_no} 轮{tail[0]}，"
-                               f"用时 {elapsed} 秒。", layer="report", status=tail[1])
+                    if outcome == "incomplete":
+                        self._tlog("已停止，本轮未完成", "INFO", layer="report")
+                    elif outcome == "warning":
+                        self._tlog("本轮结束，有未确认项", "WARNING", layer="report")
+                    elif outcome == "success":
+                        self._tlog("本轮结束", "INFO", layer="report")
+                    else:
+                        self._tlog(fail_reason or "本轮异常中止", "ERROR", layer="report")
                 self._end_grp(outcome)
         return True
 
@@ -1066,7 +1056,7 @@ class InfiniteDriveModule(ActivityModule):
             if cmd is Command.FAIL:
                 # 只报步骤事实，后果由调用方按各自语境说明（流程步=本轮中止，
                 # 提前结算子步=回赶续驾）。
-                self._tlog(f"[无限驾驶] 步骤「{stage}」重发 {STEP_MAX_RETRIES} 次仍未落地",
+                self._tlog(f"步骤「{stage}」重发 {STEP_MAX_RETRIES} 次仍未落地",
                            "WARNING")
                 return False
             return False
@@ -1084,13 +1074,13 @@ class InfiniteDriveModule(ActivityModule):
         assert self._graph is not None
         assert self.ctx is not None
         phase_label = "第一阶段" if phase == "card1" else "第二阶段"
-        self._tlog(f"[无限驾驶] 正在选卡（{phase_label}）。", "INFO")
+        self._tlog(f"选卡（{phase_label}）")
         max_picks = 1 if phase == "card1" else flow_data.CARD2_MAX_PICKS
         for _ in range(max_picks + PICK_RESEND_BUDGET):
             if not self._running:
                 return False
             if not self._wait_card_anchor(want_present=True):
-                self._tlog(f"[无限驾驶] 「{phase}」等待内未出现选卡页", "WARNING",
+                self._tlog(f"「{phase}」等待内未出现选卡页", "WARNING",
                            layer="detail")
                 return False
             slot = self._choose_card_slot()
@@ -1100,7 +1090,7 @@ class InfiniteDriveModule(ActivityModule):
                                       wait_s=PICK_CLOSE_WINDOW_S,
                                       quiet_s=PICK_CLOSE_QUIET_S):
                 return True
-        self._tlog(f"[无限驾驶] 「{phase}」重发预算内商店未关闭，本轮中止", "WARNING",
+        self._tlog(f"「{phase}」重发预算内商店未关闭，本轮中止", "WARNING",
                    layer="detail")
         return False
 
@@ -1192,13 +1182,13 @@ class InfiniteDriveModule(ActivityModule):
         self._dismiss_settlement_overlays()
         assert self._graph is not None
         if not self._graph.run(_SETTLE_ANCHOR, _SETTLE_ANCHOR, save=NAV_SAVE):
-            self._tlog("[无限驾驶] 结算页不在位，跳过读数（本步没有结算画面）", "WARNING")
+            self._tlog("结算页不在位，跳过读数（本步没有结算画面）", "WARNING")
             return
         score_text, progress_text, stable = self._read_settlement_stable()
         self.last_settlement = {"score": score_text, "progress": progress_text}
-        logger.log(f"[无限驾驶] 结算读数: 得分={score_text} 进度={progress_text}", "DEBUG")
+        logger.log(f"[极速狂飙] 结算读数: 得分={score_text} 进度={progress_text}", "DEBUG")
         if not stable:
-            self._tlog(f"[无限驾驶] 结算读数 {SETTLE_READ_TIMEOUT_S:.1f}s 内未稳定，"
+            self._tlog(f"结算读数 {SETTLE_READ_TIMEOUT_S:.1f}s 内未稳定，"
                        "按原文记录（未解析字段留空）", "WARNING")
         if self._record_mode:
             # 录制局 = 人工驾驶语料局，不进看板（v1 口径：人工/宏局不写战绩库）
@@ -1211,14 +1201,14 @@ class InfiniteDriveModule(ActivityModule):
                 round_no=self._settlement_round)
             dashboard_store.append(entry)
         except Exception as exc:  # noqa: BLE001 —— 记录失败不阻断流程
-            self._tlog(f"[无限驾驶] 结算记录落库失败: {exc!r}", "WARNING")
+            self._tlog(f"结算记录落库失败: {exc!r}", "WARNING")
             return
         self.last_settlement["record"] = entry
         # 轮均用时随记录变化：重建表单声明，下一次配置读取就带新预计用时。
         try:
             _refresh_config_ui()
         except Exception as exc:  # noqa: BLE001 —— 估计值刷新是旁路，不影响流程
-            self._tlog(f"[无限驾驶] 预计用时刷新失败: {exc!r}", "WARNING")
+            self._tlog(f"预计用时刷新失败: {exc!r}", "WARNING")
 
     def _read_settlement_stable(self) -> tuple[str, str, bool]:
         """反复读结算页，直到相邻两拍读数一致且可解析；返回 (得分原文, 进度原文, 是否稳定)。
@@ -1372,7 +1362,7 @@ class InfiniteDriveModule(ActivityModule):
                 if mode is not ProbeOutcome.NOT_READY:
                     break
         if mode is ProbeOutcome.NOT_READY:
-            self._tlog("[无限驾驶] 终局落点重查后仍未取得结果，本轮中止以免把未知当晋级",
+            self._tlog("终局落点重查后仍未取得结果，本轮中止以免把未知当晋级",
                        "WARNING")
             return None
         if mode is not ProbeOutcome.HIT:
@@ -1384,16 +1374,13 @@ class InfiniteDriveModule(ActivityModule):
                  if isinstance(level, int) and isinstance(total, int) else "结算")
         if (rec.get("cleared") is True and isinstance(level, int)
                 and isinstance(total, int) and level >= total):
-            self._tlog(f"[无限驾驶] {where}挑战成功，本轮关卡已跑满；点「结束」回活动页，"
-                       "进度已归零。", "INFO", layer="report", status="success")
+            self._tlog(f"{where}通关，本轮结束", "INFO", layer="report")
         elif rec.get("cleared") is False:
-            self._tlog(f"[无限驾驶] {where}挑战失败；点「结束」回活动页，进度已归零。",
-                       "WARNING", layer="report", status="success")
+            self._tlog(f"{where}挑战失败，本轮结束", "WARNING", layer="report")
         else:
             # 结算页在位但胜负面读不出：流程仍可继续，轮卡按 warning 收。
             self._round_win_unknown = True
-            self._tlog(f"[无限驾驶] {where}终局（胜负面未解析）；已回活动页，进度已归零。",
-                       "WARNING", layer="report", status="warning")
+            self._tlog(f"{where}已结算，胜负未识别", "WARNING", layer="report")
         self._current_level = 0
         return True
 
@@ -1416,8 +1403,8 @@ class InfiniteDriveModule(ActivityModule):
         if not self._alive():
             return None
         if self._resume_attempts >= RESUME_MAX:
-            self._tlog(f"[无限驾驶] 「{stage}」中断，连续恢复已达 {RESUME_MAX} 次，"
-                       "停止运行", "ERROR")
+            self._tlog(f"「{stage}」中断，连续恢复已达 {RESUME_MAX} 次，停止运行",
+                       "ERROR")
             return None
         assert self._graph is not None
         # 异常层：弹窗盖住按钮时探针看到的仍是弹窗，直接路由会误判「认不出页面」，
@@ -1435,14 +1422,14 @@ class InfiniteDriveModule(ActivityModule):
         if route is None and unknown:
             # 有页面查询没取得结果：既不能按未知页面退大厅（会把真异常掩盖成
             # 「页面认不出」），也不能猜一个后续步骤重开。交回调用方中止。
-            self._tlog(f"[无限驾驶] 「{stage}」中断，页面查询未取得结果，"
-                       "本次不续跑也不退大厅", "WARNING")
+            self._tlog(f"「{stage}」中断，页面查询未取得结果，本次不续跑也不退大厅",
+                       "WARNING")
             return None
         if route is None:
             # 崩溃层：页面已经认不出来，只能往回退；回到大厅等于重置流程。
             if not return_to_hall(self._graph, _HALL_ANCHOR):
-                self._tlog(f"[无限驾驶] 「{stage}」中断，页面无法识别、退大厅失败，"
-                           "停止运行", "ERROR")
+                self._tlog(f"「{stage}」中断，页面无法识别、退大厅失败，停止运行",
+                           "ERROR")
                 return None
             route = (0, "大厅（退路）")
         index, label = route
@@ -1450,7 +1437,7 @@ class InfiniteDriveModule(ActivityModule):
         self._hall_reset = False
         self._next_hall_at = 0.0
         self._last_hall = None
-        self._tlog(f"[无限驾驶] 「{stage}」中断（当前页：{label}），从该页续跑"
+        self._tlog(f"「{stage}」中断（当前页：{label}），从该页续跑"
                    f"（第 {self._resume_attempts}/{RESUME_MAX} 次）", "WARNING")
         if index in (0, LOOP_START_INDEX):
             if self.ctx is not None:
@@ -1470,7 +1457,7 @@ class InfiniteDriveModule(ActivityModule):
                 return None
             result = self._ocr.recognize(rgb, flow_data.LEVEL_BANNER_ROI)
         except Exception as exc:  # noqa: BLE001 —— 读数失败走安全侧（转放弃），不拖垮流程
-            self._tlog(f"[无限驾驶] 关卡号读数失败: {exc!r}", "WARNING")
+            self._tlog(f"关卡号读数失败: {exc!r}", "WARNING")
             return None
         return parse_int(getattr(result, "text", "") or "")
 
@@ -1495,7 +1482,7 @@ class InfiniteDriveModule(ActivityModule):
             result = self._ocr.recognize(frame, self._score_roi)
         except Exception as exc:  # noqa: BLE001 —— 读数不可用即停用触发，不终止驾驶
             self._score_trigger_disabled = True
-            self._tlog(f"[无限驾驶] 比分读数不可用，本次运行停用提前结算: {exc!r}", "WARNING")
+            self._tlog(f"比分读数不可用，本次运行停用提前结算: {exc!r}", "WARNING")
             return False
         value = parse_int(getattr(result, "text", "") or "")
         return value is not None and value > self._target_score()
@@ -1517,7 +1504,7 @@ class InfiniteDriveModule(ActivityModule):
                 continue
             self._dismiss_exit_pages()
             return False
-        self._tlog(f"[无限驾驶] 分数超目标（{self._target_score()}），提前结算", "INFO")
+        self._tlog(f"分数超目标（{self._target_score()}），提前结算")
         return True
 
     def _dismiss_exit_pages(self) -> None:
@@ -1538,7 +1525,7 @@ class InfiniteDriveModule(ActivityModule):
         assert self.ctx is not None
         label = "录制采集" if self._record_mode else _DRIVE_MODES[self._drive_mode]
         phase_label = "第一阶段" if phase == "p1" else "第二阶段"
-        self._tlog(f"[无限驾驶] 正在驾驶（{phase_label}，{label}）。", "INFO")
+        self._tlog(f"驾驶（{phase_label}，{label}）")
         end_node = _DRIVE_END[phase]
         deadline = time.monotonic() + _DRIVE_DURATION[phase] + flow_data.DRIVE_END_MARGIN_S
         driver = self._lane_drive
@@ -1556,7 +1543,7 @@ class InfiniteDriveModule(ActivityModule):
                 while self._running and self.ctx.lifecycle.running:
                     tick = time.monotonic()
                     if tick >= deadline:
-                        self._tlog(f"[无限驾驶] 驾驶{phase} 超时未见结束信号", "WARNING",
+                        self._tlog(f"驾驶 {phase} 超时未见结束信号", "WARNING",
                                    layer="detail")
                         return False
                     fresh = False

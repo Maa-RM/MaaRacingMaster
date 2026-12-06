@@ -40,8 +40,8 @@ class _NullGroup:
 
     id = None
 
-    def log(self, msg: str, level: str = "INFO") -> None:
-        logger.log(msg, level)
+    def log(self, msg: str, level: str = "INFO", *, fields: dict | None = None) -> None:
+        logger.log(msg, level, fields=fields)
 
     def end(self, outcome: str | None = None) -> None:
         pass

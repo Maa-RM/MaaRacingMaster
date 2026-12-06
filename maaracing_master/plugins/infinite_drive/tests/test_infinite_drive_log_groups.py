@@ -186,7 +186,7 @@ def test_start_graph_load_failure_logs_without_group(tmp_path, monkeypatch):
     recs = _recs(lg)
     assert [r["event_type"] for r in recs] == ["log"]
     assert recs[0]["group_id"] is None and recs[0]["level"] == "ERROR"
-    assert "导航图加载失败" in recs[0]["message"]
+    assert "资源加载失败" in recs[0]["message"]
     assert m._log_grp is None and lg._groups == {}
 
 
@@ -282,14 +282,17 @@ def test_each_round_group_closes_once(tmp_path, monkeypatch):
                   if r["event_type"] == "log" and r["group_id"] == starts[0]["group_id"]]
     first = first_logs[0]
     assert first["fields"] == {"layer": "detail"}
-    assert "任务 极速狂飙 第 1 轮 开始" in first["message"]
+    assert "连刷 2 轮" in first["message"] and "全程直行" in first["message"]
+    assert "录制" not in first["message"]
+    assert all(not r["message"].startswith("[") for r in first_logs)
     last = first_logs[-1]
-    assert last["fields"]["layer"] == "report"
-    assert last["fields"]["report_status"] in ("success", "warning")
-    assert "用时" in last["message"]
-    first_body = [r["message"] for r in first_logs]
-    assert any("录制关闭" in msg and "全程直行" in msg and "连刷 2 轮" in msg
-               for msg in first_body), first_body
+    assert last["fields"] == {"layer": "report"}
+    assert "本轮结束" in last["message"] and "用时" not in last["message"]
+    second_logs = [r for r in recs
+                   if r["event_type"] == "log" and r["group_id"] == starts[1]["group_id"]]
+    assert not any("开始" in r["message"] for r in second_logs)
+    second_reports = [r for r in second_logs if r["fields"]["layer"] == "report"]
+    assert any(r["message"] == "已完成设定的 2 轮" for r in second_reports)
 
 
 class _PickGraph:
@@ -333,7 +336,7 @@ def test_pick_cards_logs_progress_in_round_group(tmp_path, monkeypatch):
     recs = _recs(lg)
     _assert_all_paired(recs)
     body = [r for r in recs if r["event_type"] == "log" and r["group_id"] == gid]
-    assert any("正在选卡（第一阶段）" in r["message"] for r in body), body
+    assert any("选卡（第一阶段）" in r["message"] for r in body), body
     assert body[0]["fields"] == {"layer": "detail"}
 
 
@@ -373,14 +376,14 @@ def test_drive_logs_progress_in_round_group(tmp_path, monkeypatch):
     recs = _recs(lg)
     _assert_all_paired(recs)
     body = [r for r in recs if r["event_type"] == "log" and r["group_id"] == gid]
-    assert any("正在驾驶（第一阶段" in r["message"] for r in body), body
+    assert any("驾驶（第一阶段" in r["message"] for r in body), body
     assert body[0]["fields"] == {"layer": "detail"}
 
 
 # ---------- 轮尾显式终态 ----------
 
 @pytest.mark.parametrize(("cleared", "level", "result"), [
-    (True, 5, "挑战成功"),
+    (True, 5, "通关"),
     (False, 1, "挑战失败"),
 ])
 def test_round_terminal_success_for_confirmed_settlement(tmp_path, monkeypatch, cleared, level, result):
@@ -396,8 +399,10 @@ def test_round_terminal_success_for_confirmed_settlement(tmp_path, monkeypatch, 
     assert end["outcome"] == "success" and end["has_warning"] is not cleared
     reports = [r for r in _recs(lg) if r["event_type"] == "log"
                and r["group_id"] == end["group_id"] and r["fields"]["layer"] == "report"]
-    assert len(reports) == 1 and result in reports[0]["message"]
-    assert reports[0]["seq"] < end["seq"]
+    assert len(reports) == 2
+    assert result in reports[0]["message"] and reports[0]["fields"] == {"layer": "report"}
+    assert reports[1]["message"] == "已完成设定的 1 轮"
+    assert reports[-1]["seq"] < end["seq"]
 
 
 def test_round_terminal_warning_when_settlement_unconfirmed(tmp_path, monkeypatch):
@@ -414,13 +419,15 @@ def test_round_terminal_warning_when_settlement_unconfirmed(tmp_path, monkeypatc
     assert end["outcome"] == "warning" and end["has_warning"] is True
     reports = [r for r in recs if r["event_type"] == "log"
                and r["group_id"] == end["group_id"] and r["fields"]["layer"] == "report"]
-    assert len(reports) == 1 and "胜负面未解析" in reports[0]["message"]
-    assert reports[0]["seq"] < end["seq"]
+    assert len(reports) == 2
+    assert "胜负未识别" in reports[0]["message"] and reports[0]["fields"] == {"layer": "report"}
+    assert reports[1]["message"] == "已完成设定的 1 轮"
+    assert reports[-1]["seq"] < end["seq"]
     _assert_all_paired(recs)
 
 
 def test_round_terminal_failure_when_resume_exhausted(tmp_path, monkeypatch):
-    """恢复耗尽且流程中止：轮卡 failure，保留恢复 ERROR。"""
+    """恢复耗尽且流程中止：轮卡 failure，汇报行写明中止原因。"""
     lg = Logger(tmp_path)
     monkeypatch.setattr(imod, "logger", lg)
     m = _flow_module(monkeypatch, round_total=1)
@@ -428,9 +435,13 @@ def test_round_terminal_failure_when_resume_exhausted(tmp_path, monkeypatch):
     monkeypatch.setattr(m, "_run_step", lambda node, stage: False)
 
     assert m._run_flow(0) is False
+    recs = _recs(lg)
     end = _round_ends(lg)[0]
     assert end["outcome"] == "failure" and end["has_error"] is True
-    _assert_all_paired(_recs(lg))
+    reports = [r for r in recs if r["event_type"] == "log"
+               and r["group_id"] == end["group_id"] and r["fields"]["layer"] == "report"]
+    assert len(reports) == 1 and "未落地，本轮中止" in reports[0]["message"]
+    _assert_all_paired(recs)
 
 
 def test_second_round_stop_is_incomplete(tmp_path, monkeypatch):

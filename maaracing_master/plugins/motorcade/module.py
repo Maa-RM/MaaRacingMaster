@@ -34,13 +34,13 @@ _SCOPE_LABELS = {"epic": "只史诗", "epic_high": "史诗+高级", "all": "全�
 
 # 商店段收口事实 → 玩家可读的未完成原因（值域见 shop_flow.ShopBuyer.last_outcome）
 _SHOP_WARNING_REASONS = {
-    "enter_failed": "未能进入经营商店",
-    "shelf_unreadable": "货架未取到",
-    "purchase_unknown": "某笔购买结果未确认",
-    "purchase_unconfirmed": "购买后界面未确认恢复",
-    "range_unconfirmed": "购买范围未确认",
-    "purchase_limit": "购买笔数到达上限，范围未确认",
-    "deadline": "商店总时限耗尽，范围未确认",
+    "enter_failed": "未能进入商店",
+    "shelf_unreadable": "未读到货架",
+    "purchase_unknown": "有商品购买结果未确认",
+    "purchase_unconfirmed": "买完后界面未确认恢复",
+    "range_unconfirmed": "有商品没认全，未买全",
+    "purchase_limit": "购买笔数到上限，未买全",
+    "deadline": "商店超时，未买全",
 }
 
 
@@ -216,10 +216,10 @@ class MotorcadeModule(ActivityModule):
             raise ValueError(f"[{type(self).ID}] 无细分阶段，不接受断点起点「{start_from}」")
         self._open_grp("[车队经营]", "session")
         if self._auto_buy_parts:
-            start_msg = f"任务 车队经营 开始：收菜，并按「{_SCOPE_LABELS[self._buy_scope]}」范围购买配件。"
+            start_msg = f"收菜，并按「{_SCOPE_LABELS[self._buy_scope]}」范围买配件"
         else:
-            start_msg = "任务 车队经营 开始：收菜，不购买配件。"
-        self._tlog(f"[车队经营] {start_msg}", layer="detail")
+            start_msg = "仅收菜"
+        self._tlog(start_msg, layer="detail")
         ok = False
         # 未走到任何已知出口（跑图异常）时按 failure 收尾，不让业务卡悬空。
         outcome = "failure"
@@ -234,8 +234,7 @@ class MotorcadeModule(ActivityModule):
             self._graph = graph
             self._sync_log_group()   # 图对象晚于开组创建：补一次组号同步
             if not graph.load():
-                self._tlog("[车队经营] 导航图加载失败，任务未开始。", "ERROR",
-                           status="error")
+                self._tlog("资源加载失败，未开始", "ERROR")
                 return False
             ok = graph.run("motorcade.boot", reached=_MAP_EXIT,
                            terminals={"startup.anchor.hall_race": "hall_fallback"},
@@ -244,19 +243,17 @@ class MotorcadeModule(ActivityModule):
             if not ok and graph.last_outcome == "hall_fallback":
                 # 出口没认到、图按老路经「点返回」退回了大厅：任务走完了，按完成
                 # 处理，但如实记降级——这一步没停在预期位置，商店段会走大厅入口。
-                self._tlog("[车队经营] 地图出口未认到，已按原路退回大厅。", "WARNING",
+                self._tlog("未识别地图出口，已按原路退回大厅", "WARNING",
                            layer="detail")
                 ok = True
                 at_map = False
             if not ok:
                 if not self._running() or graph.last_outcome == "stopped":
                     # 玩家主动停止不是故障：业务卡记未完成，停止事实用 INFO。
-                    self._tlog("[车队经营] 任务已停止：收菜未完成。", "INFO",
-                               status="incomplete")
+                    self._tlog("已停止，收菜未完成", "INFO")
                     outcome = "incomplete"
                 else:
-                    self._tlog(f"[车队经营] 收菜未完成（{graph.last_outcome}）。", "ERROR",
-                               status="error")
+                    self._tlog(f"收菜未完成（{graph.last_outcome}）", "ERROR")
                     outcome = "failure"
                 return False
             # 收菜完成：默认 success，降级与商店段在下面按实况覆盖。
@@ -264,25 +261,20 @@ class MotorcadeModule(ActivityModule):
             if at_map and not self._auto_buy_parts:
                 # 收菜停在地图主界面；关着自动购买时，退回大厅是本模块的收尾责任。
                 if return_to_hall(graph, shop_flow.HALL_ANCHOR):
-                    self._tlog("[车队经营] 收菜完成，已回到大厅。",
-                               status="success")
+                    self._tlog("收菜完成，已回大厅")
                 elif not self._running():
                     # 退大厅途中被停止：整项仍算未完成，不把玩家操作写成降级。
-                    self._tlog("[车队经营] 任务已停止：退场未完成。", "INFO",
-                               status="incomplete")
+                    self._tlog("已停止，退回大厅未完成", "INFO")
                     outcome = "incomplete"
                     return False
                 else:
-                    self._tlog("[车队经营] 收菜完成，但退回大厅未确认。", "WARNING",
-                               status="warning")
+                    self._tlog("收菜完成，退回大厅未确认", "WARNING")
                     outcome = "warning"
             elif at_map:
-                self._tlog("[车队经营] 收菜任务已走完，停在地图交给商店段。",
-                           layer="detail")
+                self._tlog("收菜完成，进入商店", layer="detail")
             else:
-                self._tlog("[车队经营] 收菜完成，已退回大厅。",
-                           layer="detail" if self._auto_buy_parts else "report",
-                           status=None if self._auto_buy_parts else "success")
+                self._tlog("收菜完成，已回大厅",
+                           layer="detail" if self._auto_buy_parts else "report")
             if self._auto_buy_parts:
                 ok, outcome = self._run_shop_phase(graph)
             return ok
@@ -304,7 +296,7 @@ class MotorcadeModule(ActivityModule):
         """
         ctx = self.ctx
         assert ctx is not None, "离线模式（ctx=None）不可调用商店段"
-        self._tlog("[车队经营] 收菜完成，正在购买配件。", layer="detail")
+        self._tlog("开始购买配件", layer="detail")
         try:
             params = load_scan_params()
             buyer = shop_flow.ShopBuyer(
@@ -317,15 +309,14 @@ class MotorcadeModule(ActivityModule):
             buyer.run()
         except Exception as exc:  # noqa: BLE001 —— 商店段故障不拖垮已完成的收菜
             if not ctx.lifecycle.running:
-                self._tlog("[车队经营] 任务已停止：商店段中断。", "INFO",
-                           status="incomplete")
+                self._tlog("已停止，购买未完成", "INFO")
                 return False, "incomplete"
-            self._tlog(f"[车队经营] 商店段异常，已跳过：{type(exc).__name__}: {exc}",
-                       "WARNING", status="warning")
+            self._tlog(f"商店异常详情：{type(exc).__name__}: {exc}",
+                       "WARNING", layer="detail")
+            self._tlog("收菜已完成；商店异常，已跳过", "WARNING")
             return True, "warning"
         if not ctx.lifecycle.running:
-            self._tlog("[车队经营] 任务已停止：商店段中断。", "INFO",
-                       status="incomplete")
+            self._tlog("已停止，购买未完成", "INFO")
             return False, "incomplete"
         return self._shop_outcome(buyer)
 
@@ -334,16 +325,20 @@ class MotorcadeModule(ActivityModule):
         purchased = int(getattr(buyer, "purchased", 0) or 0)
         outcome = str(getattr(buyer, "last_outcome", "") or "")
         if getattr(buyer, "last_leave_ok", None) is False:
-            self._tlog(f"[车队经营] 商店段未完成：退回大厅未确认；"
-                       f"已确认购买 {purchased} 笔", "WARNING", status="warning")
+            bought = f"已买 {purchased} 笔，" if purchased else ""
+            self._tlog(f"收菜已完成；{bought}买完退回大厅未确认", "WARNING")
             return True, "warning"
         if outcome == "completed" and getattr(buyer, "range_confirmed", False):
-            self._tlog(f"[车队经营] 商店购买完成：已确认购买 {purchased} 笔。",
-                       status="success")
+            msg = (f"收菜完成，已买 {purchased} 笔配件"
+                   if purchased else "收菜完成，商店无可买配件")
+            self._tlog(msg)
             return True, "success"
-        reason = _SHOP_WARNING_REASONS.get(outcome, "购买范围未确认")
-        self._tlog(f"[车队经营] 商店段未完成：{reason}；已确认购买 {purchased} 笔。",
-                   "WARNING", status="warning")
+        reason = _SHOP_WARNING_REASONS.get(outcome, "有商品没认全，未买全")
+        if purchased:
+            msg = f"收菜已完成；已买 {purchased} 笔，{reason}"
+        else:
+            msg = f"收菜已完成；{reason}，本次未购买"
+        self._tlog(msg, "WARNING")
         return True, "warning"
 
     def stop(self) -> None:

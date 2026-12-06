@@ -96,13 +96,9 @@
     time.textContent = ts;
     meta.appendChild(time);
     head.appendChild(meta);
-    // 卡头第二行：生产侧随日志带来的进度句（fields.progress），折叠态也可见。
-    const progress = document.createElement('div');
-    progress.className = 'log-section-progress';
     const body = document.createElement('div');
     body.className = 'log-section-body';
     sec.appendChild(head);
-    sec.appendChild(progress);
     sec.appendChild(body);
     $('log-area').appendChild(sec);
     bindSectionToggle(sec);

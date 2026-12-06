@@ -567,17 +567,18 @@ def test_single_business_group_and_success(log_env):
 
 
 def test_report_layers_on_business_card(log_env):
-    """开始是细则，关掉自动购买时只汇报收菜与退场结果。"""
+    """开始是细则，关掉自动购买时只汇报收菜与退场结果且不重复卡头徽章与前缀。"""
     ctx, _graphs, lg = log_env
     mod = m.MotorcadeModule(ctx)
     assert mod.start() is True
     logs = _log_records(lg)
     assert logs[0]["fields"] == {"layer": "detail"}
-    assert "任务 车队经营 开始" in logs[0]["message"]
+    assert logs[0]["message"] == "仅收菜"
+    assert all(not r["message"].startswith("[") for r in logs)
     reports = [row for row in logs if row["fields"]["layer"] == "report"]
     assert reports == [logs[-1]]
-    assert reports[0]["fields"]["report_status"] == "success"
-    assert "收菜完成，已回到大厅" in reports[0]["message"]
+    assert reports[0]["fields"] == {"layer": "report"}
+    assert "收菜完成，已回大厅" in reports[0]["message"]
 
 
 def test_unexpected_return_to_hall_exception_closes_failed_group(log_env, monkeypatch):
@@ -609,7 +610,8 @@ def test_shop_success_stays_in_the_same_group(log_env, monkeypatch):
     assert events[-1]["outcome"] == "success"
     reports = [r for r in _log_records(lg) if r["fields"]["layer"] == "report"]
     assert len(reports) == 1
-    assert "已确认购买 2 笔" in reports[0]["message"]
+    assert reports[0]["fields"] == {"layer": "report"}
+    assert "已买 2 笔配件" in reports[0]["message"]
     assert reports[0]["seq"] < events[-1]["seq"]
 
 
@@ -672,7 +674,7 @@ def test_shop_range_unconfirmed_is_warning(log_env, monkeypatch):
     assert len(end) == 1 and end[0]["outcome"] == "warning"
     assert end[0]["has_warning"] is True
     warnings = [r["message"] for r in _log_records(lg, "WARNING")]
-    assert any("购买范围未确认" in msg and "2 笔" in msg for msg in warnings)
+    assert any("未买全" in msg and "2 笔" in msg for msg in warnings)
 
 
 def test_shop_leave_unconfirmed_is_warning(log_env, monkeypatch):
@@ -706,4 +708,6 @@ def test_shop_exception_degrades_to_warning(log_env, monkeypatch):
     end = [e for e in _group_events(lg) if e["event_type"] == "group_end"]
     assert len(end) == 1 and end[0]["outcome"] == "warning"
     assert not _log_records(lg, "ERROR")
-    assert any("商店段异常" in r["message"] for r in _log_records(lg, "WARNING"))
+    assert any("商店异常" in r["message"] for r in _log_records(lg, "WARNING"))
+    reports = [r for r in _log_records(lg) if r["fields"]["layer"] == "report"]
+    assert len(reports) == 1 and reports[0]["message"] == "收菜已完成；商店异常，已跳过"

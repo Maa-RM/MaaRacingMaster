@@ -1690,7 +1690,7 @@ def test_settle_end_returns_to_activity_and_starts_new_round(monkeypatch) -> Non
     assert seen.count("准备·放弃") == 0      # 终局游戏已自动归零，不走放弃
     assert seen.count("关卡挑战") == 2       # 每轮都从活动页的关卡挑战重开
     assert mod._current_level == 0           # 关卡缓存随终局清空
-    assert any("终局" in line for line in logs)
+    assert any("已结算" in line for line in logs)
 
 
 def test_settle_end_unknown_aborts_instead_of_promoting(monkeypatch) -> None:
@@ -1733,7 +1733,7 @@ def test_settle_end_logs_failure_and_full_clear(monkeypatch) -> None:
     mod._current_level = 5
     mod.last_settlement = {"record": {"level": 5, "level_total": 5, "cleared": True}}
     assert mod._settle_ends_run() is True
-    assert "本轮关卡已跑满" in logs[-1][0] and logs[-1][1] == "INFO"
+    assert "通关" in logs[-1][0] and logs[-1][1] == "INFO"
 
     mod._graph = _AllOkGraph()
     mod._current_level = 2

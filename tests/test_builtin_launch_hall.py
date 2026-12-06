@@ -498,3 +498,18 @@ def test_hall_run_uses_stall_window_and_terminal_map(window_ready):
         "terminals": {bs.STARTUP_RESTART: "restart_pending"},
         "stall_s": bs.LaunchGameStep._STALL_WINDOW_S,
     }
+
+
+def test_hall_milestone_marks_report_layer_without_duplicate_duration(window_ready):
+    """进大厅里程碑带 layer=report，且不重复卡头的用时。"""
+    records: list[tuple[str, str, dict | None]] = []
+    step = bs.LaunchGameStep(_App())
+    ok = step.run(
+        {"hall_timeout_s": 120},
+        threading.Event(),
+        lambda msg, level="INFO", *, fields=None: records.append((level, msg, fields)),
+        _Session(),
+    )
+    assert ok is True
+    reports = [(lv, msg, f) for lv, msg, f in records if f and f.get("layer") == "report"]
+    assert reports == [("INFO", "已进入游戏大厅", {"layer": "report"})]
