@@ -662,6 +662,19 @@ def test_collection_failure_is_failure_with_error(log_env, monkeypatch):
     assert any("收菜未完成（deadline）" in r["message"] for r in _log_records(lg, "ERROR"))
 
 
+def test_graph_load_failure_is_reported_in_failed_group(log_env, monkeypatch):
+    ctx, _graphs, lg = log_env
+    monkeypatch.setattr(_FakeGraph, "load", lambda _self: False)
+
+    assert m.MotorcadeModule(ctx).start() is False
+
+    start, end = _group_events(lg)
+    error, = _log_records(lg, "ERROR")
+    assert start["group_id"] == error["group_id"] == end["group_id"]
+    assert end["outcome"] == "failure"
+    assert error["fields"]["layer"] == "report"
+
+
 def test_shop_range_unconfirmed_is_warning(log_env, monkeypatch):
     """范围未确认：整卡 warning，正文给原因与已确认笔数。"""
     ctx, _graphs, lg = log_env

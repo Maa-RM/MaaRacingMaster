@@ -665,8 +665,6 @@ class InfiniteDriveModule(ActivityModule):
             logger.log("[极速狂飙] 游戏窗口不是 16:9（模板与 ROI 按 720p 设计），模块终止", "ERROR")
             return False
         self._running = True
-        # 任务级 L1 卡：连接与 16:9 校验通过之后、导航图装配之前开组。
-        self._open_task_grp()
         # 启动决策同样过档位判据：绕过 set_module_config 写进来的录制态不生效。
         self._record_mode = bool(self.normalize_config({
             "drive_mode": self._drive_mode,
@@ -674,6 +672,7 @@ class InfiniteDriveModule(ActivityModule):
         record_active = self._record_mode
         ok = False
         try:
+            self._open_task_grp()
             # 首轮前的启动故障保持无组 ERROR，落入「其他日志」：即使任务级组
             # 已开着，这两行也不走会归组的 _tlog；正常初始化信息写进首轮正文。
             graph = NavGraph(self.ctx)
@@ -709,20 +708,22 @@ class InfiniteDriveModule(ActivityModule):
             self._task_failed = True
             raise
         finally:
-            if self._lane_drive is not None:
-                self._lane_drive.stop()
-                self._lane_drive = None
-            # 停止事件先于模块 stop() 到达（controller.stop 先 set 再通知），
-            # 停止判定用复合口径，避免「通知未到」的窗口把停止记成 normal。
-            stopped = not (self._running and self.ctx.lifecycle.running)
-            self._stop_recording("stopped" if stopped else "normal")
-            # 正常轮尾已显式收组，这里只兜底：停止信号收 incomplete，其余按组内
-            # ERROR/WARNING 自动判终态；组已收时 _end_grp 幂等空转。
-            self._end_grp("incomplete" if stopped else None)
-            # 任务级组恰收一次：终态按整个任务聚合；停止不写停止句（由控制器
-            # 「运行收尾」记录），L1 只以终态收口。
-            self._end_task_grp(self._task_outcome(stopped))
-            self._stage_name = None
+            stopped = False
+            try:
+                if self._lane_drive is not None:
+                    self._lane_drive.stop()
+                    self._lane_drive = None
+                # 控制器先置停止事件，再通知模块 stop()，两处信号都参与判定。
+                stopped = not (self._running and self.ctx.lifecycle.running)
+                self._stop_recording("stopped" if stopped else "normal")
+            except BaseException:
+                self._task_failed = True
+                raise
+            finally:
+                # 资源收尾失败时也要关组。轮次通常已结束，这里只兜底。
+                self._end_grp("incomplete" if stopped else None)
+                self._end_task_grp(self._task_outcome(stopped))
+                self._stage_name = None
         return ok
 
     def stop(self) -> None:

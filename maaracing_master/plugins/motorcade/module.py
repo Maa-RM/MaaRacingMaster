@@ -233,7 +233,7 @@ class MotorcadeModule(ActivityModule):
             self._graph = graph
             self._sync_log_group()   # 图对象晚于开组创建：补一次组号同步
             if not graph.load():
-                self._tlog("资源加载失败，未开始", "ERROR")
+                self._tlog("资源加载失败，未开始", "ERROR", layer="report")
                 return False
             ok = graph.run("motorcade.boot", reached=_MAP_EXIT,
                            terminals={"startup.anchor.hall_race": "hall_fallback"},

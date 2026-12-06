@@ -364,6 +364,29 @@ def test_unexpected_exception_marks_task_failure(tmp_path, monkeypatch):
     assert m._task_grp is None and m._log_grp is None and lg._groups == {}
 
 
+def test_recording_cleanup_exception_closes_task_as_failure(tmp_path, monkeypatch):
+    lg = Logger(tmp_path)
+    monkeypatch.setattr(imod, "logger", lg)
+    m = _start_module(monkeypatch, round_total=1)
+    m.set_module_config({"drive_mode": "depth", "record_mode": True})
+
+    def _stop_recording(_reason):
+        raise RuntimeError("录制收尾异常")
+
+    monkeypatch.setattr(m, "_begin_recording",
+                        lambda: setattr(m, "_recorder", SimpleNamespace(stop=_stop_recording)))
+    with pytest.raises(RuntimeError, match="录制收尾异常"):
+        m.start()
+
+    recs = _recs(lg)
+    _assert_all_paired(recs)
+    round_end, task_end = _ends(recs)
+    assert round_end["outcome"] == "success"
+    assert task_end["group_id"] == _task_start(recs)["group_id"]
+    assert task_end["outcome"] == "failure"
+    assert m._task_grp is None and lg._groups == {}
+
+
 def test_start_stopped_before_first_round_yields_zero_round_blocks(tmp_path, monkeypatch):
     """首轮前主动停止：不开 L2 块；任务级组以 incomplete 收口，卡体不写停止句。"""
     lg = Logger(tmp_path)
