@@ -268,8 +268,16 @@ def test_each_round_group_closes_once(tmp_path, monkeypatch):
     assert lg._groups == {}
     _assert_all_paired(recs)
 
-    first_body = [r["message"] for r in recs
+    first_logs = [r for r in recs
                   if r["event_type"] == "log" and r["group_id"] == starts[0]["group_id"]]
+    first = first_logs[0]
+    assert first["fields"] == {"layer": "report", "report_status": "running"}
+    assert "任务 极速狂飙 第 1 轮 开始" in first["message"]
+    last = first_logs[-1]
+    assert last["fields"]["layer"] == "report"
+    assert last["fields"]["report_status"] in ("success", "warning")
+    assert "用时" in last["message"]
+    first_body = [r["message"] for r in first_logs]
     assert any("录制关闭" in msg and "全程直行" in msg and "连刷 2 轮" in msg
                for msg in first_body), first_body
 
@@ -316,7 +324,27 @@ def test_pick_cards_logs_progress_in_round_group(tmp_path, monkeypatch):
     _assert_all_paired(recs)
     body = [r for r in recs if r["event_type"] == "log" and r["group_id"] == gid]
     assert any("正在选卡（第一阶段）" in r["message"] for r in body), body
-    assert body[0]["fields"] == {"progress": "正在选卡（第一阶段）"}
+    assert body[0]["fields"] == {"layer": "report",
+                                 "report_status": "running"}
+
+
+def test_pick_cards_failure_marks_detail(tmp_path, monkeypatch):
+    """选卡失败原因是 L3 细则：报告行仍是本轮 L2，不把诊断混进汇报。"""
+    lg = Logger(tmp_path)
+    monkeypatch.setattr(imod, "logger", lg)
+    m = _module()
+    m.ctx = _FlowCtx()
+    m._running = True
+    m._graph = _AllOkGraph()
+    monkeypatch.setattr(m, "_wait_card_anchor", lambda **_kwargs: False)
+
+    m._open_grp("第 1 轮", "session")
+    assert m._pick_cards("card1") is False
+    m._end_grp()
+
+    warns = [r for r in _recs(lg)
+             if r["event_type"] == "log" and r["level"] == "WARNING"]
+    assert warns and warns[0]["fields"]["layer"] == "detail"
 
 
 def test_drive_logs_progress_in_round_group(tmp_path, monkeypatch):
@@ -337,7 +365,8 @@ def test_drive_logs_progress_in_round_group(tmp_path, monkeypatch):
     _assert_all_paired(recs)
     body = [r for r in recs if r["event_type"] == "log" and r["group_id"] == gid]
     assert any("正在驾驶（第一阶段" in r["message"] for r in body), body
-    assert body[0]["fields"] == {"progress": "驾驶中（第一阶段）"}
+    assert body[0]["fields"] == {"layer": "report",
+                                 "report_status": "running"}
 
 
 # ---------- 轮尾显式终态 ----------
