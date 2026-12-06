@@ -465,7 +465,7 @@ latest 或全量列表）——前端只报「打开哪个目标 + 两个枚举�
 - **定位安装**：读官方启动器的 `%LOCALAPPDATA%\RacingMaster\CN\config\config.ini` 的 `game_dir`，拼出主程序 `g112/Binaries/Win64/g112-Win64-Shipping.exe`；只读别人的配置、不猜多个候选路径——猜出来的路径填进界面比留空更糟。
 - **直启**：参数与官方启动器实测命令行逐字一致（`-nosound -nohmd --MuMuLauncher -noexceptionhandler -Hdd -force_load_content`）；拉起时带 `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`——这两个标志只管控制台与进程组归属，**不改父子关系**，壳侧强杀后端进程树时这里拉起的进程照样在树里被带走。
 - **找窗口按进程名，不按标题**：启动器窗口标题同样是「巅峰极速」，标题匹配会认错窗口；同名进程多窗口时取面积最大的。
-- **关闭**：窗口句柄优先（`terminate_process_by_hwnd`），找不到窗口按进程名兜底（`TerminateProcess`），失败只记 WARNING、不抛。
+- **关闭**：句柄优先（`terminate_process_by_hwnd` 返回 taskkill 退出码），失败按进程名兜底（`TerminateProcess`，返回（结束数, 拒绝访问数））；`close_game` 给结构化终态 `CloseResult`：`closed` / `not_running` / `no_window` / `denied` / `unknown`，只有前两者算 `confirmed`。失败不抛异常（关闭失败要能在日志里看见原因），但必须能判出「没确认关掉」——权限不足与结果未知都不得冒充成功。
 - **启动器搬运工**（实测结论；探针随实验退役、未进 master，条件与读数即本条）：启动器把版本比对结论写进本地日志 `%LOCALAPPDATA%\RacingMaster\CN\Log.txt`（`_LauncherLogTail` 只采本轮拉起后新写入的行：已读部分被改写或文件换新即判为新会话、从头读，日志拉起前不存在与同进程续写都按增量读）；`Final download config:` 下一行 JSON 的 `update_list` 空=可直启（无需更新或补丁刚装好）、非空=待更新，两种情形同一信号；检查在拉起后 ~5-6.4s 落地、主窗口 ~8.5-9.4s 才出现——先拿结论再决定关不关，即可无窗静默检查。启动器**要求管理员提权**（裸 Popen 740，回退必须走 `spawn_launcher` 的提权路径）；`SW_HIDE`/`b_hide`/`b_background`/`b_silent` 等一切隐藏手段都无效，CLI 仅 `--dygame`/`--restart`，无官方轻量检查入口——**整程序短跑就是运行官方检查代码的唯一官方方式**。Ready 后不自动拉游戏。跨权限时 WM_CLOSE/点击被 UIPI 拦截，`close_launcher`/`click_launcher_update_button` 如实降级不硬闯。
 
 **builtin_steps.py（步骤契约）**：`ID / NAME / DEFAULT_CONFIG / COVER / required_resources(config) / run(config, stop_event, log, session)`，只需「跑一次、可被停止」。`COVER` 是封面文件名（相对 `core/resources/`，见 §1.18）。两个步骤：
@@ -473,7 +473,7 @@ latest 或全量列表）——前端只报「打开哪个目标 + 两个枚举�
 | 步骤 | 配置面 | 行为要点 |
 |---|---|---|
 | `launch_game` | `path`（空=自动探测）、`args`、`auto_update`、`timeout_s`、`hall_timeout_s` | 已在运行则不拉第二个进程，接管现有窗口（先按默认主程序进程名认窗口，**不依赖安装路径**；进程在而窗口未到时等到超时，不放行无窗口状态）；**启动前置跑启动器检查闸门**（见下）；等窗口超时改走官方启动器再等一轮；随后加载启动链走到可交付的大厅状态 |
-| `close_game` | `exit_app` | 关进程后清掉窗口句柄（下次运行重新定位）；`exit_app` 请求本轮结束后退出本程序 |
+| `close_game` | `exit_app` | 关进程后清掉窗口句柄（下次运行重新定位）；按 `CloseResult` 落 `completed`（closed / not_running）、`skipped`（no_window，没有可关目标）、`failed`（denied / unknown）。`exit_app` 只在 `confirmed` 时请求本轮结束后退出本程序；未确认关闭记 WARNING 并取消退出，本程序留在前台 |
 
 **配置面只放用户能决定的事**（ADR-0020）：怎么起进程、起不来时怎么办、窗口怎么认，都是步骤自己的实现，不进面板；面板上只有路径、参数、自动更新开关与两个时限。
 
