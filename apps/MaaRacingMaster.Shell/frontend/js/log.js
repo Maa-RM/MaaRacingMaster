@@ -1,9 +1,10 @@
 // MaaRM shell 前端 —— 运行日志：fetch_logs 轮询 + 事件驱动渲染。
-// 三层：L1 卡片（卡头 = 模块名 / 轮次 / 终态 / 用时）、L2 汇报行、L3 细则。
+// 三层：L1 任务卡（卡头 = 状态位 + 「开始任务：模块名」+ 时间）、L2 阶段块
+// （头 = 「开始第 N 轮模块名」+ 开组时间，正文是阶段成果汇报）、L3 细则（默认折叠）。
 // 层级与归属全部由生产侧字段决定：只有 fields.layer == 'report' 的行是汇报，
-// 其余组内正文都是细则，按 seq 挂到同组第一条不早于它的汇报；收组时仍悬空的
-// 细则落组级折叠。前端不按级别、文本或行序推导（ADR-0007 / ADR-0033）。
-// 时间线只追加：已落 DOM 的行与卡头身份不改写，终态与用时在收组时一次追加。
+// 其余组内正文都是细则，挂到它之前最近一条汇报；还没有汇报时落块内「细则」折叠区
+// （实时建、默认折叠、之后不搬动）。前端不按级别、文本或行序推导（ADR-0007）。
+// L2/L3 只追加不改写；L1 卡头的状态位与时间在收口时原地改写（终态词 / 共用时）。
 // 日志按钮：清空/复制/回顶。跨文件调用经 window.MaaRM（见文件末尾导出）。
 // 一切动态文本经 textContent 落 DOM，无 innerHTML 注入面。
 (function () {
@@ -32,17 +33,14 @@
 
   const levelClassMap = { INFO: 'INFO', OK: 'OK', WARNING: 'WARNING', ERROR: 'ERROR', DEBUG: 'DEBUG' };
 
-  // ---------- 卡状态槽：徽章词与色由生产侧给的终态决定，前端不推导 ----------
-  // running 不上卡头也不上行内：运行中只显示已有身份信息，占位会变成后来被改写的状态。
+  // ---------- 卡头状态位：运行中「进行中」，收口时原地改写为终态词 ----------
+  // 词与色由生产侧给的终态决定，前端不推导。L1 是进入任务的分界线，允许原地收口；
+  // L2 阶段块不回写终态与用时。行内不挂徽章：状态由卡头状态位与行文字色承载。
   const OUTCOME_STATUS = {
-    success: ['log-status--ok', '成功'], warning: ['log-status--warn', '警告'],
+    success: ['log-status--ok', '完成'], warning: ['log-status--warn', '完成'],
     failure: ['log-status--err', '失败'], incomplete: ['log-status--part', '未完成'],
   };
-  const ROW_STATUS = {
-    success: ['log-status--ok', '成功'], warning: ['log-status--warn', '警告'],
-    error: ['log-status--err', '失败'], incomplete: ['log-status--part', '未完成'],
-  };
-  const _openGroups = new Map(); // group_id → 组卡状态
+  const _openGroups = new Map(); // group_id → 组卡状态（L1 任务卡 / L2 阶段块）
 
   // ---------- 复制/导出事实源（契约 §8 第 10 步）：渲染过的记录原样留存 ----------
   // 显示文本由记录拼装（含 seq/ts/group_id，fields 逐行 `key: value`），与文件日志
@@ -72,19 +70,13 @@
     return lines.join('\n');
   }
 
-  function _makeSection(kind, ts, titleText, rawText, pillKey) {
+  function _makeSection(kind, ts, titleText, rawText) {
     const sec = document.createElement('div');
     sec.className = 'log-section log-section--' + kind;
     const head = document.createElement('div');
     head.className = 'log-line log-section-head';
     head.dataset.raw = rawText; // 复制/导出保留原始完整行（含时间/级别）
     head.title = rawText;       // 标题展卷的安全出口之一
-    if (pillKey) {
-      const pill = document.createElement('span');
-      pill.className = 'log-status ' + OUTCOME_STATUS[pillKey][0];
-      pill.textContent = OUTCOME_STATUS[pillKey][1];
-      head.appendChild(pill);
-    }
     const msg = document.createElement('span');
     msg.className = 'log-msg';
     msg.textContent = titleText;
@@ -180,7 +172,7 @@
     if (!_bareSec) {
       const area = $('log-area');
       _bareAnchor = area.lastElementChild; // 锚先取：_makeSection 建卡即落 DOM
-      _bareSec = _makeSection('session', ts, BARE_TITLE, '', null);
+      _bareSec = _makeSection('session', ts, BARE_TITLE, '');
       _bareSec.remove(); // 缓冲卡摘离 DOM，过渲染门槛（首条 WARNING+）再按锚挂回
     }
     if (force) _bareRender();
@@ -222,7 +214,7 @@
     const sec = _bareSection(ts, force);
     if (_isStale(rec) && _staleRun && _staleRun.sec === sec
         && _staleRun.sessionId === rec.session_id && _staleRun.runId === rec.run_id) {
-      _addDetail(_staleRun.host, rowEl);
+      _addDetail(_staleRun.host, rowEl, lvl);
       _bareRender();
       return;
     }
@@ -263,7 +255,7 @@
 
   // ---------- 结构化管线：L1 卡片 / L2 汇报行 / L3 细则 ----------
   // 显示字段只参与渲染，不重复拼进正文。
-  const HIDDEN_FIELDS = new Set(['layer', 'report_status', 'progress', 'diagnostic']);
+  const HIDDEN_FIELDS = new Set(['layer', 'report_status', 'progress', 'diagnostic', 'parent_group_id']);
   function _fieldsSuffix(fields) {
     if (!fields) return '';
     return Object.keys(fields).filter((k) => !HIDDEN_FIELDS.has(k))
@@ -276,50 +268,81 @@
     return Math.floor(total / 60) + ' 分 ' + (total % 60) + ' 秒';
   }
 
-  // L1：卡片容器。卡头只放身份信息（模块名 / 轮次），终态与用时等收组时一次追加。
-  function _makeGroupCard(rec, headless) {
-    const sec = document.createElement('div');
-    sec.className = 'log-section log-section--group';
-    const head = document.createElement('div');
-    head.className = 'log-card-head';
+  // ---------- L1 任务卡 / L2 阶段块 ----------
+  // L1（任务卡）：复用容器卡的折叠机制（_makeSection + bindSectionToggle +
+  // --expandable/--open），只换卡头内容——左侧状态位、「开始任务：模块名」、右侧时间。
+  // 运行中持续展开；收口时状态位原地改写为终态词、时间原地变为共用时，正常终态收起、
+  // 失败保持展开。卡头只在有正文后才可点（--expandable）。
+  // L2（阶段块）：头 = 「开始第 N 轮模块名」+ 开组时间，不回写终态与用时；正文是阶段
+  // 成果汇报与细则。L2 本身就是成果：开始句与成果句常显，细则默认折叠。
+  function _stageText(rec) {
+    const f = rec.fields || {};
+    const name = f.module_name || rec.title || '';
+    return Number.isInteger(f.round_no)
+      ? '开始第 ' + f.round_no + ' 轮' + name
+      : '开始' + name;
+  }
+  function _makeTaskCard(rec, headless) {
+    const sec = _makeSection('session', rec.ts || '', '', '');
+    sec.classList.add('log-section--group', 'log-section--open'); // 运行中持续展开
+    const head = sec.querySelector('.log-section-head');
+    const msg = head.querySelector('.log-msg');
+    const meta = head.querySelector('.log-section-meta');
+    const time = meta.querySelector('.log-time');
+    const status = document.createElement('span');
+    status.className = 'log-status log-status--run';
+    status.textContent = '进行中';
+    head.insertBefore(status, msg); // 状态位在左，开始句紧随
     const fields = rec.fields || {};
-    const name = document.createElement('span');
-    name.className = 'log-card-name';
-    name.textContent = fields.module_name || rec.title || '';
-    if (!name.textContent) head.classList.add('log-card-head--empty');
-    head.appendChild(name);
-    if (Number.isInteger(fields.round_no)) {
-      const round = document.createElement('span');
-      round.className = 'log-card-round';
-      round.textContent = '第 ' + fields.round_no + ' 轮';
-      head.appendChild(round);
+    if (headless) {
+      msg.textContent = '开始任务：（开组记录已截断）';
+    } else if (fields.parent_group_id) {
+      // 上级开组记录不在场（环形缓冲冲出）：仍按 L1 卡渲染以保住终态，身份按阶段写
+      msg.textContent = _stageText(rec);
+    } else {
+      msg.textContent = '开始任务：' + (fields.module_name || rec.title || '');
     }
-    const right = document.createElement('span');
-    right.className = 'log-card-right';
-    head.appendChild(right);
+    head.title = msg.textContent;
+    return {
+      kind: 'task', sec, body: sec.querySelector('.log-section-body'),
+      status, time, reports: [], zone: null,
+    };
+  }
+  function _makeStageBlock(rec) {
+    const sec = document.createElement('div');
+    sec.className = 'log-stage';
+    const head = document.createElement('div');
+    head.className = 'log-line log-stage-head';
+    const text = _stageText(rec);
+    head.title = text;
+    const msg = document.createElement('span');
+    msg.className = 'log-msg';
+    msg.textContent = text;
+    const meta = document.createElement('span');
+    meta.className = 'log-stage-meta';
+    const time = document.createElement('span');
+    time.className = 'log-time';
+    time.textContent = rec.ts || '';
+    meta.appendChild(time);
+    head.appendChild(msg);
+    head.appendChild(meta);
     const body = document.createElement('div');
-    body.className = 'log-card-body';
+    body.className = 'log-stage-body';
     sec.appendChild(head);
     sec.appendChild(body);
-    head.addEventListener('click', () => {
-      sec.classList.toggle('log-card--closed');
-      _syncTopBtn();
-    });
-    $('log-area').appendChild(sec);
-    return { sec, right, body, reports: [], pending: [], zone: null, headless: !!headless };
+    return { kind: 'stage', sec, body, reports: [], zone: null };
   }
 
-  // L2：汇报行 + 它自己的细则容器。文本与状态一旦落 DOM 不再改写。
+  // 正文落卡的那一刻 L1 卡头才获得可点承诺（--expandable），空卡不给；L2 阶段块不折叠。
+  function _fill(g, el) {
+    g.body.appendChild(el);
+    if (g.kind === 'task') g.sec.classList.add('log-section--expandable');
+  }
+
+  // L2：汇报行 + 它自己的细则容器。文本一旦落 DOM 不再改写；状态不挂行内徽章。
   function _makeReport(g, rec) {
     const line = document.createElement('div');
     line.className = 'log-line log-report';
-    const status = rec.fields && ROW_STATUS[rec.fields.report_status];
-    if (status) {
-      const pill = document.createElement('span');
-      pill.className = 'log-status ' + status[0];
-      pill.textContent = status[1];
-      line.appendChild(pill);
-    }
     const msg = document.createElement('span');
     msg.className = 'log-msg log-report-msg';
     msg.textContent = rec.message || '';
@@ -340,14 +363,14 @@
       line.classList.toggle('log-report--open');
       _syncTopBtn();
     });
-    g.body.appendChild(line);
-    g.body.appendChild(detail);
     g.reports.push(report);
+    _fill(g, line);
+    _fill(g, detail);
     return report;
   }
 
-  // 计数胶囊只在有细则时创建：空计数是纯噪音。
-  function _addDetail(host, rowEl) {
+  // 计数胶囊只在有细则时创建：空计数是纯噪音。L3 默认折叠，只有错误行自动展开。
+  function _addDetail(host, rowEl, level) {
     host.detail.appendChild(rowEl);
     host.count += 1;
     host.line.classList.add('log-report--expandable');
@@ -358,9 +381,10 @@
       host.meta.insertBefore(chip, host.meta.firstChild);
     }
     chip.textContent = String(host.count);
+    if (level === 'ERROR') host.line.classList.add('log-report--open');
   }
 
-  // 组级折叠：收组时仍悬空的细则，或整组没有汇报时的全部细则。
+  // 块内「细则」折叠区：还没有汇报可挂的细则落这里（实时建、默认折叠、之后不搬动）。
   function _groupZone(g) {
     if (g.zone) return g.zone;
     const line = document.createElement('div');
@@ -382,54 +406,37 @@
       line.classList.toggle('log-report--open');
       _syncTopBtn();
     });
-    g.body.appendChild(line);
-    g.body.appendChild(detail);
     g.zone = zone;
+    _fill(g, line);
+    _fill(g, detail);
     return zone;
   }
 
-  // 细则归属：同组第一条 seq 不早于它的汇报；还没到就等，丢了配对状态就落组级折叠。
-  // 无头组没有开组事件、也就等不到收组事件：细则直接落组级折叠，不留在待归属里。
-  function _placeDetail(g, rec, rowEl) {
-    const owner = g.reports.find((r) => r.seq >= rec.seq);
-    if (owner) { _addDetail(owner, rowEl); return; }
-    if (g.headless) { _addDetail(_groupZone(g), rowEl); return; }
-    g.pending.push({ seq: rec.seq, rowEl });
-  }
-  function _settlePending(g) {
-    if (!g.pending.length) return;
-    const rest = [];
-    g.pending.forEach((d) => {
-      const owner = g.reports.find((r) => r.seq >= d.seq);
-      if (owner) _addDetail(owner, d.rowEl); else rest.push(d);
-    });
-    g.pending = rest;
-  }
-  function _flushPending(g) {
-    g.pending.forEach((d) => _addDetail(_groupZone(g), d.rowEl));
-    g.pending = [];
+  // 细则归属：挂到它之前最近一条汇报；还没有汇报时落块内「细则」折叠区（实时建、默认
+  // 折叠、之后不搬动）。归属即时完成，没有待归属队列——细则不会因为等一条还没来的
+  // 汇报而在运行中不可见。
+  function _placeDetail(g, rec, rowEl, lvl) {
+    let owner = null;
+    g.reports.forEach((r) => { if (r.seq < rec.seq) owner = r; });
+    _addDetail(owner || _groupZone(g), rowEl, lvl);
   }
 
-  // 收组：悬空细则落组级折叠，终态与用时一次追加（运行中不占位）。
+  // 收组：L1 卡头原地收口——状态位改写为终态词、时间改写为「共用时 X」；正常终态收起，
+  // 失败保持展开。L2 阶段块不回写终态与用时（开始句与成果句已是它的全部）。
   function _closeGroup(g, rec) {
-    _flushPending(g);
+    if (g.kind !== 'task') return;
     const outcome = OUTCOME_STATUS[rec.outcome];
     if (outcome) {
-      const pill = document.createElement('span');
-      pill.className = 'log-status ' + outcome[0];
-      pill.textContent = outcome[1];
-      g.right.appendChild(pill);
+      g.status.className = 'log-status ' + outcome[0];
+      g.status.textContent = outcome[1];
     }
     if (Number.isFinite(rec.duration_ms)) {
-      const dur = document.createElement('span');
-      dur.className = 'log-card-dur';
-      dur.textContent = _fmtDuration(rec.duration_ms);
-      g.right.appendChild(dur);
+      g.time.textContent = '共用时 ' + _fmtDuration(rec.duration_ms);
     }
+    g.sec.classList.toggle('log-section--open', rec.outcome === 'failure');
   }
-  // gap 或日志流切换：已收到的细则保留，只清理待配对状态（归属可能已经配不准）。
+  // gap 或日志流切换：归属即时完成，没有待配对状态可清；只结束「其他日志」的旧帧合并段。
   function _settleAll() {
-    _openGroups.forEach((g) => { if (g.sec) _flushPending(g); });
     _staleRun = null;
   }
 
@@ -447,7 +454,8 @@
                _makeRow('INFO', hint, hint), true); // 系统级提示：无条件可见
       _staleRun = null; // 截断结束本段合并
     }
-    events.forEach((rec) => {
+    // 逐条容错：游标在渲染前已推进，一条坏记录不能吞掉整批事件。
+    function _renderEvent(rec) {
       _remember(rec);
       if (rec.event_type === 'group_start') {
         if (rec.kind === 'lifecycle') {
@@ -456,8 +464,18 @@
           _openGroups.set(rec.group_id, { sec: null });
           return;
         }
-        _openGroups.set(rec.group_id, _makeGroupCard(rec));
-        _bareDrop(); // L1 卡片在场即断开散行序列，后续散行另起容器
+        // 带父组号的是 L2 阶段块：嵌进父任务卡的卡体；父卡不在场就按 L1 卡渲染。
+        const parentId = rec.fields && rec.fields.parent_group_id;
+        const parent = parentId ? _openGroups.get(parentId) : null;
+        let g;
+        if (parent && parent.sec && parent.kind === 'task') {
+          g = _makeStageBlock(rec);
+          _fill(parent, g.sec);
+        } else {
+          g = _makeTaskCard(rec, false);
+        }
+        _openGroups.set(rec.group_id, g);
+        _bareDrop(); // 业务卡在场即断开散行序列，后续散行另起容器
         _staleRun = null;
         return;
       }
@@ -470,8 +488,8 @@
       // log 事件
       let g = rec.group_id ? _openGroups.get(rec.group_id) : null;
       if (rec.group_id && !g) {
-        // 无头组：组开事件已被环形缓冲冲出——建占位卡收正文，不丢行
-        g = _makeGroupCard({ title: '', fields: null }, true);
+        // 无头组：组开事件已被环形缓冲冲出——建占位卡头收正文，不丢行
+        g = _makeTaskCard({ ts: '', fields: null }, true);
         _openGroups.set(rec.group_id, g);
         _bareDrop();
         _staleRun = null;
@@ -487,10 +505,12 @@
       }
       if (rec.fields && rec.fields.layer === 'report') {
         _makeReport(g, rec);
-        _settlePending(g); // 早于这条汇报的细则现在有主了
         return;
       }
-      _placeDetail(g, rec, rowEl);
+      _placeDetail(g, rec, rowEl, lvl);
+    }
+    events.forEach((rec) => {
+      try { _renderEvent(rec); } catch (e) { console.error(e); }
     });
     fitTitles();
     if (followBottom) area.scrollTop = area.scrollHeight;

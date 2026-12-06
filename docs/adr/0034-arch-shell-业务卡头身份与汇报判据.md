@@ -19,7 +19,7 @@ ADR-0033 把业务卡定为 L1 分隔 / L2 追加汇报 / L3 折叠细则，形�
 
 ## 决策
 
-1. **卡头放身份信息**：`group_start.fields.module_name`（旧组回退 `title`）与 `fields.round_no`。收到 `group_end` 后一次追加 `outcome` 与 `duration_ms`。运行期间卡头只有身份，不显示终态、不占「进行中」位。卡头可点，整卡折叠。
+1. **卡头放身份信息**：`group_start.fields.module_name`（旧组回退 `title`）与 `fields.round_no`。收到 `group_end` 后一次追加 `outcome` 与 `duration_ms`。运行期间卡头只有身份，不显示终态、不占「进行中」位。卡头可点，整卡折叠——折叠机制复用容器卡那套（`.log-section-head` + `--expandable`/`--open`）：空卡不给可点承诺，展开走同一套高度过渡与悬浮提示，不另写一套。
 2. **汇报只认显式 `report`**：组内正文仅 `fields.layer == "report"` 是汇报，缺省与 `detail` 都是细则，含宿主 `step` 记录。
 3. **细则按 `seq` 归属**：挂到同组第一条不早于它的汇报；收组时仍悬空的细则、以及整组没有汇报时的全部细则，落卡内组级折叠；缺开组事件的无头组，细则直接落组级折叠。
 4. **行内徽章只渲染终态类**：`report_status` 取 `success` / `warning` / `error` / `incomplete` 时渲染，`running` 不渲染。层级与状态仍只由生产侧字段决定，前端不按级别、文本或行序推导。

@@ -897,40 +897,47 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; position: 
 }
 .log-section--expandable .log-section-head { cursor: pointer; }
 .log-section--expandable .log-section-head:hover { background: var(--maarm-border-light); }
-/* L1 卡片：卡头放身份信息（模块名 / 轮次），终态与用时在收组时一次追加；
-   运行中不占位——卡头在收组前只有身份，不显示「进行中」。 */
-.log-section--group { padding: 0; }
-.log-card-head {
-  display: flex; align-items: center; gap: 8px;
-  padding: 9px 12px; cursor: pointer; user-select: none;
-  border-bottom: 1px solid var(--maarm-border-light);
-  transition: background var(--maarm-duration-fast) ease;
+/* L1 任务卡：折叠机制复用容器卡（.log-section-head + --expandable/--open），卡头 = 左侧
+   状态位 + 「开始任务：模块名」+ 右侧时间；收口时状态位原地改写为终态词、时间原地变共用时。
+   空卡不给可点承诺、不留空白；卡头左缘与正文对齐（卡体内衬 12px），开始句不撑满。 */
+.log-section--group .log-section-head { margin: 0 -8px; }
+.log-section--group .log-section-head .log-msg { flex: 0 1 auto; }
+/* L2 阶段块：嵌在 L1 卡体内，左侧竖线标出「任务里的一个阶段」。头 = 开始句 + 开组时间
+   （不回写终态与用时）；正文 = 阶段成果汇报 + 细则折叠区。
+   头同时挂 .log-line：选择器带 .log-line 提权，否则后声明的同级规则会顶掉内衬与对齐。 */
+.log-stage {
+  border-left: 2px solid var(--maarm-border-light);
+  padding-left: 10px;
+  margin: 2px 0 6px;
 }
-.log-card-head:hover { background: var(--maarm-surface-hover); }
-.log-card-head--empty { display: none; }
-.log-card-name { font-size: 13px; font-weight: 600; color: var(--maarm-foreground); }
-.log-card-round { font-size: 12px; color: var(--maarm-foreground-muted); }
-.log-card-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-.log-card-dur { font-size: 12px; color: var(--maarm-foreground-muted); }
-.log-card-body { padding: 2px 12px 8px; }
-.log-card--closed .log-card-head { border-bottom-color: transparent; }
-.log-card--closed .log-card-body { display: none; }
-/* L2 汇报行：一句汇报 + 可选徽章 + 细则条数 + 时间；只追加，不改写。 */
-.log-report {
+.log-line.log-stage-head {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 6px 0 4px; font-size: 12px;
+  color: var(--maarm-foreground-secondary);
+}
+.log-stage-head .log-msg { flex: 0 1 auto; font-weight: 600; color: var(--maarm-foreground); }
+.log-stage-meta { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
+.log-stage-meta .log-time { font-size: 11px; color: var(--maarm-foreground-dim); }
+.log-stage-body > :first-child { border-top: none; }
+/* L2 汇报行：一句汇报 + 细则条数 + 时间；只追加，不改写，不挂行内徽章（状态由卡头状态位
+   与行文字色承载）。
+   选择器带 .log-line 提权：汇报行同时挂 .log-line，而 .log-line 的后声明同级规则会
+   顶掉这里的内衬与基线对齐（正文左缘比卡头缩进 10px、上下只剩 2px）。 */
+.log-line.log-report {
   display: flex; align-items: baseline; gap: 8px;
   padding: 7px 0; font-size: 13px; line-height: 1.5;
-  border-top: 1px solid var(--maarm-border-light);
   user-select: none;
   transition: background var(--maarm-duration-fast) ease;
 }
-.log-card-body > :first-child { border-top: none; }
-.log-section-body .log-report { border-top: none; }
+.log-section--group .log-report { border-top: 1px solid var(--maarm-border-light); }
+.log-section--group .log-section-body > :first-child { border-top: none; }
 .log-report--expandable { cursor: pointer; }
 .log-report--expandable:hover { background: var(--maarm-surface-hover); }
 .log-report .log-report-msg { color: var(--maarm-foreground); }
 .log-report-meta { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
 .log-report-meta .log-time { font-size: 11px; color: var(--maarm-foreground-dim); flex-shrink: 0; }
-/* L3 细则：默认折叠，只跟随自己那条汇报展开；展开时用左侧竖线标出归属。 */
+/* L3 细则：默认折叠，只跟随自己那条汇报（或块内「细则」区）展开；展开时用左侧竖线标出
+   归属。只有错误行自动展开，其余一律折叠。 */
 .log-report-detail {
   height: 0; overflow: hidden;
   border-left: 2px solid transparent;
@@ -951,8 +958,8 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; position: 
 .log-section--expandable .log-section-head:hover .log-count,
 .log-section--open .log-count { background: var(--maarm-border); color: var(--maarm-foreground-secondary); }
 
-/* 卡状态槽：徽章承载「卡头风险」= 组卡生命周期终态，词与色由
-   group_start.outcome / group_end.outcome 驱动，前端不再自行推导（契约 §8 第 9 步）。 */
+/* 卡头状态位：运行中「进行中」（脉冲），收口时原地改写为终态词——词与色由
+   group_end.outcome 驱动，前端不自行推导（契约 §8 第 9 步）。L2 阶段块不挂状态位。 */
 .log-status {
   flex-shrink: 0; font-size: 10px; font-weight: 600; line-height: 16px;
   padding: 0 7px; border-radius: 5px; letter-spacing: 0.5px;
