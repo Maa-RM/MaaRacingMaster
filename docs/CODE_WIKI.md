@@ -47,7 +47,7 @@ MaaRacingMaster.exe（薄 Launcher → app\ 下 Shell；exe manifest 自动 UAC 
 | 游戏分辨率 | `core/window_utils.py` `resize_game_window_720p`（连接时统一窗口）；各插件 ROI / 按钮按 720p 归一化 |
 | 截图通道 | WGC 中心缓存唯一、无回退通道，见 [ADR-0003](adr/0003-arch-core-运行时拓扑硬约束.md) |
 | 识别件选型（文字目标走 OCR，不裁模板） | [ADR-0029](adr/0029-arch-global-识别件选型定为文字优先三问.md)「文字优先三问」；引擎与调参真源 `core/ocr.py`，定位桥 `core/nav_graph.py` `MaaRM_Ocr`，颜色语义走 `MaaRM_ColorMatch` 取块桥（真源几何归一化，原生像素 roi 进不了 truth 几何闸） |
-| 奖励弹窗读取（标题检测 + 卡片几何，零业务语义） | `core/reward_popup.py`；标题模板 `core/resources/image/common_popup_reward_title.png` 与启动链同一份真源 |
+| 奖励弹窗读取（标题检测 + 卡片几何，零业务语义；脚手架，生产未接线） | `core/reward_popup.py`；标题模板 `core/resources/image/common_popup_reward_title.png` 与启动链同一份真源 |
 | 业务数值（ROI / 阈值 / 仲裁） | 各插件 `resources/pipeline/*.json` 与 `resources/policy/` 目录（文件名随插件自定，如 infinite_drive 为 `hud_regions.json`） |
 | 版本号 | git tag 为唯一信源，规则见 [AGENTS.md](../AGENTS.md) 与 [docs/RELEASE.md](./RELEASE.md) |
 
@@ -68,7 +68,7 @@ MaaRacingMaster.exe（薄 Launcher → app\ 下 Shell；exe manifest 自动 UAC 
 | 模板图与锚点（采集 / ROI） | [tools/pipeline/README.md](../tools/pipeline/README.md)（采集工作流 + 校验器；**仅符号类目标需要**，文字目标按 ADR-0029 走 OCR 免采集） |
 | 文字识别（OCR）引擎与调参 | `core/ocr.py`（跨插件共享底座的唯一真源）+ [core/CODE_WIKI.md §1.11](../maaracing_master/core/CODE_WIKI.md)；插件侧只留「文本怎么解释」的领域口径 |
 | 新节点识别件选型（OCR / ColorMatch / 模板） | [ADR-0029](adr/0029-arch-global-识别件选型定为文字优先三问.md)「文字优先三问」；桥实现 `core/nav_graph.py`（`MaaRM_Template` / `MaaRM_Ocr` / `MaaRM_ColorMatch`），弹窗文案兜底 `core/advance.py` |
-| 奖励弹窗（在位判据 / 卡片几何） | `core/reward_popup.py` + [core/CODE_WIKI.md §1.25](../maaracing_master/core/CODE_WIKI.md)；金样 `tests/fixtures/reward_popup_*.png` |
+| 奖励弹窗（在位判据 / 卡片几何；脚手架，生产未接线） | `core/reward_popup.py` + [core/CODE_WIKI.md §1.25](../maaracing_master/core/CODE_WIKI.md)；金样 `tests/fixtures/reward_popup_*.png` |
 | 页面图节点 / 连线 | `plugins/<id>/resources/pipeline/*.json`，用 MPE 编辑（入口见 pipeline README） |
 | GUI 窗口 / 前端 / 图标 | [apps/MaaRacingMaster.Shell/README.md](../apps/MaaRacingMaster.Shell/README.md) 与其 [frontend/README.md](../apps/MaaRacingMaster.Shell/frontend/README.md) |
 | MaaFW 用法 / 协议行为 | [MAAFW_GUIDE.md](MAAFW_GUIDE.md)；冲突时以官方文档为准 |
