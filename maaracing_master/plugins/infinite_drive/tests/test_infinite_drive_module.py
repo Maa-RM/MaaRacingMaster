@@ -1756,6 +1756,35 @@ def test_settle_land_confirm_covers_both_landings() -> None:
         "infinite_drive.__confirm.准备页", m._MODE_ANCHOR}
 
 
+def test_settlement_arrow_is_recognized_over_different_road_backgrounds() -> None:
+    import json
+    from pathlib import Path
+
+    from maaracing_master.core.image_io import read_rgb
+    from maaracing_master.core.template_match import find_any_cs
+    from maaracing_master.plugins.infinite_drive import IMAGE_DIR, PIPELINE_DIR
+
+    graph = json.loads((PIPELINE_DIR / "infinite_drive.json").read_text(encoding="utf-8"))
+    node = graph["infinite_drive.点下一关"]
+    recognition = node["recognition"]["param"]["custom_recognition_param"]
+    settle = node["action"]["param"]["custom_action_param"]["settle"]
+    fixtures = Path(__file__).with_name("fixtures")
+    for name, arrow_visible in (("lane_mark", True), ("plain_road", True), ("preparation", False)):
+        # 夹具为原始搜索区裁片，保留真机像素尺度，不含区外信息。
+        frame = read_rgb(fixtures / f"settlement_next_{name}.png")
+        assert frame is not None
+        for params in (recognition, settle):
+            box, score, _ = find_any_cs(
+                frame, params["templates"], [IMAGE_DIR],
+                colorspace=params["colorspace"], threshold=params["threshold"],
+            )
+            assert (box is not None) == arrow_visible, (name, score)
+            if box is not None:
+                x1, y1, x2, y2 = box
+                assert 29 <= (x1 + x2) / 2 <= 33
+                assert 30 <= (y1 + y2) / 2 <= 35
+
+
 def test_start_assembles_startup_bundle_for_hall_return(monkeypatch) -> None:
     """崩溃层退路的退出控件规格住在启动链 bundle 里，装配时必须一起装。
 
