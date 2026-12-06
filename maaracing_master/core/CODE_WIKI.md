@@ -182,11 +182,13 @@
 
 环形缓冲存 `(seq, record)`，**记录是唯一事实源**，文件与 GUI 是它的两份投影：
 
-- **事件三型**：`log` / `group_start` / `group_end`；record 字段含 `schema_version, seq, event_type, group_id, session_id, ts, channel, level, kind, title, message, fields, outcome, has_warning, has_error, duration_ms`。
-- **kind**：机器枚举（`session` / `phase` / `loop` / `step` / `lifecycle`）。`lifecycle` 是宿主生命周期家务组（运行启动/收尾）：前端不建卡，组内行走「其他日志」门槛（ADR-0032）。
-- **显示层级字段**：插件随组内 log 事件带 `fields={"layer": "report"|"detail", "report_status": "running|success|warning|error|incomplete"}`。`report`（缺省）是 L2 汇报行，按时间追加、不改写；`detail` 是归属最近一条 L2 的 L3 细则，默认折叠。L2 徽章只读 `report_status`，前端不按级别或文本推导；旧记录无字段时按 L2 兼容、不挂徽章。
-- **API**：`logger.group(title, kind, channel)` → `GroupHandle`（`.log()` / `.end(outcome=None)` / `with` 糖）；`log(msg, level, channel, *, group_id=, fields=)` 返回 seq。`end` **首调定终态、重复调幂等**（墓碑 + `double_end` 计数）；野 `group_id` 降级为无组 + 计数。跨线程传**捕获的 group_id**（句柄不跨线程传递，方案 A 裁定）。
-- **状态模型**：开组即 `running`；`end` 缺省按组内 ERROR/WARNING **自动推导** failure/warning/success；显式 success 可与 has_warning 并存（WARNING=可恢复降级约定）；`Logger.close()`（sidecar 唯一收尾路径）把开着的组补 `incomplete`，只执行一次。
+- **事件三型**：`log` / `group_start` / `group_end`。完整字段见 [`Logger._make_record`](logger.py)。同一日志流内按 `seq` 排序，用 `group_id` 关联组事件与正文。
+- **业务卡头**：车队经营与极速狂飙在 `group_start.fields.module_name` 提供模块显示名。极速狂飙另带 `fields.round_no`，为本次运行从 1 起的起跑轮号。旧组可直接显示 `title`。未收到开组事件时用占位保留正文。收到 `group_end` 后一次追加其 `outcome` 和整数 `duration_ms`（毫秒）。开组事件的 `running` 只供生命周期使用，卡头运行期间只显示已有身份信息。
+- **显示层级**：组内正文仅 `log.fields.layer == "report"` 为汇报，其他行均为细则，包含缺字段的历史正文和宿主 `step` 记录。可选的 `log.fields.report_status` 由生产者提供，级别与正文文本不参与推导。`step` 默认按日志级别收组，步骤执行结果由 `last_step_outcome` 提供。已知 `kind=lifecycle` 的组仍走「其他日志」门槛（ADR-0032）。
+- **细则归属**：按 `seq` 挂到同组第一条不早于它的汇报。收组时悬空的细则留在组级折叠，无汇报的组也使用组级折叠。遇到显式 `gap` 或日志流切换时先保留已收到的待归属细则，再清理待配对状态。级别过滤也会造成 `seq` 跳号。缺少收组事件的卡保留已收到的内容与身份信息。
+- **可恢复的旧帧告警**：跳转图的两处旧帧 WARNING 随 `log.fields.diagnostic == "capture_stale"` 标识，组内按细则处理。「其他日志」中，同一会话、同一 `run_id` 下连续可见的同类告警可用首条承载后续细则。其他可见行、卡片边界或截断结束本段合并。原始事件仍可复制、导出和取证。真实帧缺失沿故障路径记录。
+- **API**：`logger.group(title, kind, channel, *, fields=None)` → `GroupHandle`（`.log()` / `.end(outcome=None)` / `with`）。开组 `fields` 与正文 `fields` 共用净化器。`log(msg, level, channel, *, group_id=, fields=)` 返回 seq。`end` **首调定终态、重复调幂等**（墓碑 + `double_end` 计数）。未知组号降级为无组并计数。跨线程传派发时捕获的 `group_id`。
+- **状态模型**：开组即 `running`。`end` 缺省按组内 ERROR/WARNING 自动推导 failure/warning/success。显式 success 可与 has_warning 并存。`Logger.close()` 在内存缓冲区把开着的组补为 `incomplete`。
 - **双投影**：文件=全事件流，组以 GH 风格 `::group:: 标题` / `::endgroup:: outcome` 标记（`%`→`%25`、`:`→`%3A`、换行→`%0A`）；GUI 文本行=仅 `log` 事件（`fetch_logs` 过渡期同返 `lines` 与 `events`，含 `next_seq/truncated/gap/schema_version/session_id`）。
 - **fields 先净化后入库**：JSON 标量、≤16 键 / 键 32 字符 / 串 200 字符、NaN/Inf→None、敏感键（password/token/secret/api_?key/cookie/authorization）剔除；违规只进 `internal_counters` 不记日志（防递归）、不向业务线程抛异常。
 - **channel 是写闸不是组归属**：组事件豁免级别门（结构完整性 > 体量控制，防无头组）；被门掉的行不参与终态推导。

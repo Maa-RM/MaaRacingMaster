@@ -38,7 +38,7 @@ def fresh_logger(tmp_path, monkeypatch):
 
 def test_events_channel_shape(fresh_logger):
     fresh_logger.log("plain")
-    g = fresh_logger.group("phase", kind="phase")
+    g = fresh_logger.group("phase", kind="phase", fields={"module_name": "测试", "round_no": 2})
     g.log("debug-detail", "DEBUG")   # 级别过滤：不进 events
     g.log("warn", "WARNING")
     g.end()
@@ -48,7 +48,10 @@ def test_events_channel_shape(fresh_logger):
     assert payload["session_id"] == fresh_logger.session_id
     types = [e["event_type"] for e in payload["events"]]
     assert types == ["log", "group_start", "log", "group_end"]  # DEBUG 滤除、组事件保留
+    start = payload["events"][1]
     end = payload["events"][-1]
+    assert start["group_id"] == g.id and start["fields"] == {"module_name": "测试", "round_no": 2}
+    assert start["duration_ms"] is None and end["duration_ms"] >= 0
     assert end["outcome"] == "warning" and end["group_id"] == g.id
 
 

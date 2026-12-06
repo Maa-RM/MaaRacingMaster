@@ -569,11 +569,11 @@ class Logger:
             return seq
 
     def group(self, title: str, kind: str | None = None,
-              channel: str | None = None) -> "GroupHandle":
+              channel: str | None = None, *, fields: dict | None = None) -> "GroupHandle":
         """开一个组（GUI 卡片的真源）。返回句柄；组事件不受通道级别闸门约束。
 
         kind 为稳定机器枚举字符串（phase/session/loop…），中文不进枚举；
-        非字符串 kind 记 None 并计数。
+        非字符串 kind 记 None 并计数。fields 随开组事件发布，使用与正文相同的净化规则。
         """
         with self._lock:
             if kind is not None and not isinstance(kind, str):
@@ -584,7 +584,7 @@ class Logger:
             rec = self._make_record(
                 "group_start", channel=channel or self.DEFAULT_CHANNEL, level="INFO",
                 title=self._as_text(title), kind=kind, group_id=gid,
-                outcome="running", seq=seq)
+                fields=self._sanitize_fields(fields), outcome="running", seq=seq)
             self._groups[gid] = {
                 "channel": rec["channel"], "kind": kind, "title": rec["title"],
                 "opened": time.monotonic(), "has_warning": False, "has_error": False,

@@ -19,6 +19,8 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
+from maaracing_master.core.logger import Logger
+
 # nav_graph 顶层 import maa，CI 轻依赖环境（只装 pytest+numpy+opencv-headless）下
 # 收集期即 ERROR 并中断整个 pytest 会话；按仓内既有口径整文件优雅跳过。
 try:
@@ -56,14 +58,38 @@ def test_screencap_injects_rgb_as_bgr(pure_maa):
     assert ctrl.last_frame_id == 7
 
 
-def test_stale_frame_is_reused(pure_maa):
+def test_stale_frame_is_reused(pure_maa, tmp_path, monkeypatch):
     """WGC 对静止画面不出新帧：帧龄超限只告警，继续复用最后一帧。"""
     cap = _FakeCapture()
+    logger = Logger(tmp_path)
+    monkeypatch.setattr(ng, "logger", logger)
     ctrl = ng.WgcapController(cap, stale_ms=100.0)
     cap.age = 100.1
     assert ctrl.screencap() is not None
     cap.age = 99.9
     assert ctrl.screencap() is not None  # 阈值内正常
+    events, *_ = logger.get_events_since(0)
+    assert len(events) == 1
+    assert events[0]["level"] == "WARNING" and events[0]["group_id"] is None
+    assert events[0]["fields"] == {"layer": "detail", "diagnostic": "capture_stale"}
+
+
+def test_nav_frame_warning_is_detail_in_its_group(pure_maa, tmp_path, monkeypatch):
+    logger = Logger(tmp_path)
+    monkeypatch.setattr(ng, "logger", logger)
+    group = logger.group("测试")
+    cap = _FakeCapture()
+    graph = ng.NavGraph(SimpleNamespace(capture=cap))
+    graph.set_log_group(group.id)
+
+    graph._check_frame_health()
+    cap.age = ng.FRAME_STATIC_WARN_MS + 1
+    graph._check_frame_health()
+
+    events, *_ = logger.get_events_since(0)
+    assert len(events) == 2
+    assert events[-1]["level"] == "WARNING" and events[-1]["group_id"] == group.id
+    assert events[-1]["fields"] == {"layer": "detail", "diagnostic": "capture_stale"}
 
 
 def test_missing_frame_raises(pure_maa):

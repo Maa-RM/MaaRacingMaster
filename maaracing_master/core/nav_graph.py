@@ -101,6 +101,7 @@ STOP_SETTLE_TIMEOUT_S = 10.0
 # 不变、帧龄持续增长——这不是采集坏了。只有 frame=None（采集器已停/未启动）
 # 才是基础设施故障；静止帧继续复用，由步骤总时限兜底。
 FRAME_STATIC_WARN_MS = 2000.0
+_CAPTURE_STALE_DIAGNOSTIC = "capture_stale"
 
 # ---- 桥识别器的缺省参数（**与原生同名键的默认值不同，这是有意为之**）----
 # 原生：TemplateMatch.threshold 0.7 / ColorMatch.method 4(RGB) / ColorMatch.connected false
@@ -1130,7 +1131,7 @@ def _post_pipeline_merged(resource: Resource, dirs: list[Path], tag: str,
     """
     def _lg(msg: str, level: str = "ERROR") -> None:
         if group_id is not None:
-            logger.log(msg, level, group_id=group_id)
+            logger.log(msg, level, group_id=group_id, fields={"layer": "detail"})
         else:
             logger.log(msg, level)
 
@@ -1273,11 +1274,15 @@ class NavGraph:
         """同步本图日志挂靠的业务组号（插件在组开/关时调用，不跨线程读隐式当前组）。"""
         self._log_gid = group_id
 
-    def _log(self, msg: str, level: str = "INFO") -> None:
-        if self._log_gid is not None:
-            logger.log(msg, level, group_id=self._log_gid)
+    def _log(self, msg: str, level: str = "INFO", *, diagnostic: str | None = None) -> None:
+        group_id = self._log_gid
+        fields = {"layer": "detail"}
+        if diagnostic is not None:
+            fields["diagnostic"] = diagnostic
+        if group_id is not None:
+            logger.log(msg, level, group_id=group_id, fields=fields)
         else:
-            logger.log(msg, level)
+            logger.log(msg, level, fields=fields if diagnostic is not None else None)
 
     @property
     def last_outcome(self) -> str | None:
@@ -1337,7 +1342,7 @@ class NavGraph:
             if now - self._last_static_warn >= 10.0:
                 self._last_static_warn = now
                 self._log(f"[跳转图] 画面已 {age:.0f}ms 无更新（加载页/后台暂停），"
-                          "继续使用最后一帧等待", "WARNING")
+                          "继续使用最后一帧等待", "WARNING", diagnostic=_CAPTURE_STALE_DIAGNOSTIC)
 
     # ---------- 调试流：导航段的状态与指针快照 ----------
 
@@ -2047,7 +2052,8 @@ class WgcapController(CustomController):
             if now - self._stale_warn_at >= 10.0:
                 self._stale_warn_at = now
                 logger.log(f"[跳转图] 画面已 {age:.0f}ms 无更新（加载页/后台暂停），"
-                           "继续使用最后一帧", "WARNING")
+                           "继续使用最后一帧", "WARNING",
+                           fields={"layer": "detail", "diagnostic": _CAPTURE_STALE_DIAGNOSTIC})
         self.last_frame_id = int(fid)
         return np.ascontiguousarray(frame[:, :, ::-1])  # RGB → BGR（框架契约）
 
