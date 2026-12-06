@@ -565,6 +565,20 @@ def test_single_business_group_and_success(log_env):
     assert all(r["group_id"] == gid for r in _log_records(lg)), "正文必须都归同一张卡"
 
 
+def test_report_layers_on_business_card(log_env):
+    """任务开始与结束是 L2 汇报；中间收菜结果可按需降为 L3 细则。"""
+    ctx, _graphs, lg = log_env
+    mod = m.MotorcadeModule(ctx)
+    assert mod.start() is True
+    logs = _log_records(lg)
+    assert logs[0]["fields"] == {"layer": "report", "report_status": "running"}
+    assert "任务 车队经营 开始" in logs[0]["message"]
+    end = logs[-1]
+    assert end["fields"]["layer"] == "report"
+    assert end["fields"]["report_status"] in ("success", "warning")
+    assert "用时" in end["message"]
+
+
 def test_shop_success_stays_in_the_same_group(log_env, monkeypatch):
     """商店段不再另开组：成功购买也只落同一张业务卡。"""
     ctx, _graphs, lg = log_env

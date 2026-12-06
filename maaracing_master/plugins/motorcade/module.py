@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import time
+
 from maaracing_master.core.base import ActivityContext, ActivityModule
 from maaracing_master.core.builtin_steps import STARTUP_IMAGE_DIR, STARTUP_PIPELINE
 from maaracing_master.core.hall_return import return_to_hall
@@ -154,12 +156,15 @@ class MotorcadeModule(ActivityModule):
     # ---------- 结构化日志组归属（speedrush 同款线性组链，类内薄方法） ----------
 
     def _tlog(self, msg: str, level: str = "INFO", *,
-              progress: str | None = None) -> None:
+              layer: str = "report", status: str | None = None) -> None:
         """阶段日志：开组期间归当前组，无组时落普通日志（测试桩/前提判定）。
 
-        progress 是给日志面板卡头第二行的进度句：一句汇报，不拼字段。
+        `layer=report` 是 L2 汇报行（缺省），`detail` 是挂最近汇报的 L3 细则；
+        `status` 是 L2 徽章（running/success/warning/error/incomplete），只由生产侧给。
         """
-        fields = {"progress": progress} if progress else None
+        fields: dict[str, str] = {"layer": layer}
+        if status:
+            fields["report_status"] = status
         g = self._log_grp
         if g is not None:
             g.log(msg, level, fields=fields)
@@ -212,12 +217,13 @@ class MotorcadeModule(ActivityModule):
         if start_from is not None:
             # 本模块没有阶段，任何起点都不是合法断点（GUI 也不提供选择，直调才可能传进来）
             raise ValueError(f"[{type(self).ID}] 无细分阶段，不接受断点起点「{start_from}」")
+        started = time.monotonic()
         self._open_grp("[车队经营]", "session")
         if self._auto_buy_parts:
-            start_msg = f"本次将收菜，并按「{_SCOPE_LABELS[self._buy_scope]}」范围购买配件。"
+            start_msg = f"任务 车队经营 开始：收菜，并按「{_SCOPE_LABELS[self._buy_scope]}」范围购买配件。"
         else:
-            start_msg = "本次将收菜，不购买配件。"
-        self._tlog(f"[车队经营] {start_msg}", progress="正在收菜")
+            start_msg = "任务 车队经营 开始：收菜，不购买配件。"
+        self._tlog(f"[车队经营] {start_msg}", status="running")
         ok = False
         # 未走到任何已知出口（跑图异常）时按 failure 收尾，不让业务卡悬空。
         outcome = "failure"
@@ -232,7 +238,8 @@ class MotorcadeModule(ActivityModule):
             self._graph = graph
             self._sync_log_group()   # 图对象晚于开组创建：补一次组号同步
             if not graph.load():
-                self._tlog("[车队经营] 导航图加载失败，模块终止", "ERROR")
+                self._tlog("[车队经营] 导航图加载失败，任务未开始。", "ERROR",
+                           status="error")
                 return False
             ok = graph.run("motorcade.boot", reached=_MAP_EXIT,
                            terminals={"startup.anchor.hall_race": "hall_fallback"},
@@ -241,18 +248,19 @@ class MotorcadeModule(ActivityModule):
             if not ok and graph.last_outcome == "hall_fallback":
                 # 出口没认到、图按老路经「点返回」退回了大厅：任务走完了，按完成
                 # 处理，但如实记降级——这一步没停在预期位置，商店段会走大厅入口。
-                self._tlog("[车队经营] 地图出口未认到，已按原路退回大厅", "WARNING")
+                self._tlog("[车队经营] 地图出口未认到，已按原路退回大厅。", "WARNING",
+                           status="warning")
                 ok = True
                 at_map = False
             if not ok:
                 if not self._running() or graph.last_outcome == "stopped":
                     # 玩家主动停止不是故障：业务卡记未完成，停止事实用 INFO。
-                    self._tlog("[车队经营] 已停止：收菜未完成", "INFO",
-                               progress="已停止")
+                    self._tlog("[车队经营] 任务已停止：收菜未完成。", "INFO",
+                               status="incomplete")
                     outcome = "incomplete"
                 else:
-                    self._tlog(f"[车队经营] 收菜未完成（{graph.last_outcome}）", "ERROR",
-                               progress="收菜失败，流程未走完")
+                    self._tlog(f"[车队经营] 收菜未完成（{graph.last_outcome}）。", "ERROR",
+                               status="error")
                     outcome = "failure"
                 return False
             # 收菜完成：默认 success，降级与商店段在下面按实况覆盖。
@@ -260,27 +268,36 @@ class MotorcadeModule(ActivityModule):
             if at_map and not self._auto_buy_parts:
                 # 收菜停在地图主界面；关着自动购买时，退回大厅是本模块的收尾责任。
                 if return_to_hall(graph, shop_flow.HALL_ANCHOR):
-                    self._tlog("[车队经营] 收菜完成：已回到大厅",
-                               progress="收菜完成，已回到大厅")
+                    self._tlog("[车队经营] 收菜完成，已回到大厅。",
+                               status="success")
                 elif not self._running():
                     # 退大厅途中被停止：整项仍算未完成，不把玩家操作写成降级。
-                    self._tlog("[车队经营] 已停止：退场未完成", "INFO",
-                               progress="已停止")
+                    self._tlog("[车队经营] 任务已停止：退场未完成。", "INFO",
+                               status="incomplete")
                     outcome = "incomplete"
                     return False
                 else:
-                    self._tlog("[车队经营] 收菜完成，但退回大厅未确认", "WARNING",
-                               progress="收菜完成，但退回大厅未确认")
+                    self._tlog("[车队经营] 收菜完成，但退回大厅未确认。", "WARNING",
+                               status="warning")
                     outcome = "warning"
             elif at_map:
-                self._tlog("[车队经营] 收菜完成：任务已走完，停在地图交给商店段")
+                self._tlog("[车队经营] 收菜任务已走完，停在地图交给商店段。",
+                           layer="detail")
             else:
-                self._tlog("[车队经营] 收菜完成：已退回大厅",
-                           progress="收菜完成，已回到大厅")
+                self._tlog("[车队经营] 收菜完成，已退回大厅。",
+                           status="success")
             if self._auto_buy_parts:
                 ok, outcome = self._run_shop_phase(graph)
             return ok
         finally:
+            elapsed = max(0, int(round(time.monotonic() - started)))
+            tail = {
+                "incomplete": ("任务已停止", "incomplete"),
+                "failure": ("任务失败", "error"),
+                "warning": ("任务完成，有未确认项", "warning"),
+                "success": ("任务完成", "success"),
+            }.get(outcome, ("任务结束", "error"))
+            self._tlog(f"[车队经营] {tail[0]}，用时 {elapsed} 秒。", status=tail[1])
             self._end_grp(outcome)
 
     def _running(self) -> bool:
@@ -295,8 +312,7 @@ class MotorcadeModule(ActivityModule):
         """
         ctx = self.ctx
         assert ctx is not None, "离线模式（ctx=None）不可调用商店段"
-        self._tlog("[车队经营] 收菜完成，正在进入商店购买配件。",
-                   progress="收菜完成，正在购买配件")
+        self._tlog("[车队经营] 收菜完成，正在购买配件。", status="success")
         try:
             params = load_scan_params()
             buyer = shop_flow.ShopBuyer(
@@ -309,15 +325,15 @@ class MotorcadeModule(ActivityModule):
             buyer.run()
         except Exception as exc:  # noqa: BLE001 —— 商店段故障不拖垮已完成的收菜
             if not ctx.lifecycle.running:
-                self._tlog("[车队经营] 已停止：商店段中断", "INFO",
-                           progress="已停止")
+                self._tlog("[车队经营] 任务已停止：商店段中断。", "INFO",
+                           status="incomplete")
                 return False, "incomplete"
             self._tlog(f"[车队经营] 商店段异常，已跳过：{type(exc).__name__}: {exc}",
-                       "WARNING", progress="商店段异常，已跳过")
+                       "WARNING", status="warning")
             return True, "warning"
         if not ctx.lifecycle.running:
-            self._tlog("[车队经营] 已停止：商店段中断", "INFO",
-                       progress="已停止")
+            self._tlog("[车队经营] 任务已停止：商店段中断。", "INFO",
+                       status="incomplete")
             return False, "incomplete"
         return self._shop_outcome(buyer)
 
@@ -327,17 +343,15 @@ class MotorcadeModule(ActivityModule):
         outcome = str(getattr(buyer, "last_outcome", "") or "")
         if getattr(buyer, "last_leave_ok", None) is False:
             self._tlog(f"[车队经营] 商店段未完成：退回大厅未确认；"
-                       f"已确认购买 {purchased} 笔", "WARNING",
-                       progress=f"商店未完成：退回大厅未确认，已买 {purchased} 件")
+                       f"已确认购买 {purchased} 笔", "WARNING", status="warning")
             return True, "warning"
         if outcome == "completed" and getattr(buyer, "range_confirmed", False):
-            self._tlog(f"[车队经营] 商店购买完成：已确认购买 {purchased} 笔",
-                       progress=f"已完成，共购买 {purchased} 件配件")
+            self._tlog(f"[车队经营] 商店购买完成：已确认购买 {purchased} 笔。",
+                       status="success")
             return True, "success"
         reason = _SHOP_WARNING_REASONS.get(outcome, "购买范围未确认")
-        self._tlog(f"[车队经营] 商店段未完成：{reason}；已确认购买 {purchased} 笔",
-                   "WARNING",
-                   progress=f"商店未完成：{reason}，已买 {purchased} 件")
+        self._tlog(f"[车队经营] 商店段未完成：{reason}；已确认购买 {purchased} 笔。",
+                   "WARNING", status="warning")
         return True, "warning"
 
     def stop(self) -> None:

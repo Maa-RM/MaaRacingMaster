@@ -196,6 +196,20 @@ def test_insufficient_money_closes_dialog_and_keeps_trying(env):
     assert shop_flow.NODE_CLOSE in graph.runs
 
 
+def test_shop_logs_mark_report_and_detail(env):
+    """进店与范围结论是 L2 汇报；扫卡与重试是 L3 细则。"""
+    scans, _ = env
+    scans.extend([_selection(remaining=7)])
+    graph = _Graph(hits=_ENTERED)
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    calls = buyer.raw_log.call_args_list
+    assert any(c.args[:2] == ("[商店] 已进入经营商店。", "INFO")
+               and c.kwargs.get("layer") == "report"
+               and c.kwargs.get("status") == "running" for c in calls)
+    assert any(c.kwargs.get("layer") == "detail" for c in calls)
+
+
 def test_unclear_outcome_stops_buying(env):
     scans, _ = env
     scans.extend([_selection([_item()], remaining=7), _selection(remaining=7)])
@@ -229,8 +243,10 @@ def test_engine_unavailable_is_warning_not_error(env, monkeypatch):
     buyer = _buyer(graph, _Ctx())
     assert buyer.run() is True
     assert buyer.last_outcome == "shelf_unreadable"
-    buyer._log.assert_any_call("[商店] 文字检测引擎不可用，跳过商店段", "WARNING")
-    assert not [c for c in buyer._log.call_args_list
+    buyer.raw_log.assert_any_call(
+        "[商店] 文字检测引擎不可用，跳过商店段", "WARNING",
+        layer="detail", status=None)
+    assert not [c for c in buyer.raw_log.call_args_list
                 if len(c.args) > 1 and c.args[1] == "ERROR"]
 
 
@@ -254,8 +270,9 @@ def test_reconcile_reports_unverified_when_scans_are_not_comparable(env):
     graph = _RewardOnceGraph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG})
     buyer = _buyer(graph, _Ctx())
     assert buyer.run() is True
-    buyer._log.assert_any_call(
-        "[商店] 购买结果未核实（两次扫卡的读数覆盖不可比），继续", "WARNING")
+    buyer.raw_log.assert_any_call(
+        "[商店] 购买结果未核实（两次扫卡的读数覆盖不可比），继续", "WARNING",
+        layer="detail", status=None)
 
 
 def test_reconcile_treats_fewer_limit_rows_as_comparable(env):
@@ -272,7 +289,7 @@ def test_reconcile_treats_fewer_limit_rows_as_comparable(env):
     graph = _RewardOnceGraph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG})
     buyer = _buyer(graph, _Ctx())
     assert buyer.run() is True
-    assert not any("未核实" in str(c.args) for c in buyer._log.call_args_list)
+    assert not any("未核实" in str(c.args) for c in buyer.raw_log.call_args_list)
 
 
 # ---------- 查询未取得结果：不得驱动退路或重复扣款 ----------
@@ -316,8 +333,9 @@ def test_dialog_query_unknown_keeps_outcome_unconfirmed(env):
     buyer = _buyer(graph, _Ctx())
     assert buyer.run() is True
     assert buyer.purchased == 0
-    buyer._log.assert_any_call(
-        "[商店] 点卡后购买弹窗查询未取得结果：史诗零件-车架", "WARNING")
+    buyer.raw_log.assert_any_call(
+        "[商店] 点卡后购买弹窗查询未取得结果：史诗零件-车架", "WARNING",
+        layer="detail", status=None)
     assert shop_flow.NODE_BUY not in graph.runs
     assert shop_flow.NODE_CLOSE in graph.runs
 
@@ -331,10 +349,11 @@ def test_outcome_query_unknown_is_not_reported_as_no_feedback(env):
     buyer = _buyer(graph, _Ctx())
     assert buyer.run() is True
     assert buyer.purchased == 0
-    buyer._log.assert_any_call(
-        "[商店] 购买结果未取得（奖励/不足查询未完成），按未核实处理", "WARNING")
+    buyer.raw_log.assert_any_call(
+        "[商店] 购买结果未取得（奖励/不足查询未完成），按未核实处理", "WARNING",
+        layer="detail", status=None)
     assert not any("既没奖励也没不足提示" in str(c.args)
-                   for c in buyer._log.call_args_list)
+                   for c in buyer.raw_log.call_args_list)
 
 
 def test_claim_reward_unknown_is_not_treated_as_closed(env, monkeypatch):
@@ -356,8 +375,12 @@ def test_claim_reward_unknown_is_not_treated_as_closed(env, monkeypatch):
     buyer = _buyer(graph, _Ctx())
     assert buyer.run() is True
     assert buyer.purchased == 1
-    buyer._log.assert_any_call("[商店] 奖励弹窗关闭未确认（查询未取得结果）", "WARNING")
-    buyer._log.assert_any_call("[商店] 奖励弹窗未确认关闭，停止本轮后续购买", "WARNING")
+    buyer.raw_log.assert_any_call(
+        "[商店] 奖励弹窗关闭未确认（查询未取得结果）", "WARNING",
+        layer="detail", status=None)
+    buyer.raw_log.assert_any_call(
+        "[商店] 奖励弹窗未确认关闭，停止本轮后续购买", "WARNING",
+        layer="detail", status=None)
     assert graph.runs.count(shop_flow.NODE_BUY) == 1, "界面未确认恢复时不得再派下一笔购买"
 
 
