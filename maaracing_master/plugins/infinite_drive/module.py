@@ -467,7 +467,11 @@ class InfiniteDriveModule(ActivityModule):
         self._graph: NavGraph | None = None
         self._running = False
         self._stage_name: str | None = None
-        self._log_grp = None
+        self._task_grp = None   # 任务级 L1 句柄（整模块一张卡）
+        self._log_grp = None    # 当前轮次 L2 句柄；轮次开合不收任务级组
+        # 任务级终态聚合：启动阶段失败或任一轮 failure 抬成任务失败；任一轮 warning 留降级标记
+        self._task_failed = False
+        self._task_warned = False
         self._ocr: RapidOcrEngine | None = None
         self.last_settlement: dict[str, object] = {}
         self._drive_mode = self.DEFAULT_MODULE_CONFIG["drive_mode"]
@@ -513,28 +517,36 @@ class InfiniteDriveModule(ActivityModule):
     def current_stage(self) -> str | None:
         return self._stage_name
 
-    # ---------- 结构化日志组归属（speedrush 同款线性组链，类内薄方法） ----------
-    # 组是 GUI 卡片的真源：每个已起跑的轮次一张卡，轮尾一次性按显式终态收组。
+    # ---------- 结构化日志组归属（任务级 L1 卡 + 轮次级 L2 阶段块） ----------
+    # 组是 GUI 卡片的真源：模块启动开一张任务级 L1 卡，每轮开一个嵌在卡内的
+    # L2 阶段块，轮尾一次性按显式终态收轮次组；任务级组由 start 的 finally 收口。
     # 选卡与驾驶不再单独开组，只写本轮阶段进度；首轮前的启动故障保持无组，
-    # 落入「其他日志」。start 的 finally 只做兜底收组，正常轮尾已收时幂等空转。
+    # 落入「其他日志」。轮次句柄与任务级句柄分开持有，轮次开合不得收掉任务级组。
 
-    def _tlog(self, msg: str, level: str = "INFO", *,
-              layer: str = "detail", status: str | None = None) -> None:
-        """阶段日志：开组期间归当前组，无组时落普通日志（测试桩/前提判定）。
+    def _tlog(self, msg: str, level: str = "INFO", *, layer: str = "detail") -> None:
+        """阶段日志：轮次组开期间归当前 L2 组，无组时落普通日志（测试桩/前提判定）。
 
-        `layer=report` 标记轮次结果，`detail` 标记过程和诊断。`status` 提供汇报状态。
+        `layer=report` 标记轮次成果（结算、轮尾终态句、刷满提示），`detail`
+        标记过程和诊断（点击、跳转、等待、页面确认等无成果动作）。
         """
         fields: dict[str, str] = {"layer": layer}
-        if status:
-            fields["report_status"] = status
         g = self._log_grp
         if g is not None:
             g.log(msg, level, fields=fields)
         else:
             logger.log(msg, level)
 
+    def _open_task_grp(self) -> None:
+        """开任务级 L1 组；句柄独立持有，轮次开合与收组都不碰它。"""
+        if getattr(logger, "group", None) is None:
+            logger.log("[极速狂飙] 任务")   # 测试桩无 group()：保留 legacy 单行行为
+            return
+        self._task_grp = logger.group(
+            "[极速狂飙] 任务", kind="session",
+            fields={"module_name": self.NAME})
+
     def _open_grp(self, title: str, kind: str, *, round_no: int | None = None) -> None:
-        """开业务组；上一组先按组内告警/错误自动收尾，并把组号同步给导航图。"""
+        """开轮次 L2 组；上一轮次组先按组内告警/错误自动收尾，并把组号同步给导航图。"""
         if getattr(logger, "group", None) is None:
             logger.log(title)   # 测试桩无 group()：保留 legacy 单行行为
             return
@@ -542,11 +554,14 @@ class InfiniteDriveModule(ActivityModule):
         fields: dict[str, str | int] = {"module_name": self.NAME}
         if round_no is not None:
             fields["round_no"] = round_no
+            parent = getattr(self._task_grp, "id", None)
+            if parent is not None:
+                fields["parent_group_id"] = parent
         self._log_grp = logger.group(title, kind=kind, fields=fields)
         self._sync_log_group()
 
     def _end_grp(self, outcome: str | None = None) -> None:
-        """收尾当前组；outcome 缺省按组内 ERROR/WARNING 自动推导终态。幂等。"""
+        """收尾当前轮次组；outcome 缺省按组内 ERROR/WARNING 自动推导终态。幂等。"""
         g = self._log_grp
         if g is None:
             return
@@ -554,8 +569,33 @@ class InfiniteDriveModule(ActivityModule):
         g.end(outcome)
         self._sync_log_group()
 
+    def _end_task_grp(self, outcome: str) -> None:
+        """收尾任务级组；恰收一次、幂等——重复调用空转，不产生迟到 group_end。"""
+        g = self._task_grp
+        if g is None:
+            return
+        self._task_grp = None
+        g.end(outcome)
+
+    def _note_round_outcome(self, outcome: str | None) -> None:
+        """把一轮的终态并入任务级聚合：failure 抬成任务失败，warning 留降级标记。"""
+        if outcome == "failure":
+            self._task_failed = True
+        elif outcome == "warning":
+            self._task_warned = True
+
+    def _task_outcome(self, stopped: bool) -> str:
+        """任务级终态：失败 > 主动停止 incomplete > 轮次 warning > 正常 success。"""
+        if self._task_failed:
+            return "failure"
+        if stopped:
+            return "incomplete"
+        if self._task_warned:
+            return "warning"
+        return "success"
+
     def _sync_log_group(self) -> None:
-        """把当前组号交给导航图：图动作的日志在派发点取快照，不读隐式当前组。"""
+        """把当前轮次组号交给导航图：图动作的日志在派发点取快照，不读隐式当前组。"""
         graph = self._graph
         sync = getattr(graph, "set_log_group", None)
         if sync is not None:
@@ -625,6 +665,8 @@ class InfiniteDriveModule(ActivityModule):
             logger.log("[极速狂飙] 游戏窗口不是 16:9（模板与 ROI 按 720p 设计），模块终止", "ERROR")
             return False
         self._running = True
+        # 任务级 L1 卡：连接与 16:9 校验通过之后、导航图装配之前开组。
+        self._open_task_grp()
         # 启动决策同样过档位判据：绕过 set_module_config 写进来的录制态不生效。
         self._record_mode = bool(self.normalize_config({
             "drive_mode": self._drive_mode,
@@ -632,8 +674,8 @@ class InfiniteDriveModule(ActivityModule):
         record_active = self._record_mode
         ok = False
         try:
-            # 首轮前不占业务组：图加载/自动驾驶启动失败保持无组 ERROR，落入
-            # 「其他日志」；正常初始化信息写进首轮正文（见 _run_flow）。
+            # 首轮前的启动故障保持无组 ERROR，落入「其他日志」：即使任务级组
+            # 已开着，这两行也不走会归组的 _tlog；正常初始化信息写进首轮正文。
             graph = NavGraph(self.ctx)
             graph.add_plugin(PIPELINE_DIR, IMAGE_DIR)
             # 崩溃层退路（core.hall_return）按名取退出控件规格（startup.spec.*），
@@ -642,7 +684,8 @@ class InfiniteDriveModule(ActivityModule):
             graph.add_plugin(STARTUP_PIPELINE, STARTUP_IMAGE_DIR)
             self._graph = graph
             if not graph.load():
-                self._tlog("[极速狂飙] 资源加载失败，模块终止", "ERROR")
+                self._task_failed = True
+                logger.log("[极速狂飙] 资源加载失败，模块终止", "ERROR")
                 self._graph = None
                 return False
             index = 0
@@ -657,9 +700,14 @@ class InfiniteDriveModule(ActivityModule):
                     self._lane_drive = LaneDrive()
                     self._lane_drive.start()
                 except Exception as exc:  # noqa: BLE001 —— 模型缺失或会话启动失败
-                    self._tlog(f"[极速狂飙] 自动驾驶启动失败，请检查模型包：{exc}", "ERROR")
+                    self._task_failed = True
+                    logger.log(f"[极速狂飙] 自动驾驶启动失败，请检查模型包：{exc}", "ERROR")
                     return False
             ok = self._run_flow(index)
+        except BaseException:
+            # 未预期异常逃出流程：任务级卡按失败收口，异常原样上抛（不吞）。
+            self._task_failed = True
+            raise
         finally:
             if self._lane_drive is not None:
                 self._lane_drive.stop()
@@ -671,6 +719,9 @@ class InfiniteDriveModule(ActivityModule):
             # 正常轮尾已显式收组，这里只兜底：停止信号收 incomplete，其余按组内
             # ERROR/WARNING 自动判终态；组已收时 _end_grp 幂等空转。
             self._end_grp("incomplete" if stopped else None)
+            # 任务级组恰收一次：终态按整个任务聚合；停止不写停止句（由控制器
+            # 「运行收尾」记录），L1 只以终态收口。
+            self._end_task_grp(self._task_outcome(stopped))
             self._stage_name = None
         return ok
 
@@ -944,6 +995,7 @@ class InfiniteDriveModule(ActivityModule):
                     else:
                         self._tlog(fail_reason or "本轮异常中止", "ERROR", layer="report")
                 self._end_grp(outcome)
+                self._note_round_outcome(outcome)
         return True
 
     def _alive(self) -> bool:

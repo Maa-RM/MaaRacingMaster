@@ -154,14 +154,13 @@ class MotorcadeModule(ActivityModule):
     # ---------- 结构化日志组归属（speedrush 同款线性组链，类内薄方法） ----------
 
     def _tlog(self, msg: str, level: str = "INFO", *,
-              layer: str = "report", status: str | None = None) -> None:
+              layer: str = "detail") -> None:
         """阶段日志：开组期间归当前组，无组时落普通日志（测试桩/前提判定）。
 
-        `layer=report` 标记阶段结果，`detail` 标记过程和诊断。`status` 提供汇报状态。
+        `layer=report` 标记本段收口结果（完成 / 降级 / 停止 / 失败的终态事实），
+        `detail` 标记过程、导航与中途诊断。默认 detail 防漏标：只有收口句显式提 report。
         """
         fields: dict[str, str] = {"layer": layer}
-        if status:
-            fields["report_status"] = status
         g = self._log_grp
         if g is not None:
             g.log(msg, level, fields=fields)
@@ -250,10 +249,11 @@ class MotorcadeModule(ActivityModule):
             if not ok:
                 if not self._running() or graph.last_outcome == "stopped":
                     # 玩家主动停止不是故障：业务卡记未完成，停止事实用 INFO。
-                    self._tlog("已停止，收菜未完成", "INFO")
+                    self._tlog("已停止，收菜未完成", "INFO", layer="report")
                     outcome = "incomplete"
                 else:
-                    self._tlog(f"收菜未完成（{graph.last_outcome}）", "ERROR")
+                    self._tlog(f"收菜未完成（{graph.last_outcome}）", "ERROR",
+                               layer="report")
                     outcome = "failure"
                 return False
             # 收菜完成：默认 success，降级与商店段在下面按实况覆盖。
@@ -261,14 +261,15 @@ class MotorcadeModule(ActivityModule):
             if at_map and not self._auto_buy_parts:
                 # 收菜停在地图主界面；关着自动购买时，退回大厅是本模块的收尾责任。
                 if return_to_hall(graph, shop_flow.HALL_ANCHOR):
-                    self._tlog("收菜完成，已回大厅")
+                    self._tlog("收菜完成，已回大厅", layer="report")
                 elif not self._running():
                     # 退大厅途中被停止：整项仍算未完成，不把玩家操作写成降级。
-                    self._tlog("已停止，退回大厅未完成", "INFO")
+                    self._tlog("已停止，退回大厅未完成", "INFO", layer="report")
                     outcome = "incomplete"
                     return False
                 else:
-                    self._tlog("收菜完成，退回大厅未确认", "WARNING")
+                    self._tlog("收菜完成，退回大厅未确认", "WARNING",
+                               layer="report")
                     outcome = "warning"
             elif at_map:
                 self._tlog("收菜完成，进入商店", layer="detail")
@@ -309,14 +310,14 @@ class MotorcadeModule(ActivityModule):
             buyer.run()
         except Exception as exc:  # noqa: BLE001 —— 商店段故障不拖垮已完成的收菜
             if not ctx.lifecycle.running:
-                self._tlog("已停止，购买未完成", "INFO")
+                self._tlog("已停止，购买未完成", "INFO", layer="report")
                 return False, "incomplete"
             self._tlog(f"商店异常详情：{type(exc).__name__}: {exc}",
                        "WARNING", layer="detail")
-            self._tlog("收菜已完成；商店异常，已跳过", "WARNING")
+            self._tlog("收菜已完成；商店异常，已跳过", "WARNING", layer="report")
             return True, "warning"
         if not ctx.lifecycle.running:
-            self._tlog("已停止，购买未完成", "INFO")
+            self._tlog("已停止，购买未完成", "INFO", layer="report")
             return False, "incomplete"
         return self._shop_outcome(buyer)
 
@@ -326,19 +327,20 @@ class MotorcadeModule(ActivityModule):
         outcome = str(getattr(buyer, "last_outcome", "") or "")
         if getattr(buyer, "last_leave_ok", None) is False:
             bought = f"已买 {purchased} 笔，" if purchased else ""
-            self._tlog(f"收菜已完成；{bought}买完退回大厅未确认", "WARNING")
+            self._tlog(f"收菜已完成；{bought}买完退回大厅未确认", "WARNING",
+                       layer="report")
             return True, "warning"
         if outcome == "completed" and getattr(buyer, "range_confirmed", False):
             msg = (f"收菜完成，已买 {purchased} 笔配件"
                    if purchased else "收菜完成，商店无可买配件")
-            self._tlog(msg)
+            self._tlog(msg, layer="report")
             return True, "success"
         reason = _SHOP_WARNING_REASONS.get(outcome, "有商品没认全，未买全")
         if purchased:
             msg = f"收菜已完成；已买 {purchased} 笔，{reason}"
         else:
             msg = f"收菜已完成；{reason}，本次未购买"
-        self._tlog(msg, "WARNING")
+        self._tlog(msg, "WARNING", layer="report")
         return True, "warning"
 
     def stop(self) -> None:

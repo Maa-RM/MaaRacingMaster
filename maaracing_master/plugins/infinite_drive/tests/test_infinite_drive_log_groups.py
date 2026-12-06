@@ -1,13 +1,18 @@
 # -*- coding: utf-8 -*-
-"""无限驾驶轮次卡边界与终态验收。
+"""极速狂飙日志分组边界与终态验收。
 
-锁五件事：
-1. _tlog 开组期间归当前组，组终态按组内 ERROR/WARNING 自动推导；
-2. logger 无 group()（测试桩）时 _open_grp 回退 legacy 单行；
+结构：一张任务级 L1 卡（模块启动开、模块结束收）+ 每轮一个嵌在卡内的
+L2 阶段块（轮尾一次性按显式终态收）。锁七件事：
+
+1. _tlog 开组期间归当前轮次组，组终态按组内 ERROR/WARNING 自动推导；
+2. logger 无 group()（测试桩）时 _open_grp / _open_task_grp 回退 legacy 单行；
 3. 停止路径显式 incomplete 与组内错误并存；
-4. 一轮一张卡：首轮前失败无组 ERROR、首轮前停止零轮卡、选卡与驾驶只写
+4. 一轮一张 L2 块：首轮前失败无组 ERROR、首轮前停止零 L2 块、选卡与驾驶只写
    阶段进度，每个 group_start 恰有一个 group_end；
-5. 轮尾显式终态：success / warning / failure / incomplete。
+5. 轮尾显式终态：success / warning / failure / incomplete；
+6. 任务级组 fields 恰为 module_name；轮次组 parent_group_id 指向任务级组号；
+7. 任务级终态按整个任务聚合：failure > incomplete > warning > success，
+   任务级组在模块结束时恰收一次；启动故障仍是无组 ERROR，L1 卡体不写停止句。
 
 结构锁本身在 tests/test_log_attribution.py + tests/log_sites.py，此处只验行为。
 """
@@ -44,6 +49,21 @@ def _assert_all_paired(recs):
         assert events == ["group_start", "group_end"], (gid, events)
 
 
+def _starts(recs):
+    return [r for r in recs if r["event_type"] == "group_start"]
+
+
+def _ends(recs):
+    return [r for r in recs if r["event_type"] == "group_end"]
+
+
+def _task_start(recs):
+    """任务级 L1 开组记录：fields 不带 round_no 与 parent_group_id。"""
+    return next(r for r in _starts(recs)
+                if "round_no" not in (r["fields"] or {})
+                and "parent_group_id" not in (r["fields"] or {}))
+
+
 class _FlowCtx:
     lifecycle = SimpleNamespace(running=True, sleep=lambda _seconds: True)
 
@@ -66,6 +86,25 @@ class _ModeGraph(_AllOkGraph):
         return ProbeOutcome.HIT if node == imod._MODE_ANCHOR else ProbeOutcome.MISS
 
 
+class _StartGraph(_AllOkGraph):
+    """start() 全链路用桩图：装配与加载都成功，导航动作由方法桩接管。"""
+
+    def __init__(self, _ctx=None):
+        pass
+
+    def add_plugin(self, *_args):
+        pass
+
+    def load(self):
+        return True
+
+    def request_stop(self):
+        pass
+
+    def shutdown(self):
+        return True
+
+
 def _flow_module(monkeypatch, *, round_total: int = 1):
     m = _module()
     m.ctx = _FlowCtx()
@@ -80,8 +119,24 @@ def _flow_module(monkeypatch, *, round_total: int = 1):
     return m
 
 
+def _start_module(monkeypatch, *, round_total: int = 1, lifecycle_running: bool = True):
+    """装配一条走 start() 全链路的模块：图桩加载成功，流程步由方法桩接管。"""
+    m = _module()
+    m.ctx = SimpleNamespace(
+        connect=lambda: True, check_window_aspect=lambda: True,
+        lifecycle=SimpleNamespace(running=lifecycle_running, sleep=lambda _s: True))
+    m._round_total = round_total
+    monkeypatch.setattr(imod, "NavGraph", lambda _ctx: _StartGraph())
+    monkeypatch.setattr(m, "_pick_cards", lambda phase: True)
+    monkeypatch.setattr(m, "_drive", lambda phase: True)
+    monkeypatch.setattr(m, "_run_step", lambda node, stage: True)
+    monkeypatch.setattr(m, "_read_settlement", lambda: None)
+    monkeypatch.setattr(m, "_read_level", lambda: 1)
+    return m
+
+
 def _round_ends(lg):
-    return [r for r in _recs(lg) if r["event_type"] == "group_end"]
+    return _ends(_recs(lg))
 
 
 # ---------- 底层开合与幂等 ----------
@@ -99,6 +154,7 @@ def test_tlog_routes_to_open_group_and_derives_warning(tmp_path, monkeypatch):
     gid = recs[0]["group_id"]
     assert recs[1]["group_id"] == gid and recs[2]["group_id"] == gid
     assert recs[0]["kind"] == "session" and recs[0]["outcome"] == "running"
+    assert recs[1]["fields"] == {"layer": "detail"}
     end = recs[-1]
     assert end["outcome"] == "warning" and end["has_warning"] is True
 
@@ -157,10 +213,57 @@ def test_end_grp_is_idempotent(tmp_path, monkeypatch):
     assert lg._groups == {}
 
 
+# ---------- 任务级 L1 组结构 ----------
+
+def test_task_group_fields_carry_module_name_only(tmp_path, monkeypatch):
+    """任务级组 fields 恰为 module_name：不带 round_no、不带 parent_group_id。"""
+    lg = Logger(tmp_path)
+    monkeypatch.setattr(imod, "logger", lg)
+    m = _module()
+    m._open_task_grp()
+    start = _starts(_recs(lg))[0]
+    assert start["fields"] == {"module_name": "极速狂飙"}
+    assert start["kind"] == "session"
+    m._end_task_grp("success")
+    _assert_all_paired(_recs(lg))
+
+
+def test_round_group_carries_parent_group_id(tmp_path, monkeypatch):
+    """轮次组 fields 带任务级组号；任务级句柄不被轮次收组带走。"""
+    lg = Logger(tmp_path)
+    monkeypatch.setattr(imod, "logger", lg)
+    m = _module()
+    m._open_task_grp()
+    task_gid = m._task_grp.id
+    m._open_grp("[极速狂飙] 第 1 轮", "session", round_no=1)
+    round_start = _starts(_recs(lg))[-1]
+    assert round_start["fields"] == {
+        "module_name": "极速狂飙", "round_no": 1, "parent_group_id": task_gid}
+    m._end_grp()
+    # 轮次组收口后任务级组仍在场，导航图组号回落到 None。
+    assert m._task_grp is not None
+    assert task_gid in lg._groups
+    m._end_task_grp("success")
+    _assert_all_paired(_recs(lg))
+
+
+def test_task_group_close_is_idempotent(tmp_path, monkeypatch):
+    """任务级组重复收口不产生迟到 group_end。"""
+    lg = Logger(tmp_path)
+    monkeypatch.setattr(imod, "logger", lg)
+    m = _module()
+    m._open_task_grp()
+    m._end_task_grp("success")
+    m._end_task_grp("incomplete")
+    ends = _ends(_recs(lg))
+    assert [r["outcome"] for r in ends] == ["success"]
+    assert lg._groups == {}
+
+
 # ---------- 首轮前的启动故障与停止 ----------
 
 def test_start_graph_load_failure_logs_without_group(tmp_path, monkeypatch):
-    """首轮前图加载失败：无组 ERROR 落「其他日志」，不产生轮卡。"""
+    """首轮前图加载失败：ERROR 仍无组落「其他日志」，任务级组以 failure 收口。"""
     lg = Logger(tmp_path)
     monkeypatch.setattr(imod, "logger", lg)
 
@@ -184,14 +287,22 @@ def test_start_graph_load_failure_logs_without_group(tmp_path, monkeypatch):
     m = imod.InfiniteDriveModule(ctx)
     assert m.start() is False
     recs = _recs(lg)
-    assert [r["event_type"] for r in recs] == ["log"]
-    assert recs[0]["group_id"] is None and recs[0]["level"] == "ERROR"
-    assert "资源加载失败" in recs[0]["message"]
-    assert m._log_grp is None and lg._groups == {}
+    starts, ends = _starts(recs), _ends(recs)
+    assert len(starts) == 1 and len(ends) == 1
+    task = starts[0]
+    assert task["fields"] == {"module_name": "极速狂飙"}
+    assert ends[0]["group_id"] == task["group_id"] and ends[0]["outcome"] == "failure"
+    errors = [r for r in recs if r["event_type"] == "log" and r["level"] == "ERROR"]
+    assert len(errors) == 1
+    assert errors[0]["group_id"] is None and "资源加载失败" in errors[0]["message"]
+    # L1 卡体不挂任何启动故障行。
+    assert not [r for r in recs if r["group_id"] == task["group_id"]
+                and r["event_type"] == "log"]
+    assert m._log_grp is None and m._task_grp is None and lg._groups == {}
 
 
 def test_start_lane_drive_failure_logs_without_group(tmp_path, monkeypatch):
-    """首轮前自动驾驶启动失败：同样无组 ERROR，不提前开轮卡。"""
+    """首轮前自动驾驶启动失败：同样无组 ERROR，任务级组以 failure 收口。"""
     lg = Logger(tmp_path)
     monkeypatch.setattr(imod, "logger", lg)
 
@@ -224,14 +335,37 @@ def test_start_lane_drive_failure_logs_without_group(tmp_path, monkeypatch):
     m.set_module_config({"drive_mode": "depth"})
     assert m.start() is False
     recs = _recs(lg)
-    assert [r["event_type"] for r in recs] == ["log"]
-    assert recs[0]["group_id"] is None and recs[0]["level"] == "ERROR"
-    assert "自动驾驶启动失败" in recs[0]["message"]
+    starts, ends = _starts(recs), _ends(recs)
+    assert len(starts) == 1 and len(ends) == 1
+    assert ends[0]["outcome"] == "failure"
+    errors = [r for r in recs if r["event_type"] == "log" and r["level"] == "ERROR"]
+    assert len(errors) == 1
+    assert errors[0]["group_id"] is None and "自动驾驶启动失败" in errors[0]["message"]
     assert lg._groups == {}
 
 
-def test_start_stopped_before_first_round_yields_zero_cards(tmp_path, monkeypatch):
-    """首轮前主动停止：不提前开组，保持零轮卡（停止由控制器收尾记录）。"""
+def test_unexpected_exception_marks_task_failure(tmp_path, monkeypatch):
+    """未预期异常逃出流程：任务级组按 failure 收口，异常原样上抛（不吞）。"""
+    lg = Logger(tmp_path)
+    monkeypatch.setattr(imod, "logger", lg)
+    m = _start_module(monkeypatch, round_total=1)
+
+    def _boom(_index):
+        raise RuntimeError("流程炸了")
+
+    monkeypatch.setattr(m, "_run_flow", _boom)
+    with pytest.raises(RuntimeError, match="流程炸了"):
+        m.start()
+    recs = _recs(lg)
+    starts, ends = _starts(recs), _ends(recs)
+    assert len(starts) == 1 and len(ends) == 1
+    assert ends[0]["group_id"] == starts[0]["group_id"]
+    assert ends[0]["outcome"] == "failure"
+    assert m._task_grp is None and m._log_grp is None and lg._groups == {}
+
+
+def test_start_stopped_before_first_round_yields_zero_round_blocks(tmp_path, monkeypatch):
+    """首轮前主动停止：不开 L2 块；任务级组以 incomplete 收口，卡体不写停止句。"""
     lg = Logger(tmp_path)
     monkeypatch.setattr(imod, "logger", lg)
 
@@ -254,7 +388,12 @@ def test_start_stopped_before_first_round_yields_zero_cards(tmp_path, monkeypatc
                                                     sleep=lambda _s: True))
     m = imod.InfiniteDriveModule(ctx)
     assert m.start() is True
-    assert _recs(lg) == []
+    recs = _recs(lg)
+    starts, ends = _starts(recs), _ends(recs)
+    assert len(starts) == 1 and len(ends) == 1
+    assert ends[0]["outcome"] == "incomplete"
+    # 无轮次组、无卡体日志；停止由控制器「运行收尾」记录。
+    assert not [r for r in recs if r["event_type"] == "log"]
     assert m._round_no == 0 and lg._groups == {}
 
 
@@ -268,7 +407,7 @@ def test_each_round_group_closes_once(tmp_path, monkeypatch):
     assert m._run_flow(0) is True
 
     recs = _recs(lg)
-    starts = [r for r in recs if r["event_type"] == "group_start"]
+    starts = _starts(recs)
     assert [r["title"] for r in starts] == ["[极速狂飙] 第 1 轮", "[极速狂飙] 第 2 轮"]
     assert [r["fields"] for r in starts] == [
         {"module_name": "极速狂飙", "round_no": 1},
@@ -463,44 +602,69 @@ def test_second_round_stop_is_incomplete(tmp_path, monkeypatch):
     _assert_all_paired(_recs(lg))
 
 
-def test_start_normal_run_does_not_double_end_round(tmp_path, monkeypatch):
-    """正常模块结束：轮尾已显式收组，start 的 finally 只兜底、不再补一个 end。"""
+# ---------- 任务级终态聚合（start() 全链路） ----------
+
+def test_normal_run_task_group_success(tmp_path, monkeypatch):
+    """正常跑完：轮卡 success，任务级组恰收一次且 success；不补迟到 end。"""
     lg = Logger(tmp_path)
     monkeypatch.setattr(imod, "logger", lg)
-
-    class _Graph(_AllOkGraph):
-        def __init__(self, _ctx):
-            pass
-
-        def add_plugin(self, *_args):
-            pass
-
-        def load(self):
-            return True
-
-        def request_stop(self):
-            pass
-
-        def shutdown(self):
-            return True
-
-    monkeypatch.setattr(imod, "NavGraph", _Graph)
-    ctx = SimpleNamespace(connect=lambda: True, check_window_aspect=lambda: True,
-                          lifecycle=SimpleNamespace(running=True,
-                                                    sleep=lambda _s: True))
-    m = imod.InfiniteDriveModule(ctx)
-    m._round_total = 1
-    monkeypatch.setattr(m, "_pick_cards", lambda phase: True)
-    monkeypatch.setattr(m, "_drive", lambda phase: True)
-    monkeypatch.setattr(m, "_run_step", lambda node, stage: True)
-    monkeypatch.setattr(m, "_read_settlement", lambda: None)
-    monkeypatch.setattr(m, "_read_level", lambda: 1)
+    m = _start_module(monkeypatch, round_total=1)
 
     assert m.start() is True
-    ends = _round_ends(lg)
-    assert len(ends) == 1 and ends[0]["outcome"] == "success"
+    recs = _recs(lg)
+    starts, ends = _starts(recs), _ends(recs)
+    assert len(starts) == 2 and len(ends) == 2
+    task = _task_start(recs)
+    task_end = next(r for r in ends if r["group_id"] == task["group_id"])
+    round_end = next(r for r in ends if r["group_id"] != task["group_id"])
+    assert task_end["outcome"] == "success"
+    assert round_end["outcome"] == "success"
+    assert task["fields"] == {"module_name": "极速狂飙"}
+    round_start = next(r for r in starts if r["group_id"] != task["group_id"])
+    assert round_start["fields"]["parent_group_id"] == task["group_id"]
     assert lg._groups == {}
-    _assert_all_paired(_recs(lg))
+    _assert_all_paired(recs)
+
+
+def test_round_failure_marks_task_failure(tmp_path, monkeypatch):
+    """任一轮以 failure 收：任务级组终态 failure。"""
+    lg = Logger(tmp_path)
+    monkeypatch.setattr(imod, "logger", lg)
+    m = _start_module(monkeypatch, round_total=1)
+    m._resume_attempts = imod.RESUME_MAX
+    monkeypatch.setattr(m, "_run_step", lambda node, stage: False)
+
+    assert m.start() is False
+    recs = _recs(lg)
+    task = _task_start(recs)
+    task_end = next(r for r in _ends(recs) if r["group_id"] == task["group_id"])
+    round_end = next(r for r in _ends(recs) if r["group_id"] != task["group_id"])
+    assert round_end["outcome"] == "failure"
+    assert task_end["outcome"] == "failure"
+    assert lg._groups == {}
+
+
+def test_round_warning_marks_task_warning(tmp_path, monkeypatch):
+    """轮次以 warning 收（胜负面未识别）：任务级组终态 warning。"""
+    lg = Logger(tmp_path)
+    monkeypatch.setattr(imod, "logger", lg)
+    m = _start_module(monkeypatch, round_total=1)
+
+    class _ModeStartGraph(_StartGraph):
+        def probe(self, node, **_kwargs):
+            return ProbeOutcome.HIT if node == imod._MODE_ANCHOR else ProbeOutcome.MISS
+
+    monkeypatch.setattr(imod, "NavGraph", lambda _ctx: _ModeStartGraph())
+    m.last_settlement = {}
+
+    assert m.start() is True
+    recs = _recs(lg)
+    task = _task_start(recs)
+    task_end = next(r for r in _ends(recs) if r["group_id"] == task["group_id"])
+    round_end = next(r for r in _ends(recs) if r["group_id"] != task["group_id"])
+    assert round_end["outcome"] == "warning"
+    assert task_end["outcome"] == "warning"
+    assert lg._groups == {}
 
 
 def test_stop_between_rounds_leaves_only_finished_round(tmp_path, monkeypatch):

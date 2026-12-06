@@ -154,7 +154,8 @@ class Logger:
     # 同义包装，迟到站点应归到首个业务调用点。与 tests/log_sites.py 的静态扫描
     # 共享同一份口径——改这里必须同步改登记处的包装器断言。
     WRAPPER_FUNCS = frozenset({
-        "_tlog", "_mlog", "_clog", "_lg", "_log", "_run_group", "_open_grp", "log",
+        "_tlog", "_mlog", "_clog", "_lg", "_log", "_run_group", "_open_grp",
+        "_open_task_grp", "log",
     })
 
     # 会话关闭时给伴随写手的有界排空期限（秒）；期限内未收尾即终态化。

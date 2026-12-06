@@ -418,8 +418,11 @@ SITES: list[LogSite] = [
     # 只留组外前提判定、录制旁路两类无归属站点与包装器回退。
     _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._tlog', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：测试桩/组外前提判定才走到这里，归属与内容由调用方决定。'),
     _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._open_grp', '<dynamic>', 'INFO', 'state', 'wrapper', 'logger 无 group()（测试桩）时的 legacy 单行回退：开组动作降级为普通日志，内容与归属由调用方决定。'),
+    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._open_task_grp', '[极速狂飙] 任务', 'INFO', 'state', 'wrapper', 'logger 无 group()（测试桩）时的 legacy 单行回退：任务级开组动作降级为普通日志，内容与归属由调用方决定。'),
     _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule.start', '[极速狂飙] 窗口连接失败，模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
     _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule.start', '[极速狂飙] 游戏窗口不是 16:9（模板与 ROI 按 720p 设计），模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
+    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule.start', '[极速狂飙] 资源加载失败，模块终止', 'ERROR', 'cross', 'cross', '首轮前的启动故障：任务级卡虽已开，但故障原因按口径落「其他日志」自动展开，不进 L1 卡体；无归属可挂。'),
+    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule.start', '[极速狂飙] 自动驾驶启动失败，请检查模型包：{}', 'ERROR', 'cross', 'cross', '首轮前的启动故障：任务级卡虽已开，但故障原因按口径落「其他日志」自动展开，不进 L1 卡体；无归属可挂。'),
     _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._begin_recording', '[极速狂飙] 全程录制开启 → {}', 'INFO', 'state', 'cross', '录制旁路开启的回显：录制器不挂业务组，无归属可挂。'),
     _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._begin_recording', '[极速狂飙] 会话目录 {} 已存在，改写到 {}', 'WARNING', 'state', 'cross', '会话目录撞名改写的状态事件：录制旁路，无业务组可挂。'),
     _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._begin_recording', '[极速狂飙] 录制器启动失败（本轮不录制）: {}', 'WARNING', 'state', 'cross', '录制旁路启动失败的可恢复降级：不阻断流程，但本轮没有取证须让用户知道。'),

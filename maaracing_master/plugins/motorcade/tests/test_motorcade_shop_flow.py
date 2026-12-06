@@ -206,7 +206,7 @@ def test_shop_logs_are_details_until_module_reports_outcome(env):
     calls = buyer.raw_log.call_args_list
     assert any(c.args[:2] == ("已进入经营商店", "INFO")
                for c in calls)
-    assert all(c.kwargs == {"layer": "detail", "status": None} for c in calls)
+    assert all(c.kwargs == {"layer": "detail"} for c in calls)
 
 
 def test_unclear_outcome_stops_buying(env):
@@ -244,7 +244,7 @@ def test_engine_unavailable_is_warning_not_error(env, monkeypatch):
     assert buyer.last_outcome == "shelf_unreadable"
     buyer.raw_log.assert_any_call(
         "文字检测引擎不可用，跳过商店", "WARNING",
-        layer="detail", status=None)
+        layer="detail")
     assert not [c for c in buyer.raw_log.call_args_list
                 if len(c.args) > 1 and c.args[1] == "ERROR"]
 
@@ -271,7 +271,7 @@ def test_reconcile_reports_unverified_when_scans_are_not_comparable(env):
     assert buyer.run() is True
     buyer.raw_log.assert_any_call(
         "购买结果未核实（两次扫卡的读数覆盖不可比），继续", "WARNING",
-        layer="detail", status=None)
+        layer="detail")
 
 
 def test_reconcile_treats_fewer_limit_rows_as_comparable(env):
@@ -334,7 +334,7 @@ def test_dialog_query_unknown_keeps_outcome_unconfirmed(env):
     assert buyer.purchased == 0
     buyer.raw_log.assert_any_call(
         "点卡后购买弹窗查询未取得结果：史诗零件-车架", "WARNING",
-        layer="detail", status=None)
+        layer="detail")
     assert shop_flow.NODE_BUY not in graph.runs
     assert shop_flow.NODE_CLOSE in graph.runs
 
@@ -350,7 +350,7 @@ def test_outcome_query_unknown_is_not_reported_as_no_feedback(env):
     assert buyer.purchased == 0
     buyer.raw_log.assert_any_call(
         "购买结果未取得（奖励/不足查询未完成），按未核实处理", "WARNING",
-        layer="detail", status=None)
+        layer="detail")
     assert not any("既没奖励也没不足提示" in str(c.args)
                    for c in buyer.raw_log.call_args_list)
 
@@ -376,10 +376,10 @@ def test_claim_reward_unknown_is_not_treated_as_closed(env, monkeypatch):
     assert buyer.purchased == 1
     buyer.raw_log.assert_any_call(
         "奖励弹窗关闭未确认（查询未取得结果）", "WARNING",
-        layer="detail", status=None)
+        layer="detail")
     buyer.raw_log.assert_any_call(
         "奖励弹窗未确认关闭，停止本轮后续购买", "WARNING",
-        layer="detail", status=None)
+        layer="detail")
     assert graph.runs.count(shop_flow.NODE_BUY) == 1, "界面未确认恢复时不得再派下一笔购买"
 
 

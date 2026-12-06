@@ -76,7 +76,7 @@ class LogFn(Protocol):
     """日志回调：等级缺省 INFO，与模块的 `_tlog` 签名一致。"""
 
     def __call__(self, msg: str, level: str = "INFO", *,
-                 layer: str = "report", status: str | None = None) -> None: ...
+                 layer: str = "detail") -> None: ...
 
 
 @dataclass(frozen=True)
@@ -103,7 +103,7 @@ class ShopBuyer:
         self._cfg = cfg
         # 商店内部保留过程证据，模块在购买和退场都结束后汇报结果。
         def _shop_log(msg: str, level: str = "INFO") -> None:
-            log(msg, level, layer="detail", status=None)
+            log(msg, level, layer="detail")
 
         self._log = _shop_log
         self.raw_log = log
