@@ -525,15 +525,16 @@ class _ShopBuyerStub:
     """商店段收口桩：结构化属性即模块判断终态的唯一依据。"""
 
     def __init__(self, *, outcome="completed", range_confirmed=True,
-                 leave_ok=True, purchased=0, stop=False) -> None:
+                 leave_ok=True, purchased=0, stop=False, run_ok=True) -> None:
         self.last_outcome = outcome
         self.range_confirmed = range_confirmed
         self.last_leave_ok = leave_ok
         self.purchased = purchased
         self._stop = stop
+        self._run_ok = run_ok
 
     def run(self) -> bool:
-        return True
+        return self._run_ok
 
 
 def _install_buyer(monkeypatch, ctx, **kwargs):
@@ -724,3 +725,30 @@ def test_shop_exception_degrades_to_warning(log_env, monkeypatch):
     assert any("商店异常" in r["message"] for r in _log_records(lg, "WARNING"))
     reports = [r for r in _log_records(lg) if r["fields"]["layer"] == "report"]
     assert len(reports) == 1 and reports[0]["message"] == "收菜已完成；商店异常，已跳过"
+
+
+@pytest.mark.parametrize("outcome,purchased,reason", [
+    ("enter_failed", 0, "未能进入商店"),
+    ("shelf_unreadable", 0, "未读到货架"),
+    ("purchase_unknown", 1, "有商品购买结果未确认"),
+    ("purchase_unconfirmed", 1, "买完后界面未确认恢复"),
+    ("purchase_limit", 1, "购买笔数到上限"),
+    ("deadline", 1, "商店超时"),
+])
+def test_shop_reason_maps_to_warning_report(log_env, monkeypatch,
+                                            outcome, purchased, reason):
+    """每个商店收口原因都落到同一张卡的 WARNING 汇报，并带已确认笔数。"""
+    ctx, _graphs, lg = log_env
+    _install_buyer(monkeypatch, ctx, outcome=outcome, range_confirmed=False,
+                   leave_ok=None, purchased=purchased, run_ok=False)
+    mod = m.MotorcadeModule(ctx)
+    mod.set_module_config({"auto_buy_parts": True})
+    assert mod.start() is True
+    end = [e for e in _group_events(lg) if e["event_type"] == "group_end"]
+    assert len(end) == 1 and end[0]["outcome"] == "warning"
+    assert end[0]["has_warning"] is True
+    reports = [r for r in _log_records(lg) if r["fields"].get("layer") == "report"]
+    assert len(reports) == 1
+    assert reason in reports[0]["message"]
+    if purchased:
+        assert f"已买 {purchased} 笔" in reports[0]["message"]

@@ -112,10 +112,10 @@ _ENTERED = {shop_flow.NODE_CONFIRM_MAP, shop_flow.NODE_MARKET_DETAIL,
             shop_flow.NODE_SHOP_READY}
 
 
-def _buyer(graph, ctx, sleeps=None):
+def _buyer(graph, ctx, sleeps=None, cfg=None):
     return shop_flow.ShopBuyer(
         graph=graph, ctx=ctx, params=shop.load_scan_params(),
-        cfg=shop_flow.ShopFlowConfig(), log=MagicMock(),
+        cfg=cfg or shop_flow.ShopFlowConfig(), log=MagicMock(),
         ocr=MagicMock(), sleep=(sleeps.append if sleeps is not None else (lambda _s: None)),
     )
 
@@ -181,6 +181,71 @@ def test_successful_purchase_claims_reward_and_reconciles(env):
     assert graph.clicks and graph.clicks[0][:2] == pytest.approx((0.3, 0.2))
     assert shop_flow.NODE_MAX in graph.runs and shop_flow.NODE_BUY in graph.runs
     assert leaves == [1]
+
+
+def test_purchase_limit_rescan_confirms_no_stock(env):
+    """到笔数上限后补一次收尾扫描：范围内确实无待处理项 → 正常完成。"""
+    scans, _ = env
+    scans.extend([
+        _selection([_item()], remaining=7),
+        _selection(remaining=0),      # 买后对账
+        _selection(remaining=0),      # 到限后的收尾确认
+    ])
+    graph = _RewardOnceGraph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG})
+    buyer = _buyer(graph, _Ctx(), cfg=shop_flow.ShopFlowConfig(max_purchases=1))
+    assert buyer.run() is True
+    assert buyer.purchased == 1
+    assert buyer.last_outcome == "completed"
+    assert buyer.range_confirmed is True
+
+
+def test_purchase_limit_with_remaining_items_stays_incomplete(env):
+    scans, _ = env
+    scans.extend([
+        _selection([_item()], remaining=7),
+        _selection(remaining=7),      # 对账：总量没降
+        _selection([_item()], remaining=7),   # 收尾仍可买
+    ])
+    graph = _RewardOnceGraph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG})
+    buyer = _buyer(graph, _Ctx(), cfg=shop_flow.ShopFlowConfig(max_purchases=1))
+    assert buyer.run() is True
+    assert buyer.last_outcome == "purchase_limit"
+    assert buyer.range_confirmed is False
+
+
+def test_purchase_limit_with_uncertain_items_is_range_unconfirmed(env):
+    scans, _ = env
+    scans.extend([
+        _selection([_item()], remaining=7),
+        _selection(remaining=7),
+        _selection(uncertain=1, remaining=7),   # 收尾有读不明白的卡
+    ])
+    graph = _RewardOnceGraph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG})
+    buyer = _buyer(graph, _Ctx(), cfg=shop_flow.ShopFlowConfig(max_purchases=1))
+    assert buyer.run() is True
+    assert buyer.last_outcome == "range_unconfirmed"
+    assert buyer.range_confirmed is False
+
+
+def test_deadline_rescan_confirms_no_stock(env, monkeypatch):
+    """总时限先到同样补收尾扫描；范围内无货时按完成收口。"""
+    scans, _ = env
+    scans.append(_selection(remaining=0))
+    monkeypatch.setattr(shop_flow, "SHOP_DEADLINE_S", 0.0)
+    buyer = _buyer(_Graph(hits=_ENTERED), _Ctx())
+    assert buyer.run() is True
+    assert buyer.last_outcome == "completed"
+    assert buyer.range_confirmed is True
+
+
+def test_deadline_with_remaining_items_stays_incomplete(env, monkeypatch):
+    scans, _ = env
+    scans.append(_selection([_item()], remaining=7))
+    monkeypatch.setattr(shop_flow, "SHOP_DEADLINE_S", 0.0)
+    buyer = _buyer(_Graph(hits=_ENTERED), _Ctx())
+    assert buyer.run() is True
+    assert buyer.last_outcome == "deadline"
+    assert buyer.range_confirmed is False
 
 
 def test_insufficient_money_closes_dialog_and_keeps_trying(env):

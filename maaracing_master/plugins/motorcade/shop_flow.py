@@ -289,7 +289,20 @@ class ShopBuyer:
             self.last_outcome = "purchase_unknown"
             self._log("购买结果不明确，结束购买", "WARNING")
             return
-        # 笔数上限或总时限先到：没有一次「范围已确认」的收尾扫描，不能算买全。
+        # 笔数上限或总时限先到：补一次只读收尾扫描。到限本身不是未完成，只有收尾
+        # 仍见候选或未确认项才算未买全；范围确认无待处理项时按正常完成收口。
+        final = self._scan()
+        if final is not None:
+            self._log(self._summary(final))
+        if final is not None and not final.candidates and final.uncertain == 0:
+            self.last_outcome = "completed"
+            self.range_confirmed = True
+            self._log("无可买项")
+            return
+        if final is not None and final.uncertain:
+            self.last_outcome = "range_unconfirmed"
+            self._log("未确认扫全，退出商店", "WARNING")
+            return
         self.last_outcome = (
             "purchase_limit" if self.purchased >= self._cfg.max_purchases else "deadline")
         self._log(f"本轮购买结束（{self.purchased} 笔）")
