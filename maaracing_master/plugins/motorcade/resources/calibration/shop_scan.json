@@ -10,7 +10,14 @@
     "width_ratio": 0.195,
     "width_tol": 0.012,
     "y_overlap": 0.8,
-    "row_gap": 0.05
+    "row_gap": 0.05,
+    "judged_rows": 2
+  },
+  "assign": {
+    "row_band_tol": 0.06,
+    "col_tol": 0.55,
+    "top_spread_tol": 0.25,
+    "pitch_tol": 0.15
   },
   "truncation": {
     "short_ratio": 0.9,
@@ -25,6 +32,9 @@
     "price_max_digits": 5,
     "name_min_len": 3,
     "name_center_tol": 0.010,
+    "limit_join_gap": 0.030,
+    "limit_join_overlap": 0.5,
+    "limit_clip_margin": 0.02,
     "block_min_score": 0.4
   },
   "scope": {

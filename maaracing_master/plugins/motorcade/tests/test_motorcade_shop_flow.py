@@ -81,8 +81,15 @@ def _item(**over) -> shop.ShopItem:
     return shop.ShopItem(**base)
 
 
-def _selection(candidates=(), *, uncertain=0, cells=10, limit_rows=9, remaining=7):
+def _selection(candidates=(), *, uncertain=0, cells=10, limit_rows=9, remaining=7,
+               named=None):
+    """构造一帧扫卡结果。
+
+    `named` 缺省与格数相同：真实帧里切出格子就有品名，`named=0` 只在「整页没读到字」
+    时出现（`Selection.verdict` 靠它分流）。
+    """
     return shop.Selection(candidates=list(candidates), skipped={}, cells=cells,
+                          named=cells if named is None else named,
                           limit_rows=limit_rows, uncertain=uncertain,
                           remaining_total=remaining)
 
@@ -151,6 +158,21 @@ def test_empty_shelf_finishes_and_returns_to_hall(env):
     assert buyer.last_leave_ok is True
     assert leaves == [1]
     assert shop_flow.NODE_BUY not in graph.runs
+
+
+def test_clean_single_frame_finishes_without_extra_evidence(env):
+    """单帧读数干净就收 `completed`：货架一屏即全表，不需要末端/覆盖证据。
+
+    这条锁的是本次口径变更——模块不滚动、不做多帧，若还要求「列表末端信号」，
+    每一帧都会掉进未完成分支，收尾永远是 warning。
+    """
+    scans, _ = env
+    scans.append(_selection(remaining=0))
+    graph = _Graph(hits=_ENTERED)
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    assert buyer.last_outcome == "completed"
+    assert buyer.range_confirmed is True
 
 
 def test_uncertain_page_is_resent_once_then_given_up(env):

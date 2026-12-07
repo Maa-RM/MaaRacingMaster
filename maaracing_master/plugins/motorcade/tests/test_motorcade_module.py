@@ -730,6 +730,7 @@ def test_shop_exception_degrades_to_warning(log_env, monkeypatch):
 @pytest.mark.parametrize("outcome,purchased,reason", [
     ("enter_failed", 0, "未能进入商店"),
     ("shelf_unreadable", 0, "未读到货架"),
+    ("shelf_blank", 0, "货架没读到可判读的信息"),
     ("purchase_unknown", 1, "有商品购买结果未确认"),
     ("purchase_unconfirmed", 1, "买完后界面未确认恢复"),
     ("purchase_limit", 1, "购买笔数到上限"),

@@ -36,6 +36,7 @@ _SCOPE_LABELS = {"epic": "只史诗", "epic_high": "史诗+高级", "all": "全�
 _SHOP_WARNING_REASONS = {
     "enter_failed": "未能进入商店",
     "shelf_unreadable": "未读到货架",
+    "shelf_blank": "货架没读到可判读的信息",
     "purchase_unknown": "有商品购买结果未确认",
     "purchase_unconfirmed": "买完后界面未确认恢复",
     "range_unconfirmed": "有商品没认全，未买全",

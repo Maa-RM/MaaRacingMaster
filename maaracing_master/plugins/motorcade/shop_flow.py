@@ -112,8 +112,10 @@ class ShopBuyer:
         self.purchased = 0
         # 结构化收口：模块据此提交业务卡终态，不再从布尔值与日志文本反推。
         # last_outcome 取 entered / completed / stopped / enter_failed /
-        # shelf_unreadable / purchase_unknown / purchase_unconfirmed /
+        # shelf_unreadable / shelf_blank / purchase_unknown / purchase_unconfirmed /
         # range_unconfirmed / purchase_limit / deadline。
+        # 其中只有 completed（+ range_confirmed）是「确实没有可买」：shelf_blank 是
+        # 「一格品名都没读到」，range_unconfirmed 是「有可买但读不全」，二者才配 warning。
         self.last_outcome = "not_started"
         # 是否已确认「范围内没有待处理项」（仅正常扫到无候选且未确认数为 0 时为 True）。
         self.range_confirmed = False
@@ -244,18 +246,23 @@ class ShopBuyer:
                 return
             self._log(self._summary(before))
             if not before.candidates:
-                if before.uncertain and not rescanned:
-                    rescanned = True
-                    self._log("有卡没读明白，重扫一次", "WARNING")
-                    self._sleep(RESCAN_GAP_S)
-                    continue
-                if before.uncertain:
+                verdict = before.verdict
+                if verdict == "blank":
+                    self.last_outcome = "shelf_blank"
+                    self._log("货架没读到可判读的品名，退出商店", "WARNING")
+                    return
+                if verdict == "partial":
+                    if not rescanned:
+                        rescanned = True
+                        self._log("有卡没读明白，重扫一次", "WARNING")
+                        self._sleep(RESCAN_GAP_S)
+                        continue
                     self.last_outcome = "range_unconfirmed"
                     self._log("未确认扫全，退出商店", "WARNING")
-                else:
-                    self.last_outcome = "completed"
-                    self.range_confirmed = True
-                    self._log("无可买项")
+                    return
+                self.last_outcome = "completed"
+                self.range_confirmed = True
+                self._log("无可买项")
                 return
             rescanned = False
             item = before.candidates[0]
@@ -294,12 +301,16 @@ class ShopBuyer:
         final = self._scan()
         if final is not None:
             self._log(self._summary(final))
-        if final is not None and not final.candidates and final.uncertain == 0:
+        if final is not None and final.verdict == "blank":
+            self.last_outcome = "shelf_blank"
+            self._log("货架没读到可判读的品名，退出商店", "WARNING")
+            return
+        if final is not None and final.verdict == "clear":
             self.last_outcome = "completed"
             self.range_confirmed = True
             self._log("无可买项")
             return
-        if final is not None and final.uncertain:
+        if final is not None and final.verdict == "partial":
             self.last_outcome = "range_unconfirmed"
             self._log("未确认扫全，退出商店", "WARNING")
             return
@@ -323,6 +334,8 @@ class ShopBuyer:
 
     @staticmethod
     def _summary(selection: shop.Selection) -> str:
+        """扫卡摘要。`未读全` 数的是「被视口裁切且没读到限购行」的格——裁切行读到限购行
+        时照样按读数判，不进这个数。字段名与顺序沿用既有格式，外部按词匹配。"""
         skipped = "、".join(f"{k}{v}" for k, v in sorted(selection.skipped.items())) or "无"
         return (f"扫卡：{selection.cells} 格 / 限购行 {selection.limit_rows}"
                 f" / 可买 {len(selection.candidates)} / 未确认 {selection.uncertain}"
