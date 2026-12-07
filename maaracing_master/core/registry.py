@@ -13,6 +13,9 @@
 - manifest 契约：ID（唯一标识）+ MODULE_CLASS（定位模块类）；
   NAME / STAGE_ORDER / REQUIRES / REQUIRES_GAMEPAD_EXCLUSIVE / REQUIRED_ASSETS /
   HAS_DASHBOARD / DASHBOARD_CONTRACT 从模块类读取（单一来源）；
+- 身份与配置面在注册期裁决：类属性 `ID` 与 `manifest.ID` 不一致时以 manifest 为准
+  （只记 WARNING，运行身份不分裂）；声明了非空 `DEFAULT_MODULE_CONFIG` 却没有
+  `set_module_config` 的插件**拒绝注册**——面板能改、值进不去是静默失效，不允许；
 - 可选的活动有效期：manifest 里的 VALID_FROM / VALID_UNTIL（ISO 8601，两端均含，
   未声明 = 永久有效）。过期模块照常注册（GUI 仍需列出并置灰），只是不再自动选中，
   显式选择必须带 force；
