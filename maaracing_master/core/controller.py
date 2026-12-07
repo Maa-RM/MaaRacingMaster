@@ -16,7 +16,11 @@ from maa.controller import Win32Controller
 from maa.define import MaaWin32ScreencapMethodEnum
 
 from maaracing_master.core import game_process
-from maaracing_master.core.base import ActivityContext, ModuleDependencyError
+from maaracing_master.core.base import (
+    DEBUG_SAVE_VALUES,
+    ActivityContext,
+    ModuleDependencyError,
+)
 from maaracing_master.core.debug import NavigationDebugger
 from maaracing_master.core.logger import logger
 from maaracing_master.core.paths import debug_dir
@@ -474,8 +478,14 @@ class MaaRacingMasterController:
                 # 调试作用域：段收尾必须早于 ctx.close（渲染器租约与最后几帧）。
                 # 存盘归属由模块声明：save=self 的模块（如极速狂飙）只写索引段行，
                 # 帧仍走自己的取证目录，统一流不复制第二份（契约 I7）。
-                scope = self._open_debug_scope(
-                    module_id, module_id, save=getattr(module, "DEBUG_SAVE", "on"))
+                # 取值域是 on / self / off；写错的档位会让统一流按未定义方式落盘，
+                # 所以在开 scope 前收敛并按 on 处理，同时把错值留在日志里。
+                save = getattr(module, "DEBUG_SAVE", "on")
+                if save not in DEBUG_SAVE_VALUES:
+                    g.log(f"[controller] 模块{module_id!r} DEBUG_SAVE={save!r} 不在 "
+                          f"{sorted(DEBUG_SAVE_VALUES)} 内，按 on 处理", "WARNING")
+                    save = "on"
+                scope = self._open_debug_scope(module_id, module_id, save=save)
                 self._running = True
                 self._last_run_natural = False
                 # WGC 中心采集器前置条件：_hwnd 与 MAA 连接由 connect() 建立（幂等：已连接

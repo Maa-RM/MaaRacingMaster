@@ -138,6 +138,20 @@ def test_config_without_setter_logs_warning(env, monkeypatch):
             "本次配置未注入: ['max_daily_loops']") in rec.events
 
 
+def test_setter_raising_does_not_block_start(env):
+    """注入入口自己抛异常：宿主记 WARNING 后照常开跑——坏配置不得拦启动。"""
+    c, rec, mod = env
+
+    def _boom(cfg):
+        raise ValueError("bad config")
+
+    mod.set_module_config = _boom
+    c.start_module("fake", None, {"max_daily_loops": 50})
+    assert any(e[0] == "log" and e[2] == "WARNING" and "配置注入失败" in e[3]
+               for e in rec.events)
+    assert ("start", None) in mod.calls
+
+
 def test_current_module_id_uses_registry_key_not_class_attr(env):
     """活动身份取注册键：实例没有类 ID 也能对上，收尾后清空。
 

@@ -195,6 +195,11 @@ class ModuleIntegrationError(RuntimeError):
     pass
 
 
+# DEBUG_SAVE 的合法取值（声明见 ActivityModule.DEBUG_SAVE）。控制器开调试作用域前
+# 按它收敛：写错的档位按 on 处理并留 WARNING，不让未定义值一路传进存盘层。
+DEBUG_SAVE_VALUES: frozenset[str] = frozenset({"on", "self", "off"})
+
+
 class ActivityModule(ABC):
     """活动模块抽象基类：每个活动（导航/对局等）实现为独立模块"""
 

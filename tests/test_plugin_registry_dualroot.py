@@ -484,3 +484,48 @@ def test_template_plugin_loads_from_user_root(rescan):
     cls = reg.MODULE_REGISTRY["sample"]
     assert cls.ID == "sample"
     assert Path(cls.__module__.replace(".", "/")).name == "module"
+
+
+_CONFIG_NO_SETTER = textwrap.dedent(
+    """\
+    # -*- coding: utf-8 -*-
+    from maaracing_master.core.base import ActivityModule
+
+    ID = "{mod_id}"
+    MODULE_CLASS = "manifest.PluginClass"
+
+    class PluginClass(ActivityModule):
+        NAME = "{mod_id}"
+        STAGE_ORDER = ()
+        DEFAULT_MODULE_CONFIG = {{"loop": 3}}
+    """
+)
+
+_CONFIG_WITH_SETTER = _CONFIG_NO_SETTER + (
+    "    def set_module_config(self, config):\n"
+    "        self.config = dict(config)\n"
+)
+
+
+def test_plugin_declaring_config_without_setter_rejected(rescan):
+    """声明了配置面却没有注入入口：注册期拒绝，不留给运行期一条 WARNING。
+
+    面板能改值、值永远进不去，玩家侧只表现为「设了没用」；注册期拒绝让它在
+    接入测试里直接红。
+    """
+    reg, user_root = rescan
+    _make_plugin(user_root, "userplug_noset", _CONFIG_NO_SETTER.format(mod_id="userplug_noset"))
+
+    reg._discover_plugins()
+    assert "userplug_noset" not in reg.MODULE_REGISTRY
+
+
+def test_plugin_declaring_config_with_setter_registered(rescan):
+    """实现了注入入口的配置面插件照常注册——拒绝只针对缺入口的那种。"""
+    reg, user_root = rescan
+    _make_plugin(user_root, "userplug_withset", _CONFIG_WITH_SETTER.format(mod_id="userplug_withset"))
+
+    reg._discover_plugins()
+    assert "userplug_withset" in reg.MODULE_REGISTRY
+    cls = reg.MODULE_REGISTRY["userplug_withset"]
+    assert callable(cls.set_module_config)

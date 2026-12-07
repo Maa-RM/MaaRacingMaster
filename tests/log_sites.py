@@ -332,6 +332,7 @@ SITES: list[LogSite] = [
     _s('core/registry.py', '_register_entry', '[registry] 插件 {} 与{}同 ID（{}），以先注册者为准，跳过', 'WARNING', 'state', 'cross', '双根同 ID 冲突的可见提示：点名先注册者（内置或另一份用户插件），后到副本跳过；发生在组外线程，无归属可挂。'),
     _s('core/registry.py', '_register_entry', '[registry] 插件 {} 与内置步骤同 ID（{}），跳过', 'WARNING', 'state', 'cross', '插件与内置步骤共用任务 id 空间：注册期拒绝，避免配置归一和执行落到错误实现。'),
     _s('core/registry.py', '_register_entry', '[registry] 插件 {}: 类 ID {} 与 manifest.ID {} 不一致，运行身份以 manifest.ID 为准', 'WARNING', 'state', 'cross', '历史插件诊断：类属性可保留旧值，但宿主身份统一取 manifest.ID。'),
+    _s('core/registry.py', '_register_entry', '[registry] 插件 {}: 声明了配置面 {} 但未实现 set_module_config，拒绝注册（配置无法注入）', 'WARNING', 'state', 'cross', '声明了配置面却没有注入入口：注册期拒绝，避免面板改动静默失效；发生在组外线程，无归属可挂。'),
 
     # ---- core/sidecar.py ----
     # set_run_queue 的任务列表回显已降为 DEBUG（面板降噪，见 test_panel_noise_lines_are_file_only）。

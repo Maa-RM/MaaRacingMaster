@@ -186,6 +186,15 @@ def _register_entry(entry: Path, pkg: str, root_label: str) -> None:
             logger.log(f"[registry] 插件 {entry.name}: 类 ID {cls_id!r} 与 "
                        f"manifest.ID {mod_id!r} 不一致，运行身份以 manifest.ID 为准",
                        "WARNING")
+        # 声明了配置面却没有注入入口：面板能改、值永远进不去，玩家侧只表现为
+        # 「我明明设了怎么没用」。注册期就拒绝，让它在接入测试里红，而不是等
+        # 玩家改完设置才发现。判据只认「声明了非空配置面」，无配置面的模块不受影响。
+        declared = getattr(cls, "DEFAULT_MODULE_CONFIG", None)
+        if declared and not callable(getattr(cls, "set_module_config", None)):
+            logger.log(
+                f"[registry] 插件 {entry.name}: 声明了配置面 {sorted(declared)} 但未实现 "
+                "set_module_config，拒绝注册（配置无法注入）", "WARNING")
+            return
         MODULE_REGISTRY[mod_id] = cls
         _PLUGIN_DIRS[mod_id] = entry
         _PLUGIN_PACKAGES[mod_id] = pkg
