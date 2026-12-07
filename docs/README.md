@@ -15,6 +15,12 @@
 
 子系统与专项说明各归其主：`apps/MaaRacingMaster.Shell/README.md`、`apps/MaaRacingMaster.Shell/frontend/README.md`、`maaracing_master/core/resources/startup/README.md`、`maaracing_master/plugins/<id>/RULES.md`、`tools/pipeline/README.md`、`tools/experiments/README.md`。实现细节与局部避坑直接写在对应源码 docstring / 注释与节点 JSON `attach._label` 中，不再维护独立百科。
 
+**按改动目的找起点**（细节在各自真源，这里只给落点）：
+
+- **动一个插件**（页面识别与连线、动作、配置面板、卡片文案）→ [`templates/plugin/README.md`](../templates/plugin/README.md) 起步；业务判据先读 `plugins/<id>/RULES.md`。
+- **动宿主边界**（输入注入、队列、日志组协议、调试作用域）→ [`AGENTS.md`](../AGENTS.md) 的知识路由与 [`MAAFW_GUIDE.md`](./MAAFW_GUIDE.md)。
+- **动发布与协作流程** → [`RELEASE.md`](./RELEASE.md) 与 [`CONTRIBUTING.md`](../CONTRIBUTING.md)。
+
 ## 文档写作规范
 
 ### 只写现状与避坑依据，不复制代码

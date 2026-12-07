@@ -44,8 +44,8 @@ __all__ = [
 class StepExhaustedError(RuntimeError):
     """统一步循环耗尽：动作已发出但反复未产生预期状态变化 → 系统性问题，显式终止。
 
-    treasure 侧 `ClickRetryExhaustedError` 保留为本类的别名（不改捕获点与测试引用），
-    使既有的「耗尽即显式终止」契约继续成立。
+    归档插件 treasure 有一个语义相同的历史异常 `ClickRetryExhaustedError`，定义在它
+    自己的 `module.py` 里；本模块不导出别名——使用方按本类名捕获，归档代码自持。
     """
 
 

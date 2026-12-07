@@ -75,6 +75,8 @@ templates/plugin/
 | `tests/` | 可选：插件域回归与夹具；放进插件根后默认 pytest 收集，用例随目录整体迁移 |
 | `resources/` | 插件专属资源；`REQUIRED_ASSETS` 声明的路径相对插件根目录 |
 
+改动起点按目的分三条（细节写在各自真源，不在本文件复制）：改页面识别与连线从 `resources/pipeline/` 的节点 JSON 起；改购买、收菜这类业务判据先读本插件 `RULES.md`；改与宿主的交互面（配置注入、日志组、调试作用域）先读 `maaracing_master/core/base.py` 与本仓 [`docs/MAAFW_GUIDE.md`](../../docs/MAAFW_GUIDE.md)。
+
 ## 模块类契约速查（来自 `core/base.py`）
 
 **必填**：
