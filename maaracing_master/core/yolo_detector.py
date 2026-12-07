@@ -35,6 +35,9 @@ def build_session_options() -> ort.SessionOptions:
     会失效，整图退化成数百个算子逐个派发——本机实测（RTX 4060 Laptop）前向
     3.5 ms → 6.0 ms，且融合计数从 1 个节点变成 239 个。融合是否生效用
     ``plugins/infinite_drive/tools/probe_infer.py`` 查，不要在生产启动路径里跑 profiler。
+
+    已知原生限制：DML 的 ``session.run`` 含约 40 ms 分辨率无关的固定派发税
+    （降分辨率无效，降税只能减节点）；``enable_graph_capture`` 首次 ``run`` 即崩，不可用。
     """
     opts = ort.SessionOptions()
     opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
@@ -84,6 +87,13 @@ def _resolve_conf_by_id(class_map: dict[int, str], class_conf: dict[str, float] 
 
 
 class YOLODetector:
+    """YOLO 目标检测器（ONNX Runtime DirectML 优先，失败回退 CPU）。
+
+    注：onnxruntime-directml 1.24.4 存在原生缺陷——同进程创建多个 DML session 时，
+    任一 session 析构后再对另一存活 session 调用 ``run()`` 会段错误（CPU provider 无此问题）；
+    多实例（含测试）须保活至进程结束，生产单实例常驻不触发。
+    """
+
     def __init__(
         self,
         model_path: str,

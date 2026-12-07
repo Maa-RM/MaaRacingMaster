@@ -1,11 +1,6 @@
 # 活动插件样板（Plugin Template）
 
-> **本文是什么**：活动插件样板的构成与契约——目录结构、改名步骤、能力接口用法。
-> **本文不是什么**：不是插件平台架构（见 [docs/CODE_WIKI.md](../../docs/CODE_WIKI.md) 与 [core/CODE_WIKI.md](../../maaracing_master/core/CODE_WIKI.md)）；不是 MaaFW 协议口径（见 [docs/MAAFW_GUIDE.md](../../docs/MAAFW_GUIDE.md)）。
-> **信源等级**：L2 —— 可作「新插件怎么起」的直接依据；样板代码本身即真源（`templates/plugin/`）。
-> **继承**：通用协作与信源规则见 [`AGENTS.md`](../../AGENTS.md)。
-
-开发新活动插件的起点：本目录是一份**最小完整、可运行骨架**，演示平台对插件的全套契约。
+> 开发新活动插件的起点：本目录是一份**最小完整、可运行骨架**，演示平台对插件的全套契约。协作规则见 [`AGENTS.md`](../../AGENTS.md)，MaaFW 协议口径见 [`docs/MAAFW_GUIDE.md`](../../docs/MAAFW_GUIDE.md)。
 
 > **为什么放在 `templates/` 而不是 `maaracing_master/plugins/`**：
 > [core/registry.py](../../maaracing_master/core/registry.py) 只扫描 `maaracing_master/plugins/*/manifest.py`。
@@ -119,9 +114,7 @@ templates/plugin/
 | `PERF_CONTRACT` / `PERF_ROWS` / `THREAD_LABELS` | 性能面板声明行 + 线程中文别名；运行期在 `read_perf_snapshot()` 只给值，判级归 core（缺失即缺失，显示「—」不冒充 0） |
 | `DASHBOARD_CONTRACT` / `read_dashboard()` | 数据看板：版本化 block 载荷（stats/list/text/path/action/empty）；classmethod，不得依赖模块实例 |
 
-配置面板契约与字段白名单见 `core/config_ui_contract.py`（决策背景见
-[ADR-0016](../../docs/adr/0016-contract-core-模块配置面板由插件声明宿主渲染.md)）；
-性能契约见 `core/perf_contract.py`（判级权二分）；看板契约见 `core/dashboard_contract.py`。
+配置面板契约与字段白名单见 [`core/config_ui_contract.py`](../../maaracing_master/core/config_ui_contract.py)（宿主通用渲染、插件不带 HTML/JS）；性能契约见 `core/perf_contract.py`（判级权二分）；看板契约见 `core/dashboard_contract.py`。
 
 **主循环铁律**：每帧检查 `ctx.lifecycle.running`；睡眠一律 `ctx.lifecycle.sleep()`，
 禁止 `time.sleep`（无法响应停止）；单帧异常自行兜底，不要让一帧失败杀死整个模块。

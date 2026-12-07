@@ -79,7 +79,7 @@ TEARDOWN_FAILED_MSG = "上次收尾未完成（框架线程未退出），已保
 class StepSession:
     """内置步骤的执行会话：只独占导航图，宿主资源交还控制器回收。
 
-    所有权分三层（ADR-0018）：
+    所有权分三层：
       - **控制器**：窗口连接、WGC 采集器、虚拟手柄设备、ActivityContext——跨任务
         共享，由控制器按自己的生命周期回收，会话只请求启动；
       - **会话**：导航图及其框架句柄——本会话独占，结束即销毁；
@@ -420,8 +420,8 @@ class MaaRacingMasterController:
 
         生命周期归组（契约 §8 终态）：启动行（配置注入/窗口连接/WGC）入
         「运行启动」组，收尾行（资源释放/手动停止标记）入「运行收尾」组——
-        这批行在 GUI 不再散作裸行。静音与音量恢复按轮在运行边界执行（ADR-0019
-        决策 6：全局性质跨整轮，不得挂进单项的生命周期组），有意无组，GUI 收进
+        这批行在 GUI 不再散作裸行。静音与音量恢复按轮在运行边界执行（全局性质跨整轮，
+        不得挂进单项的生命周期组），有意无组，GUI 收进
         「其他日志」容器卡。启动段异常路径把「运行启动」组以 failure 收尾；
         「模块执行异常」保持裸 ERROR 行（发生即红，不并入收尾组——收尾组卡建在其后）。
         启动段与执行段共用同一清理边界：模块创建后任何一步抛异常都释放已占状态。
@@ -510,7 +510,7 @@ class MaaRacingMasterController:
                     except Exception:
                         teardown_ok = False
                     if not teardown_ok:
-                        # 框架 worker 未收摊（ADR-0018 决策 6）：隔离持有模块到进程结束，
+                        # 框架 worker 未收摊（避免销毁仍在被原生线程使用的句柄）：隔离持有模块到进程结束，
                         # 宿主资源（Context/手柄/采集）一并保留，下一轮启动被污染态拒绝。
                         self._teardown_quarantine.append(module)
                         self._teardown_failed = True
@@ -941,7 +941,7 @@ class MaaRacingMasterController:
 
         只回收**会话期间启动/创建**的那部分：Context 关闭并置空（与 start_module
         的收尾同一条规则）、按 owner 决定是否销毁虚拟手柄、停采集器。窗口连接
-        （`controller` / `_hwnd`）是跨任务共享状态，不在这里清理——见 ADR-0018。
+        （`controller` / `_hwnd`）是跨任务共享状态，不在这里清理。
         """
         if self._ctx is not None:
             try:

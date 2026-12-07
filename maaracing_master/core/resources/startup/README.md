@@ -1,9 +1,8 @@
 # 启动链资源（startup）
 
 「启动游戏」步骤专用的导航链。**不属于模块共用资源**：不放在
-`core/resources/pipeline/`（那个目录会被所有模块的导航图自动并入），由
-`LaunchGameStep` 经 `StepSession.graph()` 显式加载。决策与边界见
-[ADR-0018](../../../../docs/adr/0018-criteria-core-启动步骤的完成判据与自有资源.md)。
+`core/resources/pipeline/`（该目录会被所有模块的导航图按存在性自动并入，单点写错会拖垮全模块启动且把启动模板混入所有模块的首搜路径），由
+`LaunchGameStep` 经 `StepSession.graph()` 显式加载。
 
 ## 文件
 
@@ -20,8 +19,7 @@
 - 搜索区（节点里的 `rect`，归一化 0..1）为模板框外扩 10px；边长压到 ≤160px
   （实测 120×120 的搜索区约 1.6ms，600×400 约 73ms，汇聚节点 600ms 一轮扛不住大 ROI）。
 - **大厅锚点阈值 0.90**：实测干净大厅帧 0.989/0.994，弹窗叠上来时最高 0.826。
-  这是「已知覆盖层已清」的判据来源，不是靠画面变暗——`TM_CCOEFF_NORMED` 对亮度
-  归一化，压暗后分数仍是 1.000，只有模糊才会掉分。
+  同一帧亮度 ×0.5 下 `TM_CCOEFF_NORMED` 因对亮度归一化，分数仍为 1.000（高斯模糊 3px 降至 0.741/0.758，7px 降至 0.647/0.640），故压暗不能判「非大厅」，须靠模糊降分取 0.90 阈值作为「已知覆盖层已清」的判据。
 
 ## 现状素材来源
 
@@ -134,11 +132,16 @@ ROI，别按比例硬缩。ROI 与等待秒数不在本文复述，唯一真源�
 
 新增弹窗的优先路径仍然是模板：文字兜底是「不认识也能过」，不是「不用认识」。
 
+## 无进展判据与重启/会话边界
+
+- **无进展判据（`run(stall_s=...)`）**：仅启动链显式启用（业务图仍只用总时限，防止误杀），心跳取「WGC 帧号变化」与「节点命中」较晚者，判死结局为 `stalled`（与采集链路断的 `report_fatal` / 窗口消失的 `window_closed` 分开）。当前 `stall_s` 取 `30s`（常量真源见 `core/builtin_steps.py`），峰值静止样本仅来自补丁日一轮，**平常日静止样本分布与误判率仍缺实测**，调参须同步核对实测分布，不得靠直接调大总时限掩盖。
+- **重启预算与换图锁死**：重启衔接与二次启动共用同一份绝对截止时间、只接一次（二次再弹交人工）；换图收摊旧图失败时将旧图隔离并锁死会话，不再允许建图或交还宿主资源（防原生 worker 存活时销毁句柄崩溃）。
+
 ## 校验
 
 ```bash
 python tools/pipeline/truth.py
-pytest tests/test_startup_truth.py
+pytest tests/test_startup_truth.py tests/test_builtin_launch_hall.py tests/test_nav_graph_fatal.py tests/test_step_session_restart_link.py tests/test_launcher_check_judgement.py
 ```
 
 `truth` 把本目录纳入发现范围与命名空间检查：本目录节点名不得占用模块命名

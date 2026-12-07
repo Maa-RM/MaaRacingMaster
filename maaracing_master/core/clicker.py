@@ -187,7 +187,10 @@ class Clicker:
         return True
 
     def _click_bg(self, cx: float, cy: float, down_up_gap_ms: int) -> bool:
-        """后台消息点击：bg_winpos（游戏动、鼠标不动）或 bg_cursor（鼠标动、游戏不动）。"""
+        """后台消息点击：bg_winpos（游戏动、鼠标不动）或 bg_cursor（鼠标动、游戏不动）。
+
+        已知实机局限：后台消息模式的单次点击与拖动在当前真机均无响应，前台模式正常。
+        """
         if not self.hwnd:
             return False
         size = window_client_size(self.hwnd)
@@ -226,7 +229,10 @@ class Clicker:
 
     def _drag_bg(self, from_cx, from_cy, to_cx, to_cy, duration_ms,
                  should_abort=None) -> bool:
-        """后台消息拖动（仅 bg_cursor）：窗口保持静止，光标跟随轨迹后归位。"""
+        """后台消息拖动（仅 bg_cursor）：窗口保持静止，光标跟随轨迹后归位。
+
+        已知实机局限：后台消息模式的拖动与单次点击在当前真机均无响应，前台模式正常。
+        """
         if not self.hwnd:
             return False
         size = window_client_size(self.hwnd)

@@ -8,6 +8,13 @@
 （`MaaRM_Template` / `MaaRM_Ocr` / `MaaRM_ColorMatch` / `MaaRM_Advance`）与自定义
 动作（`MaaRM_Click` / `MaaRM_Input` / `MaaRM_Probe`）。
 
+## 为什么识别件统一走桥、不接入 MaaFW 原生识别器
+
+原生 `TemplateMatch` / `OCR` / `ColorMatch` / `FeatureMatch` 使用像素 `roi`，且不在
+`truth.py` 的模板边距闸（`template_fit_checks`）覆盖范围内；混用原生节点会让几何
+校验退化成双语义，并使越界或边距不足在闸外静默失效（且项目 Resource 不随框架 OCR 模型）。
+因此项目内识别统一走本表声明的 Custom 桥，原生识别器仅作协议对照。
+
 ## 为什么只能在这里声明一次
 
 `custom_recognition_param` / `custom_action_param` 对框架是不透明 blob：官方 schema 把

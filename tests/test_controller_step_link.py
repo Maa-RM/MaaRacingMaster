@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""内置步骤的执行态与资源所有权（ADR-0018）。
+"""内置步骤的执行态与资源所有权。
 
 锁四件事：
 1. `execution_active` 覆盖模块与步骤两种执行体，而 `_running` / `module_active`
@@ -324,7 +324,7 @@ def test_run_mute_retries_until_audio_appears(monkeypatch):
     assert c._run_muted is True
     assert c._mute_original == [0.35]
     assert len(attempts) >= 3
-    # 措辞即归属（ADR-0017）：静音行以裸行进「其他日志」，前缀标明整轮边界，
+    # 措辞即归属：静音行以裸行进「其他日志」，前缀标明整轮边界，
     # 不得与「运行收尾」等生命周期组卡头撞名
     assert any("本轮开始：静音游戏" in msg for _, msg in grp.lines)
 

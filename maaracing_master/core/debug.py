@@ -3,7 +3,7 @@
 """
 MaaRacingMaster — 调试可视化模块
 
-分三层，互不越界（详见 core/CODE_WIKI.md §1.4）：
+分三层，互不越界：
 
   • 证据帧 —— 落盘的原始像素，**永不绘制**。模板标定、回放、训练素材都从它取。
   • 标注   —— `_overlay_payload` 解释出的纯数据（归一化坐标 + 文案），
@@ -34,7 +34,7 @@ from maaracing_master.core.session_layout import (
     write_manifest,
 )
 
-# 运行级调试流的节拍与容量（分段/预览契约见 ADR-0019，目录见 ADR-0021 与 core/CODE_WIKI.md §1.4）
+# 运行级调试流的节拍与容量（目录按会话优先布局组织，见 core/session_layout.py）
 RUN_SAMPLE_HZ = 10.0
 MAX_SAMPLE_HZ = 20.0
 FRAME_QUEUE_MAX = 30          # 约 3 秒 @10Hz
@@ -783,6 +783,9 @@ class NavigationDebugger:
         #   payload —— 标注的数据形态，随帧索引落盘，Studio 回放自己照着画；
         #   view    —— payload 画在 raw 副本上的瞬时视图，只喂 PEEP，不落盘。
         # 从前三者是同一张图，于是「字幕污染模板」成了结构性问题而不是操作失误。
+        # 禁双存（raw/ + annotated/）：存储翻倍且只是把"画不画"的分歧挪成"读哪份"；
+        # 禁写进 JPEG 头（COM 段）：需重编码/改写字节、多一条失败路径且消费方须先解容器，
+        # 不如 JSONL 一行一帧追加写、崩溃可读。禁扩高画布见 _draw_status_band。
         payload = self._overlay_payload(frame_bgr.shape, item)
 
         if item.due_save:

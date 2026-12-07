@@ -39,7 +39,7 @@ CORE_PIPELINE_DIR = PACK / "core" / "resources" / "pipeline"
 # 不是节点图——校验器跳过；套用由 core/nav_graph 的加载边界负责（maafw 5.12.3 无
 # 原生 DefaultPipelineMgr，实证 2026-11-21）。
 DEFAULT_PIPELINE_FILENAME = "default_pipeline.json"
-# 启动步骤自有的导航链（ADR-0018）：不并入所有模块的图，由启动步骤显式加载。
+# 启动步骤自有的导航链：不并入所有模块的图，由启动步骤显式加载。
 # 但它仍然是 core 侧真源，分层红线与引用闭合一样要机检。
 STARTUP_DIR = PACK / "core" / "resources" / "startup"
 PLUGINS_DIR = PACK / "plugins"
@@ -930,7 +930,7 @@ def page_checks(policy: dict) -> list[str]:
 
     口径：锚点与阶段的 `page` 是 ROI Studio 编辑器侧的**视觉页分组**真源
     （分组展示 + 新增锚点 E09 校验消费）；运行时的「阶段 → 信号/锚点」归属
-    唯一真源是 stages.definitions[*].active/ocr（ADR-0002 真源单一）。
+    唯一真源是 stages.definitions[*].active/ocr（真源单一）。
     两条语义轴允许交叉——同一视觉页可服务多个语义阶段（实证：中标结算与
     领取分红是同一张结算页的两个状态，共用 settle_* 信号族），所以本闸不要求
     「信号 page == 所在阶段 page」，只锁分组闭合三件事：
@@ -1059,7 +1059,7 @@ def advance_blocklist_checks(graph: dict) -> list[str]:
 # 判据是三元组本身，不是「节点名登记过」——给已登记节点追加第三张图，或在它的内联
 # 子项里新塞一个模板，都会落到一条没登记的站点上，当场红。
 # 带字模板走独立台账 TEXT_BTN_DEBT：带字控件理论上该用文字判据，现状用图是欠账，台账
-# 只许删不许加（新增带字模板必须先在计划里排批次）。存量受 ADR-0029 冻结——已真机验证
+# 只许删不许加（新增带字模板必须先在计划里排批次）。存量文字控件用图已冻结——已真机验证
 # 的链不回头改造，台账保持不动即可，不构成「必须立刻迁移」的压力。
 # settle 用同一张图时由站点登记一并管，不重复计入台账（迁移时识别与等待成对处理）。
 # ---------------------------------------------------------------------------

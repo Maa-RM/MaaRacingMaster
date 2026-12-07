@@ -34,7 +34,7 @@ class Calib:
     游戏事实 RULES / 几何标定 gate0 / 行为参数 decision——本类只是文件载体的形状，
     禁止在此写字面量默认值：写了就是第二份真相）。
 
-    字段口径见 gate0.json 的 _notes；来源与误差注记见本模块 docstring 与 CODE_WIKI。
+    字段口径见 gate0.json 的 _notes；来源与误差注记见本模块 docstring。
     """
 
     vpx: float        # 消失点 x

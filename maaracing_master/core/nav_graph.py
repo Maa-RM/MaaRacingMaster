@@ -27,6 +27,9 @@
     引用 `<module>.` 节点名，业务层的边由业务层自己声明。把通用知识放进 core 是
     抽象，把某个模块的入口链放进 core 是过早抽象（本项目曾因此让 core 抄了三份
     同一张"全页面清单"，2026-09-10 归位）。
+    检测侧（`DetectionPlan`）绝不并入共用锚点：运行时阶段检测只扫 policy.json
+    装配的模块自有锚点集，共用图节点不进每帧检测环——共用锚点无 `order`（默认
+    `stage_priority=1000`），一旦并入会在局内帧抢先短路、破坏逐帧等价回归。
     图节点经 MaaFW Resource 原生执行；数据面由各插件在 Python 侧自行装载（归档鉴宝仍用
     其插件内 `core/v4_source.load_nav_source`）。校验走 `tools/pipeline/truth.py`。
 
@@ -83,8 +86,7 @@ CORE_RES_DIR = Path(__file__).resolve().parent / "resources"
 # **为什么不是固定值**：调用者里有**毫秒级完成**的图——speedrush 门控每 0.5s 复查一次
 # 驾驶页锚点（单节点模板匹配）。原先固定 `sleep(0.2)` 会在任务已经完成后仍空等满 200ms，
 # 使每次调用不低于 200ms；实测它给该域驾驶主循环每 0.5s 插进一次 130~250ms 的停顿，
-# 把主循环压到 15.3Hz、帧间隔 P95 达 200ms（见
-# `plugins/_archive/speedrush/CODE_WIKI.md` §2.2 的实测记录）。
+# 把主循环压到 15.3Hz、帧间隔 P95 达 200ms（历史驾驶域实测事实）。
 # 退避上限 20ms 兜住 CPU：多秒级的长图按 50 次/秒轮询状态，代价可忽略。
 RUN_POLL_MIN_S = 0.001
 RUN_POLL_MAX_S = 0.02
@@ -642,6 +644,8 @@ class ProbeAction(CustomAction):
                                       error="context 缺失")
             return True
         try:
+            # CustomAction.RunArg 无 image 字段（不同于识别桥的 argv.image），
+            # 须由桥调 probe_frame() 从中心缓存自取一帧。
             frame = self._graph.probe_frame()
             if frame is None:
                 self._graph._commit_probe(pid, outcome=ProbeOutcome.NOT_READY,
@@ -852,6 +856,8 @@ class ClickAction(CustomAction):
         固定 800ms 让动作节点在画面已切走后仍挂着，节点标注比画面晚 0.75~0.85s。
         这里只把「固定睡」换成**有上限**的条件等待，不改步级重试的窗口、轮询与
         重发上限；条件不满足（点了没反应、按钮还在）时行为与旧版完全一致。
+        为何不用节点级 `inverse` 探针表达「按钮已消失」：需要另建探针节点、由 Python
+        再驱动一次跑图，且受节点 `rate_limit` 节流，不如动作内部轻量轮询贴合需求。
 
         返回值 = 「源按钮是否已消失」这一点击生效信号，供步级机当 verdict：
         True=按钮消失（点击生效）；False=兜底时限内按钮仍在（点击被吞）；
@@ -1241,7 +1247,7 @@ class NavGraph:
         self._loaded = False
         self._last_frame = None   # 最近一次识别帧（只为动作桥换算框中心提供尺寸）
         # 本图当前挂靠的业务组号：由插件在开组/收组时同步（派发时刻快照），
-        # core 不自己开组（ADR-0007 决策 2）；None = 无组可挂，日志按跨切面散行。
+        # 组边界由业务层声明，core 不自己开组；None = 无组可挂，日志按跨切面散行。
         self._log_gid: str | None = None
         # 基础设施故障通道：动作桥判定为「不是视觉没命中、而是执行环境坏了」时
         # 记在这里，轮询循环与收尾各查一次。MaaFW 的 on_error 会把动作失败与
@@ -1790,6 +1796,8 @@ class NavGraph:
 
         手柄租约只在跑图期间持有：跑图结束立刻归还，模块外层的
         reset_device()（销毁手柄复位）才不会被租约不变量挡住。
+
+        串行前提：同实例上 `run()` / `probe()` 互不重叠由调用方保证，core 不加串行锁。
         """
         self._outcome = None
         with self._fatal_lock:

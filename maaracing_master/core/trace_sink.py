@@ -29,6 +29,10 @@
 stage_switch / end）；gap 行 `{"type":"gap","from":a,"to":b}` 与尽力收尾行
 `close_incomplete`（附统计、不占序号）不消耗序号。业务行的保留键
 （`v`/`mod`/…）会被丢弃防串位，其余键原样透传。
+
+取证计数口径：分析 `trace.jsonl` 时须解析 JSON 按字段值计数，严禁直接 grep 布尔
+或枚举键名（每条记录都带相同键名如 `ok`/`device_lost`，grep 数的是字段出现次数
+而非为真的次数）。
 """
 
 from __future__ import annotations

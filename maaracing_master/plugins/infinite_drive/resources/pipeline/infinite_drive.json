@@ -372,7 +372,7 @@
     "infinite_drive.点下一关": {
         "attach": {
             "_page": "result",
-            "_label": "结算页 → 点击右下下一关（离开结算进下一关准备页）",
+            "_label": "结算页 → 点击右下下一关（离开结算进下一关准备页；模板必须只取白色箭头中心，避开会透出赛道标线的圆底边缘）",
             "_owner": "infinite_drive",
             "_anchor_only": true
         },

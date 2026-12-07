@@ -6,18 +6,17 @@
   实验关闭走四步：结论迁 home → 仪器提升 → 拔引用 → 删目录。
   历史证据的指针语法 = commit（短 SHA 展示），正式文档不得引用具体实验路径或 plan 文件。
 
-七条规则：
+十条规则：
   R1 入口护栏：每个主题目录必须有 README.md 且含 `status: active` 行。
      （status 是给 agent 与检查器看的入口护栏，不是生命周期数据库——在树里即 active，
       退役即删除；不存在 "closed 但留在树里" 的状态。区内下划线目录
       （`_probe_data`、`_probe_scripts`）不是实验主题，不参与本条判定。）
-  R2 知识引用污染：正式知识文档（L0~L3：AGENTS / CONTRIBUTING / docs 顶层与 adr /
+  R2 知识引用污染：正式知识文档（AGENTS / CONTRIBUTING / docs 顶层 /
      各插件与 apps 的 md）不得出现 `tools/experiments/<具体主题>` 路径（尾斜杠可有可无）。
      类别指针（`tools/experiments/`、`<主题>` 占位、本区 README 与索引等区内文件）不算违规。
   R3 工作台反向引用：正式文档**与生产/测试/运维代码**不得引用 `docs/plan/` 下的具体文件
      （裸目录提及不算）。两种拼法都算：字面 `docs/plan/…` 与相对拼写 `../plan/…`——
-     只认字面时，ADR 里的相对写法会整类绕过本条（历史实例：ADR-0005 三处指向已清空的
-     工作台文件，检查器长期绿）。
+     只认字面时，相对写法会整类绕过本条。
   R4 运行依赖污染：生产代码 / 测试 / 脚本（*.py、apps 下 *.cs）不得把实验目录当
      import 路径、子进程命令或数据入口引用；`REPO / "tools" / "experiments" / …`
      这类分段拼出的路径同样算（去引号与空白后比对）。
@@ -54,13 +53,7 @@
   R10 脚手架只描述现役世代：插件脚手架 `templates/plugin/**` 下不得出现退役数据面的文件名
      与 API 字样（`_assets.json` 结尾的文件名、`Assets.load`、`global_assets`、
      `generated/pipeline`）。判据限插件脚手架：`templates/plan` 是方案模板、不描述数据面，
-     ADR 背景/证据章与宪法历史章提退役世代是合法的历史叙述，都不在本条面内。
-  R11 契约文档正文腐化（issue #9，2026-11-07 立规）：现役 CODE_WIKI（docs 与
-     maaracing_master 下，归档区除外）正文不得含过程指纹——日期 / 会话戳 / 轮次（第N轮）/
-     阶段代号（阶段 B）/ step 编号 / 迁移期号（P4a）/ 计数快照（N passed、N 节点）。这些是
-     「写作当时有意义、日后变噪音」的过程残留，历史证据应指向 commit。模式刻意收窄防误报：
-     commit SHA、配置阈值、P50/P95 分位、游戏阶段数字（阶段 1/2）都不命中。ADR 日期字段、
-     update_log 与宪法历史章不在本条面内（合法历史叙述）。走棘轮：存量入基线、新增即红。
+     不在本条面内。
 
 棘手机制：`tools/repo_hygiene_baseline.txt` 记录立规之日的存量违规（legacy，按触碰面
 逐个分诊，见 tools/experiments/README.md）。基线**只减不增**——新违规直接红；
@@ -87,11 +80,9 @@ from urllib.parse import unquote
 ROOT = Path(__file__).resolve().parents[1]   # 本脚本在 tools/ 直下
 
 # 具体主题路径：tools/experiments/<name>；占位符（含 < >）与裸目录引用不匹配。
-# 尾斜杠可有可无——`tools/experiments/foo` 与 `…/foo/` 指同一件事，只认前者的写法
-# 会漏检（历史实例：插件 CODE_WIKI 引用主题名时没写尾斜杠，长期未被算违规）。
+# 尾斜杠可有可无——`tools/experiments/foo` 与 `…/foo/` 指同一件事，只认前者的写法会漏检。
 TOPIC_PATH = re.compile(r"tools/experiments/([\w.\-]+)")
-# R3：工作台引用的两种拼法都算。只认字面 `docs/plan/` 时，`../plan/…` 整类绕过——
-# 历史实例：ADR-0005 三处相对写法指向已清空的工作台文件，检查器一直是绿的。
+# R3：工作台引用的两种拼法都算。只认字面 `docs/plan/` 时，`../plan/…` 会整类绕过。
 PLAN_PATH = re.compile(r"(?:docs/plan|(?:\.\./)+plan)/[\w\-][\w\-./]*")
 STATUS_LINE = re.compile(r"^\s*status:\s*active\b", re.I | re.M)
 
@@ -110,7 +101,7 @@ PLAN_UPDATE = re.compile(r"^>\s*\*\*更新\*\*\s*[:：]\s*(\d{4})-(\d{1,2})-(\d{
 # 模板占位符：`<...>` 原样留着等于没填
 PLAN_PLACEHOLDER = re.compile(r"^<.*>$")
 
-FORMAL_GLOBS = ["AGENTS.md", "CONTRIBUTING.md", "README.md", "docs/*.md", "docs/adr/*.md",
+FORMAL_GLOBS = ["AGENTS.md", "CONTRIBUTING.md", "README.md", "docs/**/*.md",
                 "maaracing_master/**/*.md", "apps/**/*.md"]
 # docs/README 自身要描述本规则——豁免；update_log 面向玩家、不引实验路径，同受引用纪律约束
 FORMAL_EXCLUDE = {"docs/README.md"}
@@ -139,13 +130,13 @@ LINK_SUFFIXES = {".py", ".md", ".json", ".jsonl", ".yaml", ".yml", ".cs", ".ts",
 REPO_TOP_DIRS = {"apps", "archive", "assets", "build", "dataset", "docs", "scripts",
                  "skills", "templates", "tests", "tools", "training", "maaracing_master"}
 # 运行期落点（用户数据目录五类、框架目录、发布 stage 布局）与外部信源（官方文档、
-# 依赖包内路径、社区参考实现）不是仓库路径。口径同 AGENTS「知识路由」的 L0 外部信源。
+# 依赖包内路径、社区参考实现）不是仓库路径。
 NON_REPO_PREFIXES = ("framework/", "runtime/", "packages/", "app/", "config/", "data/",
                      "logs/", "debug/", "RacingMaster/", "docs/zh_cn/", "maa/",
                      "maafw/", "site-packages/", "ch_ppocr", "depth_anything", "dinov2/",
                      "ultralytics/", "Roguelike/", "M9A/")
 # 「子系统根相对」写法基准：`js/log.js`、`studio/server.py`、`core/wgcap.py` 这类
-# 按宿主根书引用是本仓库既有口径（各 CODE_WIKI 通篇如此），不是新约定。试得开即存在；
+# 按宿主根书引用是本仓库既有口径，不是新约定。试得开即存在；
 # 换不来的是真被删掉的东西——它在任何基准下都不存在。
 LINK_BASES = ("maaracing_master", "apps/MaaRacingMaster.Shell",
               "apps/MaaRacingMaster.Shell/frontend", "tools/pipeline")
@@ -163,26 +154,9 @@ LOCAL_ONLY_TEMPLATE = (r"(?:^|[\s`'\"(【（，。；:])({})/[\w.\-]+(?:/[\w.\-]
 R9_EXTRA_GLOBS = ["scripts/**/*.md", "tools/**/*.md"]
 R9_SKIP_MARKERS = ("/node_modules/", "/experiments/", "/plan/")
 
-# R10：退役世代字样，限**插件脚手架**（templates/plan 是给方案用的模板，不描述数据面；
-# ADR 背景与宪法历史章提退役世代是合法叙述，同样不在本条面内）。
+# R10：退役世代字样，限**插件脚手架**（templates/plan 是给方案用的模板，不描述数据面）。
 RETIRED_TERMS = ("_assets.json", "Assets.load", "global_assets", "generated/pipeline")
 TEMPLATE_PLUGIN_GLOBS = ["templates/plugin/**/*.md", "templates/plugin/**/*.py"]
-
-# R11 契约文档正文腐化（issue #9）：现役 CODE_WIKI 正文的过程指纹，面排除归档区
-# （历史快照）。模式收窄防误报——迁移期号只认小写字母尾（P4a 命中、P50/P95 分位不命中），
-# 阶段代号只认大写字母（阶段 B 命中、游戏阶段 1/2 不命中）；可选空白用 [ \t] 不用 \s，
-# 避免跨行匹配把换行带进基线键。
-R11_GLOBS = ["docs/CODE_WIKI.md", "maaracing_master/**/CODE_WIKI.md"]
-R11_PATTERNS = [
-    ("日期", re.compile(r"\b\d{4}-\d{2}-\d{2}\b")),
-    ("会话戳", re.compile(r"\b\d{8}_\d{6}\b")),
-    ("轮次", re.compile(r"第[ \t]*[0-9一二三四五六七八九十]+[ \t]*轮")),
-    ("阶段代号", re.compile(r"阶段[ \t]*[A-Z]\b")),
-    ("step编号", re.compile(r"\bstep[ \t]*[0-9]+\b", re.I)),
-    ("迁移期号", re.compile(r"\bP[0-9]+[a-z]\b")),
-    ("计数快照", re.compile(r"\b\d+[ \t]*passed\b")),
-    ("计数快照", re.compile(r"\b\d+[ \t]*节点")),
-]
 
 # R7 隐私扫描（红线 4 机检）：只抓「无歧义的本机指纹」——盘符路径 / 用户名目录 /
 # 会话 ID，模式收窄防误报。盘符路径放行系统标准安装位置（Windows / Program Files /
@@ -284,15 +258,15 @@ class Checker:
             for p in self.root.glob(g):
                 r = self.rel(p)
                 if p.is_file() and r not in FORMAL_EXCLUDE and "/plan/" not in r \
-                        and not self.archived_experiment(r):
+                        and "/_archive/" not in r:
                     out.append(p)
         return sorted(set(out))
 
     @staticmethod
     def archived_experiment(rel: str) -> bool:
         """随插件归档的实验目录（plugins/_archive/<插件>/experiments/）是冻结史料：
-        不是现役知识也不是生产代码，R2/R3/R4/R8 的引用纪律不适用（同 R11 的
-        /_archive/ 豁免口径）。入口与生命周期见 tools/experiments/README.md。"""
+        不是现役知识也不是生产代码，R2/R3/R4/R8 的引用纪律不适用。入口与生命周期见
+        tools/experiments/README.md。"""
         return "/_archive/" in rel and "/experiments/" in rel
 
     def plan_docs(self) -> list[Path]:
@@ -314,15 +288,14 @@ class Checker:
         """按仓库既有书写口径列出候选路径（已剔除越界候选）。
 
         顶层目录起头 = 「仓库根相对」声明，只试仓库根与本文档目录；其余允许各子系统根
-        相对写法（LINK_BASES，各 CODE_WIKI 通篇如此，不是新约定）。越出仓库根的候选
+        相对写法（LINK_BASES，不是新约定）。越出仓库根的候选
         不试：上级目录在盘上存在，试它会把「跳出仓库」误判成「解析成功」。"""
         tok = token.rstrip("/")
         top = tok.split("/")[0]
         doc_dir = posixpath.dirname(doc_rel)
         if tok.startswith(("./", "../")):
             # 显式相对写法是「相对于本文档」的声明，只按本文档目录解析——同时试子系统根
-            # 会让少写一级的链接换个基准蒙过去（真实形态：ADR-0009 的 ../maaracing_master/
-            # 从 docs/adr 出发少了一级，却能在包根基准下凑巧试开）。
+            # 会让少写一级的链接换个基准蒙过去。
             bases = [doc_dir] if doc_dir and doc_dir != "." else [""]
         else:
             bases = ([doc_dir] if doc_dir and doc_dir != "." else [])
@@ -375,7 +348,7 @@ class Checker:
             stated = (top in REPO_TOP_DIRS or t.startswith(("./", "../")) or any(
                 (self.root / posixpath.dirname(c)).is_dir() for c in cands if posixpath.dirname(c)))
             # 显式相对写法（`./`、`../` 起头）本身就是位置声明，不看父目录：
-            # 历史实例——ADR-0009 少写一级的 `../maaracing_master/plugins/…` 在任何基准下
+            # 历史实例——少写一级的 `../maaracing_master/plugins/…` 在任何基准下
             # 父目录都不成立，按上一条判会整类溜走。
             if stated and not any((self.root / c).exists() for c in cands):
                 out.append(t)
@@ -592,16 +565,6 @@ class Checker:
                 for term in RETIRED_TERMS:
                     if term in text:
                         viol.add(f"R10|{self.rel(p)}|{term}")
-
-        for g in R11_GLOBS:                                       # R11 正文腐化
-            for p in self.root.glob(g):
-                r = self.rel(p)
-                if not p.is_file() or "/_archive/" in r:
-                    continue
-                text = p.read_text(encoding="utf-8", errors="replace")
-                for name, rx in R11_PATTERNS:
-                    for m in rx.finditer(text):
-                        viol.add(f"R11|{r}|{name}|{m.group(0)}")
 
         if self.exper.is_dir():                                     # R5
             area = self.topics() | self.intra_dirs()

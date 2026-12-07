@@ -31,9 +31,12 @@ sidecar 启动时的 profile 回读启用。每次开启新建一个**会话目�
   措辞锚点，结构事件不得混入，保证现网字节兼容）。
 - 协议版本字段统一为 `schema_version`（record 与未来 RPC 信封同名，不另设
   log_protocol_version）。
-- 分组原语：`group()` 返回 GroupHandle（句柄制，**不依赖线程隐式栈**——sidecar、
-  Tasker、OCR/IO worker 多线程并发下隐式栈会串组）；`with` 糖在异常时以
-  failure 收尾并**原样抛出业务异常**；跨线程追加事件用 `log(..., group_id=...)`。
+- 分组原语：`group()` 返回 GroupHandle（句柄制，**不依赖线程局部/通道级隐式「当前组」
+  注册表**——sidecar、Tasker、OCR/IO worker 多线程并发派发下隐式状态会串组，跨线程
+  必须显式传派发时捕获的 `group_id`）；`with` 糖在异常时以 failure 收尾并**原样抛出
+  业务异常**；跨线程追加事件用 `log(..., group_id=...)`。
+- 降噪验收口径：比较日志量用「行/帧」而非总行数（时长不同总行数不可比），确保砍掉
+  的是稳态重复而非 INFO/WARNING 业务信号。
 - 生命周期语义（锁死，勿凭猜）：
   * `handle.end()` 首次调用返回最终 outcome 字符串；重复调用幂等——返回同一
     outcome、不产生新事件、计入 `internal_counters["double_end"]`；

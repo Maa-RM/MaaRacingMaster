@@ -1,8 +1,6 @@
 # 贡献指南（Contributing Guide）
 
-> **本文是什么**：开发自定义插件、参与社区和向上游提交改动的指南。
-> **本文不是什么**：不是架构与实现说明（见 [docs/CODE_WIKI.md](docs/CODE_WIKI.md)）；不是 AI 协作守则（见 [AGENTS.md](AGENTS.md)）。
-> **信源等级**：L3（导航与摘要）—— 可作「怎么参与」的依据；架构与规则细节一律回到其 home。
+> **本文是什么**：开发自定义插件、参与社区和向上游提交改动的指南；AI 协作守则见 [`AGENTS.md`](AGENTS.md)，文档总览见 [`docs/README.md`](docs/README.md)。
 
 ## 开发自己的插件
 
@@ -25,7 +23,7 @@
 | 💡 提需求 | 描述你想要的活动 / 平台能力，说明使用场景 | 所有用户 |
 | 🧹 修 Bug | 认领 Issue，修复后提 PR | 初级贡献者 |
 | 🧩 写插件 | [做一个自己想用的插件](#开发自己的插件) | 想尝试插件开发的人 |
-| 📝 文档 | 完善 README / CODE_WIKI / 快速开始指南 | 所有贡献者 |
+| 📝 文档 | 完善 README / RULES / 快速开始指南与源码注释 | 所有贡献者 |
 | 🎨 素材 | 优化模板匹配图片、UI 界面、调试工具 | 设计师 / 前端 |
 
 > 找不到方向？看 Issue 里带 `good first issue` 标签的任务，或直接开 Issue 描述你想做的事。
@@ -69,7 +67,7 @@ pip install -r requirements.txt
 - **资源所有权统一治理**：虚拟手柄用租约（`with ctx.gamepad.acquire()`）表达借还；渲染器由 `ActivityContext` 的 `ExitStack` 托管生命周期，退出（含异常）自动释放。
 - **克制不滥用抽象**：高权限对象必须隔离、有生命周期的资源必须治理；稳定纯函数直接依赖即可。
 
-关键文件位置（完整导航见 [docs/CODE_WIKI.md](docs/CODE_WIKI.md) 的「我要改 X，应该去哪里」）：
+关键文件位置（完整文件清单直接 grep 源码；各子系统另有各自 `README.md`）：
 
 | 文件 | 职责 |
 |------|------|
@@ -81,13 +79,13 @@ pip install -r requirements.txt
 | `maaracing_master/core/gamepad_cursor.py` | 光标导航引擎 |
 | `apps/MaaRacingMaster.Shell/` | WinUI 3 图形界面（Python sidecar 承载业务） |
 
-**改代码前请先读对应对象的知识文档**：平台核心层见 [core/CODE_WIKI.md](maaracing_master/core/CODE_WIKI.md)，活动域见 `plugins/<id>/CODE_WIKI.md`，MaaFW 协议与红线见 [docs/MAAFW_GUIDE.md](docs/MAAFW_GUIDE.md)。
+**改代码前请先读对应对象**：平台核心层直接读对应 `core/*.py` 模块头 docstring，活动域读 `plugins/<id>/RULES.md` 与对应插件源码注释，MaaFW 协议与红线见 [docs/MAAFW_GUIDE.md](docs/MAAFW_GUIDE.md)。
 
 ---
 
 ## 向上游提交改动
 
-上游指本项目的原始仓库。提交前可参考 [项目地图](docs/CODE_WIKI.md) 和 [协作守则](AGENTS.md)。
+上游指本项目的原始仓库。提交前可参考 [文档索引](docs/README.md) 和 [协作守则](AGENTS.md)。
 
 ### 1. 查找任务与讨论
 
@@ -110,7 +108,7 @@ git checkout -b feat/your-feature origin/master
 **开发约定：**
 
 - 新增模块必须走 `core/registry.py` 的插件发现（扫 `plugins/*/manifest.py`）+ 能力接口，不直接引高权限宿主对象。
-- 修改已有插件的活动流程时，请先查看该插件目录下的 `RULES.md` 和 `CODE_WIKI.md`。
+- 修改已有插件的活动流程时，请先查看该插件目录下的 `RULES.md` 与源码注释。
 - 遵守 [AGENTS.md](AGENTS.md) 的协作守则（面向用户的输出、代码注释与交付文档使用简体中文）；代码风格为 4 空格缩进。
 
 ### 3. 提交与推送

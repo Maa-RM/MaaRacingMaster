@@ -865,7 +865,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; position: 
 /* 日志卡：回顶按钮的定位上下文 */
 .log-card { position: relative; }
 
-/* 卡片（组卡来自组事件；无组散行收进「其他日志」容器卡，承载规则见 ADR-0017）。
+/* 卡片（组卡来自组事件；无组散行收进「其他日志」容器卡，不承载生命周期）。
    下内衬为展开正文预留，仅 --open 时出现——折叠卡底边不「胖」。
    入场动画只在建卡瞬间播（CSS 动画随元素插入触发）。 */
 .log-section {

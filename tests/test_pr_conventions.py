@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """PR 准入机检的判据守卫：命名正负例、体积软线、门禁自伤、AST 计数与快照口径。
 
-判据口径见 [ADR-0028](../docs/adr/0028-arch-global-分支模型定为单主干与短命主题分支.md)，
+判据口径见 [`docs/RELEASE.md`](../docs/RELEASE.md)，
 实现见 `tools/pr_conventions.py`。纯判定函数不跑 git；快照口径（合并基 / testpaths /
 重命名）用临时仓库 fixture 验证。
 """

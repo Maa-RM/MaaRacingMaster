@@ -19,6 +19,12 @@ treasure 与 speedrush 各手搓过一套「发一次动作 → 等后置条件 
 域无关（红线 1）：本模块不出现任何阶段名 / 节点名 / 玩法语义，只认 verdict 与 command；
 调用方把「后置条件达成了没有」折成 `Verdict` 喂进来，机器把「下一步该干嘛」折成
 `Command` 回吐。
+
+边界与被否方案：
+- **不以图原生 `on_error`/`timeout` 替代**：`on_error` 只管节点识别失败的线性兜底，
+  管不了「同页多按钮 / 中间夹驾驶内环 / 需指纹防连点」的跨步重试（线性回退仍走图原生）。
+- **边界只到大阶段/步的状态转移记账**：严禁把逐帧循环、回合级自动重开、页面确认或
+  阶段识别逻辑塞进 core。
 """
 from __future__ import annotations
 
@@ -44,7 +50,11 @@ class StepExhaustedError(RuntimeError):
 
 
 class Verdict(Enum):
-    """插件每拍报告：这次尝试的后置条件此刻成立了吗。"""
+    """插件每拍报告：这次尝试的后置条件此刻成立了吗。
+
+    不设 `PROGRESS` verdict：读回推进即本步终态 `SUCCESS`（下一步用新机器），
+    再次送达重置窗口靠重新 `arm()`；保留无使用者的枚举值属投机抽象。
+    """
 
     SUCCESS = auto()  # 后置条件达成 → DONE（终态）
     PENDING = auto()  # 未达成 → 未到期 WAIT；到期重发；达上限后再等一窗仍如此 → FAIL

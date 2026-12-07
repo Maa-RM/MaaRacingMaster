@@ -131,7 +131,7 @@ class SampleModule(ActivityModule):
         return {"text": f"循环间隔 {self._loop_interval_s} 秒", "level": "ok"}
 
     # 人工接管期声明（可选）：返回 True 的时段，紧急停止不把按键当急停信号
-    # （录制驾驶等「玩家自己操作」阶段；判据与急停循环见 core/CODE_WIKI.md §5.3.1）
+    # （录制驾驶等「玩家自己操作」阶段；具体启用范围见 core/controller.py 与 core/base.py）
     # def manual_input_active(self) -> bool:
     #     return self._current_stage == "人工驾驶"
 

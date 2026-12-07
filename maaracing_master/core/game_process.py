@@ -34,6 +34,7 @@ _GAME_EXE_REL = Path("g112") / "Binaries" / "Win64" / "g112-Win64-Shipping.exe"
 
 # 直启参数：与官方启动器实测命令行逐字一致。少一个都可能影响加载（-force_load_content
 # 关系到补丁 pak 的加载），所以默认值不由使用者手打，界面给的是这一份。
+# 注：含 -nosound 时游戏本身不建音频会话，「运行时静音游戏」找不到音频会话属预期。
 DEFAULT_ARGS = (
     "-nosound",
     "-nohmd",
@@ -200,8 +201,8 @@ def find_window_by_process() -> int:
 
     给"游戏不是本程序起的"这条路径用：用户手动开的游戏，安装路径没配、启动器配置
     也读不到时，进程名仍然认得出。匹配的是默认发行渠道的主程序包名，非标准安装或
-    别的渠道会在这里落空——那是调用方回退到按标题找的场景，不代表游戏没开。同理，
-    画面由模拟器进程承载时窗口不属于游戏主程序进程，也走那条回退。
+    别的渠道会在这里落空——因此调用方的标题关键字最后一级回退绝不可删（同理，
+    画面由模拟器进程承载时窗口也不属于游戏主程序进程，必须走那条标题回退）。
     """
     return find_window_by_exe(_GAME_EXE_REL.name)
 
@@ -596,9 +597,9 @@ def wait_launcher_ready(stop_event=None, timeout_s: float = 1800.0,
 def spawn(exe: Path, args: list[str]) -> subprocess.Popen:
     """拉起进程：不共享控制台、不收本进程的 Ctrl+Break。
 
-    这两个标志只管控制台与进程组归属，**不改父子关系**：壳侧关停后端超时后会强杀
-    整棵进程树，这里拉起的进程照样在树里被带走。别把「游戏在本程序被结束后还活着」
-    当成这两个标志能兑现的承诺。
+    这两个标志只管控制台与进程组归属，**不改父子关系**：壳侧关停后端超时后会走
+    ``Kill(entireProcessTree: true)`` 强杀整棵进程树，这里拉起的进程照样在树里被带走。
+    别把「游戏在本程序被结束后还活着」当成这两个标志能兑现的承诺。
     """
     return subprocess.Popen(
         [str(exe), *args],

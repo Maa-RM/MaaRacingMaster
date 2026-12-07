@@ -147,6 +147,7 @@ def main() -> int:
 
     export_size = _parse_imgsz(args.export_imgsz or args.imgsz)
     best = YOLO(str(weights))
+    # 警告：simplify=True 存在产出推理错乱损坏模型的实测风险，导出后务必核验精度或按需关闭。
     onnx_path = Path(best.export(format="onnx", imgsz=export_size,
                                  simplify=True, opset=17))
     print(f"候选 ONNX: {onnx_path}")

@@ -175,7 +175,9 @@ class ThreadProbe:
           `{tid, name, label, cpu_pct, hz, identity_ok}`；
         - `unattributed_pct` = 进程占用 − 清单合计，**不是采样误差**，而是
           生命周期短于采样周期的线程与原生线程池（推理 / OpenCV）那部分
-          在采样粒度上不可归因；为 None 表示进程占用本身拿不到。
+          在采样粒度上不可归因（真机一局实测 Python 线程合计 189%、进程总占用
+          525%，未归因 335% 占 64%）；不用 `Toolhelp32Snapshot` 补采原生线程池，
+          因实测单次 58ms 会把采样线程卡住。为 None 表示进程占用本身拿不到。
         """
         now = time.monotonic()
         dt = None if self._prev_mono is None else now - self._prev_mono

@@ -946,7 +946,7 @@ class LineTracker:
             return self._assign_k_from_grid(c, L)
         # 校准（改判已有道号）只认严格锚（同源 + 双侧都在 + 连续两拍中心
         # 步长 ≤0.2 道）；单侧/换源/逐拍跳的锚只能给新线初始化，不能整道
-        # 改判。见 CODE_WIKI「整道复核的锚必须严格」与「线追踪为主」。
+        # 改判（整道复核的锚必须严格，以线追踪为主）。
         if x_anchor is not None:
             k_a = int(round(x_anchor + L))
             resid = x_anchor + L - k_a

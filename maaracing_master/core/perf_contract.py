@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """性能面板契约——声明面校验与运行期取值规范化（纯函数，无状态）。
 
-契约正文见 core/CODE_WIKI.md §1.15（声明面字段、校验规则、判级权归属）。
+本模块即性能面板契约（声明面字段、校验规则、判级权归属）的唯一实现真源。
 本模块只做两件事，都无副作用、不依赖任何具体模块：
 
 1. **声明期校验**：模块类上的 ``PERF_ROWS`` 不合规 → 整行拒绝并给出原因；
@@ -297,7 +297,12 @@ def rows_for(module: Any) -> list[dict]:
 
 
 def _number(value: Any) -> tuple[float | None, str | None]:
-    """五道闸的前两闸：类型（拒布尔/非 Real）+ 有限性。返回 (值, 原因)。"""
+    """五道闸的前两闸：类型（拒布尔/非 Real）+ 有限性。返回 (值, 原因)。
+
+    - 用 `numbers.Real` 接纳 numpy 标量；
+    - 必须拒 NaN/±inf：`nan < 阈值` 与 `nan >= 阈值` 恒 False，不拦截会在
+      `_level` 里一路漏判成 ok。
+    """
     if isinstance(value, bool):
         return None, "invalid"
     if not isinstance(value, numbers.Real):
@@ -312,7 +317,7 @@ def _number(value: Any) -> tuple[float | None, str | None]:
 
 
 def _domain(kind: str, value: float) -> str | None:
-    """第三闸：合法域。越界一律拒绝，不夹紧。"""
+    """第三闸：合法域。越界一律拒绝，不夹紧（夹紧会把「单位错」伪装成「满载」）。"""
     if kind == "ratio":
         return None if 0.0 <= value <= 1.0 else "out_of_range"
     if kind in ("rate", "duration"):
@@ -325,7 +330,11 @@ def _domain(kind: str, value: float) -> str | None:
 
 
 def _state_text(raw: Any) -> tuple[str | None, str | None]:
-    """state.text 五步：类型 → 规范化 → 截断 → 查空白 → 保留。"""
+    """state.text 五步：类型 → 规范化 → 截断 → 查空白 → 保留。
+
+    查空白必须在替换控制字符与截断之后：`"\x00\x01"` 原始不算空白、替换成
+    空格后才变纯空白，校验对象与显示对象必须是同一份规范化结果。
+    """
     if not isinstance(raw, str):
         return None, "invalid"
     text = _CTRL_RE.sub(" ", raw)

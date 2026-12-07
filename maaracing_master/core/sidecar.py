@@ -384,7 +384,8 @@ def _save_profile(partial: dict) -> bool:
 
     - **串行化**：所有写入走同一把锁，临时文件名再带线程号——并发写不再互相踩；
     - **重试**：杀软/索引服务偶发占用目标文件，短暂退避后重试几次；
-    - 写失败不抛异常（只记警告），避免干扰主流程。
+    - 写失败不抛异常（仅记 WARNING 并返回 False），不得弹「保存成功」类伪回执，
+      调用方须据此决定是否回滚内存态并报错。
     """
     path = _profile_path()
     tmp = None
@@ -1966,7 +1967,11 @@ class SidecarService:
         )
 
     def install_asset_start(self, params):
-        """启动插件自有资产安装；URL、目标文件名与校验值全部来自插件/构建描述。"""
+        """启动插件自有资产安装；URL、目标文件名与校验值全部来自插件/构建描述。
+
+        资产必须落于 `paths.module_data_dir()`（`data/<manifest.ID>/`），禁下进程序根
+        （Velopack 升级整目录替换会抹掉），也不维护全局 `latest` 指针。
+        """
         with self._lock:
             if self._closed:
                 return (False, None, "正在关闭，无法安装资产")

@@ -4,8 +4,8 @@
 > **本文不是什么**：不是开发日志。内部重构、测试、CI、文档与实验过程不在这里——过程归 commit message，结论归各自 home。
 > **收录判据**：写每一条前自问「**玩家能看到什么不同**」——答不出就不写。判据细则见 [`README.md`](./README.md)「update_log 收录判据」。
 > **版本标题格式**：`### vX.Y.Z[-dev.N] 一句话主题`——`scripts/release/extract_changelog.py` 按此抽取，格式不可改。
-> **信源等级**：L4（历史）—— 可作「当时对外发布了什么」的依据；**不是**当前形态的依据（回真源与 L2 文档核对）。
-> **继承**：通用协作与信源规则见 [`AGENTS.md`](../AGENTS.md)。
+> **定位说明**：仅记录各版本对外发布内容，**不是**当前形态的依据（当前实现回对应源码与文档核对）。
+> **继承**：通用协作规则见 [`AGENTS.md`](../AGENTS.md)。
 
 ## 2026-12-04
 
@@ -395,7 +395,7 @@
 - **新增：** 全新图形界面（WinUI 3）——控制面板 / 调试 / 关于三页，纯 CSS 无 CDN，离线可用；自定义标题栏与窗口最小尺寸
 - **改进：** 进程模型拆分为「界面壳 + 业务后端」（两者以 JSONL 通信），为后续稳定性打底
 - **修复：** UAC 提权后中文乱码（强制 UTF-8）；关闭窗口卡死
-- **说明：** 界面宿主经四候选实测选型——Tauri v2 与 WPF WindowChrome 判负（WebView2 层级遮挡、Windows 无 Overlay 实现），WinUI 3 通过全部能力验证。选型理由与被否方案见 [ADR-0004](adr/0004-choice-shell-GUI宿主定案.md)。
+- **说明：** 界面宿主经四候选实测选型——Tauri v2 与 WPF WindowChrome 判负（WebView2 层级遮挡、Windows 无 Overlay 实现），WinUI 3 通过全部能力验证。选型理由与被否方案见 [壳工程文档](../apps/MaaRacingMaster.Shell/README.md)。
 
 ## 2026-08-11
 

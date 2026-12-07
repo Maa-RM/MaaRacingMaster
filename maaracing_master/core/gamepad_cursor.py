@@ -111,6 +111,12 @@ class GamepadClicker:
       - vgamepad 唯一所有者是导航线程；主循环经 submit/cancel/swap_gpad 控制。
       - 槽看门狗（`watchdog`）由驱动本引擎的一方按帧调用；原先经
         `Clicker.watchdog_tick()` 代转，那条转发已随手柄点击方式下线。
+
+    未来恢复避让层约束（真机 2026-09-14 教训）：
+      1. 避让点若距当前位置 ≤ 60px（落入到位容差，如贴屏幕边界被 clamp），
+         导航会判已到位而零移动空转，必须跳过；
+      2. 避让闸计数（如 miss_streak）不可只依赖避让自己提交的动作清零——一旦
+         被闸挡住即无法提交、计数永不清零形成永久 skip 死锁，须保留低频放行探测。
     """
 
     def __init__(self, capture, gpad, model_path: Path | None = None,
@@ -523,6 +529,12 @@ class GamepadClicker:
     def _phase_p(self, target, abort_event: threading.Event | None = None,
                  tol_px: float | None = None,
                  deadline_mono: float | None = None) -> dict:
+        """P 闭环趋近（33ms/步）：读到光标后再推摇杆。
+
+        自举死锁限制：本阶段先 `read_pos` 再 `set_stick`，拿到位置前不发任何
+        手柄输入（只有丢失收尾的 `stick_zero`）。若游戏需要收到手柄输入才绘制
+        光标或切到手柄 UI，本循环无法自举，后续重试也只是无新输入的纯重复。
+        """
         n_frames = 0
         miss = 0
         mag = 0

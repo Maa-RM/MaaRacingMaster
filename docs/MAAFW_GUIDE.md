@@ -10,11 +10,8 @@
 > MaaPracticeBoilerplate、create-maa-project、M9A 仓库内规范。
 
 >
-> **本文是什么**：MaaFramework 的能力签名、Pipeline 协议口径、Custom 契约与本项目协议红线——项目内 MaaFW 用法的直接依据。
-> **本文不是什么**：不是官方文档的替代品（行为论断以官方文档与实测为准，差异处已标版本口径）；不是项目架构决策（见 [docs/adr/](adr/README.md)）；不是活动域知识（见 `plugins/<id>/CODE_WIKI.md`）。
-> **信源等级**：L2（其中协议事实为 L0 的项目内副本）—— 可作「MaaFW 怎么用、什么不能做」的直接依据；协议行为与官方文档冲突时**以官方文档为准**并回头修本文。
-> **真源路由**：签名与行为 = 官方文档 + `.venv` 锁定版本的 binding 源码与实测（审计工具见 `tools/maafw_audit/`）；节点与锚点取值 = `plugins/*/resources/**`。
-> **继承**：通用协作与信源规则见 [`AGENTS.md`](../AGENTS.md)。
+> **本文是什么**：MaaFramework 的能力签名、Pipeline 协议口径、Custom 契约、识别件选型与图/代码分工边界——项目内 MaaFW 用法的直接依据（协议行为与官方文档冲突时以官方文档及当前 `.venv` 锁定版本实测为准）。
+> **真源路由**：签名与行为 = 官方文档 + `.venv` 锁定版本 binding 源码与实测（审计工具见 `tools/maafw_audit/`）；节点与锚点取值 = `plugins/*/resources/**`；通用协作红线见 [`AGENTS.md`](../AGENTS.md)。
 
 ***
 
@@ -277,19 +274,21 @@ tasker.post_task("日常清理").wait()
 
 > 新增活动/日常等**离散步骤流**时，按此模板落地，Quality 高且可维护。
 
-### 5.1 目录结构
+### 5.1 目录结构与真源布局不变量
 
 ```
-你的插件资源/<活动>/resource/
+core/resources/startup/pipeline.json + image/   # 启动链自有图（独立装载，防单点错拖垮全模块）
+plugins/<id>/resources/
 ├── image/            # 模板/特征图（从 720p 无损原图裁剪，勿随意缩放）
-│   ├── main.png
-│   └── btn_ok.png
 ├── model/ocr/        # OCR 模型（可选；需 det.onnx + keys.txt + rec.onnx）
-│   └── ...
-├── pipeline/         # 任务定义，递归读取所有 json
-│   └── main.json
+├── pipeline/         # 节点图真源，递归读取所有 json（只能放节点图，不得放配置/策略表）
 └── interface.json    # 供通用 UI 描述资源/任务（开放给 GUI 时写）
 ```
+
+**布局与生成物硬约束**：
+- **文件根为纯节点映射**：不设 `_schema_ver`/`nodes` 包装键；真源节点格式统一用 **v2 归一形**（`recognition`/`action` 为 `{"type": "Custom", "param": ...}`），MPE 画布编辑与引擎直接运行同一份文件，禁止编译器、投影层与生成物落盘再回读。
+- **`pipeline/` 目录只能放节点图**：`Resource.post_pipeline` 会递归解析该目录下所有 JSON，非节点图文件放进来会导致整目录加载失败。
+- **启动链放 `core/resources/startup/`，不进 `core/resources/pipeline/`**：启动链是独立装载的任务图，放进公共加载根会让单处启动节点错误波及所有插件。
 
 ### 5.2 JSON 节点书写规范（血泪要点）
 
@@ -357,7 +356,9 @@ tasker.post_task("日常清理").wait()
   不回跳**（v5.9 起，5.12.3 已含）。`[Anchor]` = 运行时才定的"上一站"，官方自评
   "类似给 pipeline 引入变量机制"。
 
-- `next` 列表要**覆盖操作后所有可能画面**，争取一次命中；`on_error` 是兜底不是重试机。
+- `next` 列表要**覆盖操作后所有可能画面**，争取一次命中；`on_error` 是兜底不是重试机。**步级重试状态转移归 `core/step_machine.py`**：因为 `on_error` 混同视觉未命中与动作失败、而 `timeout` 无法表达「动作发出 → 等后置锚点 → 有限重发」的幂等重发契约，故大阶段步级重试统一由 `StepMachine` 管理（不引入 `PROGRESS` 模糊裁决，也不让帧循环/回合自动重开进 `core`）。
+
+- **与 MPE 编辑器往返约定**：节点根级未知字段由 MPE `extras` 保留、`$__mpe_*` / `$__mpe_code` 加载器跳过；但顶层 `_xxx` 会被 MaaFW 运行时解析器静默丢弃，项目元数据一律放 `attach`。`DirectHit`/`DoNothing` 省略值按 MaaFW 默认语义补齐。`tools/pipeline/truth.py`、`gen_schema.py --check` 与 `tests/test_bridge_contract.py` 构成桥参数与真源三道机检。
 
 **元数据与目录规则（本项目定案形态）**：
 
@@ -385,9 +386,9 @@ tasker.post_task("日常清理").wait()
 
 | 场景               | 选什么                                                                           | 关键参数与坑                                                                                          |
 | ---------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| 找按钮/图标           | **文字按钮** → 本项目 `Custom`(`MaaRM_Ocr`)，见 [ADR-0029](adr/0029-arch-global-识别件选型定为文字优先三问.md)；**纯图标/符号** → 本项目 `Custom`(`MaaRM_Template`)（原生 `TemplateMatch` 同语义，只作协议对照，见 [ADR-0030](adr/0030-arch-global-识别件统一走桥，原生识别器不接入.md)） | 原生 `TemplateMatch`：`method` 默认 5=TM\_CCOEFF\_NORMED（官方"推荐"）；模板必须 720p 无损原图裁剪；`threshold` 默认 0.7，数组长度须与 template 一致。文字目标不裁模板——文案比皮肤稳定、零素材，`expected` 须取单识别块内稳定短语（det 按视觉行分块，跨行短语必拆块） |
+| 找按钮/图标           | **文字按钮** → 本项目 `Custom`(`MaaRM_Ocr`)；**纯图标/符号** → 本项目 `Custom`(`MaaRM_Template`)（原生 `TemplateMatch` 同语义，只作协议对照） | 原生 `TemplateMatch`：`method` 默认 5=TM\_CCOEFF\_NORMED（官方"推荐"）；模板必须 720p 无损原图裁剪；`threshold` 默认 0.7，数组长度须与 template 一致。文字目标不裁模板——文案比皮肤稳定、零素材，`expected` 须取单识别块内稳定短语（det 按视觉行分块，跨行短语必拆块；宽 ROI 会吸进邻近区块无关文字导致串字） |
 | 抗透视/尺寸变化         | `FeatureMatch`                                                                | 模板 ≥64×64、纹理足、避免重复条纹；detector 默认 SIFT（最准最慢），ORB 无尺度不变性                                          |
-| 找色/状态灯           | 本项目 `Custom`(`MaaRM_ColorMatch`)；原生 `ColorMatch` 只作协议对照，优先 **HSV(40) 或 GRAY(6)**      | 本项目真源几何统一归一化角形式：原生 `roi` 是像素形，写进来会被几何闸判越界；不写 `roi` 的原生节点虽能过闸，却绕开了模板边距检查（等于在闸外跑）——故统一走桥（见 [ADR-0030](adr/0030-arch-global-识别件统一走桥，原生识别器不接入.md)）。桥语义对齐原生：method 直传 cvtColor、连通取最大块、count 下限过滤。社区明确不推荐直接 RGB(4)（显卡渲染差异）；`connected=true` 只数相连最大块 |
+| 找色/状态灯           | 本项目 `Custom`(`MaaRM_ColorMatch`)；原生 `ColorMatch` 只作协议对照，优先 **HSV(40) 或 GRAY(6)**      | 本项目真源几何统一归一化角形式：原生 `roi` 是像素形，写进来会被几何闸判越界；不写 `roi` 的原生节点虽能过闸，却绕开了模板边距检查（等于在闸外跑）——故统一走桥。桥语义对齐原生：method 直传 cvtColor、连通取最大块、count 下限过滤。社区明确不推荐直接 RGB(4)（显卡渲染差异）；`connected=true` 只数相连最大块 |
 | 读文字/数字           | `OCR`                                                                         | `expected` 支持正则但要**写完整文本而非片段**；混淆字用 `replace`；`only_rec` 需精确 `roi`                              |
 | 彩色/复杂背景文字        | `OCR` + `color_filter`(v5.8) 或「`ColorMatch` 定色域→`only_rec` 精识别」组合             | 设了 `color_filter` 的 OCR 节点**不参与 batch 优化**（帧预算敏感场景注意）                                           |
 | 固定位置类别判定 vs 找目标框 | `NeuralNetworkClassify`（位置固定判类别）vs `NeuralNetworkDetect`（找目标，YOLOv8/v11 ONNX） | Detect 的 `expected` 在 5.12.3 只承诺**整数下标**；labels 自动从模型 metadata 读                                |
@@ -395,7 +396,7 @@ tasker.post_task("日常清理").wait()
 | 同屏多目标取哪个         | `order_by`(Horizontal/Vertical/Score/Area/Length/Random/Expected) + `index`   | `index` 支持负数（Python 规则），越界=无结果                                                                  |
 | 内置组合仍表达不了        | 才 `Custom`（见 §5.4/§6）                                                         | 官方判据：逻辑复杂到 JSON 堆不动、或涉及算法；能用 JSON 不用 Custom                                                     |
 
-**模板还是文字：按控件性质选，不按外观归类。** 四档准入——新增模板必须在 `tools/pipeline/truth.py` 登记（文件类型 + 「谁 × 哪张图 × 干什么」），未登记即红：
+**新节点识别件选型顺序（文字优先三问）**：① 目标是否自带稳定文字 → 优先 `MaaRM_Ocr`（免裁图、免疫皮肤变化，存量已验证节点不强求回改）；② 是否看状态色/区域连通比例 → `MaaRM_ColorMatch`；③ 只有无字图标、结构锚点或高频率控制环内时序判据才裁图用 `MaaRM_Template`。真源节点统一走自研桥（`MaaRM_*`），不接入原生识别器。新增模板必须在 `tools/pipeline/truth.py` 登记（文件类型 + 「谁 × 哪张图 × 干什么」），未登记即红：
 
 | 判据载体 | 什么时候用 | 代价 / 边界 |
 |---|---|---|
@@ -411,7 +412,7 @@ tasker.post_task("日常清理").wait()
 
 两种结局都有实测（关闭叉，gray 域，阈值 0.90）：深色那张原来 1.0 档只有 0.75、胜出尺度 1.2——复核后确认是裁小了，重裁成 29×30 后 1.0 档 0.967~1.000；浅色那张本来就是 1.0 档 0.95，属于尺度容差，原样保留。
 
-**桥与原生同名键的默认值不同——这是决策，不是疏漏。** 本项目真源里的识别件走桥（[ADR-0030](adr/0030-arch-global-识别件统一走桥，原生识别器不接入.md)），桥实现了几个与原生同名的键，缺省值不同：
+**桥与原生同名键的默认值不同——这是有意设计，不是疏漏。** 本项目真源里的识别件统一走桥，桥实现了几个与原生同名的键，缺省值不同：
 
 | 键 | 原生缺省 | 桥缺省 | 差异的实际影响 |
 |---|---|---|---|
@@ -434,7 +435,7 @@ tasker.post_task("日常清理").wait()
 
 另两条事实：原生结果的公开字段里没有「哪张模板命中」，日志报不出模板名（只能按框尺寸反推）；`Or` 命中首个子项即停，`box_index` 在 `Or` 上不产生效果（校验器已硬拦）。
 
-**因此这两项留在桥里**（[ADR-0030](adr/0030-arch-global-识别件统一走桥，原生识别器不接入.md)）：桥的「阈值按模板名索引 + 命中里取最高分 + 未命中给真实最高分」在这三条上恰好都更安全。原生写法可以当**对照阅读**，不当落地形态。
+**因此这两项留在桥里**：桥的「阈值按模板名索引 + 命中里取最高分 + 未命中给真实最高分」在这三条上恰好都更安全。原生写法可以当**对照阅读**，不当落地形态。
 
 **`color_assert` 留在桥里的理由**：原生没有「子区域平均色相」这个原语。最接近的两条路——`And(TemplateMatch, ColorMatch)` 与 OCR 的 `color_filter`——都是**逐像素计数**：判「这块整体偏绿」要靠区间加大计数阈值去凑，换不来均值色相那种「整体色调对不对」的判据。所以这一项不迁；需要近似时按上面两条路写，并接受它比均值色相更粗。
 
@@ -524,10 +525,10 @@ Custom 名，M9A 用 PascalCase，MAA 用中文名）。据此本项目定案：
   各带 `schema_version`），搜索与时间轴归 C++；**规划器的输出仍是 pipeline 任务名**——
   这是两套真源不交叉的关键。
 
-- **"什么该出 pipeline"六条判据**（从 MAA 落点反推，命中任一即出）：① 跨节点状态/持久
+- **"什么该出 pipeline"六条判据**（从 MAA 落点反推，命中任一即出，交由插件 Python 处理）：① 跨节点状态/持久
   记忆；② 约束求解或带预算的搜索；③ 优化目标；④ 帧/毫秒级实时性；⑤ 递归+预算核算；
   ⑥ 需解析非界面数据。留在图里的只有：识别与跳转、线性流程、错误回退、重试/次数上限、
-  模板继承复用、跨服资源叠加。
+  模板继承复用、跨服资源叠加。对于纯锚点由插件状态机按名直驱的场景（如 `infinite_drive` 与商店流），节点在 `attach` 声明 `_module_driven: true` 即合法通过 `truth.py` 消费检查。
 
 - **协议自带的复用/变体位，优先于自研**（2026-09-11 按 5.12.3 实测重列，取证脚本
   commit `47c3751`）：
@@ -609,6 +610,7 @@ from maa.context import Context
 class MyAction(CustomAction):
     def run(self, context: Context, argv: CustomAction.RunArg) -> bool:
         # argv.box 是前序识别命中框；argv.custom_action_param 是自定义 JSON 字符串
+        # 注意：CustomAction.RunArg 没有 image 字段，动作内需取帧只能调 context.tasker.controller.post_screencap()
         context.tasker.controller.post_click(100, 100).wait()
         return True          # 返回 bool / RunResult(success=bool) / None(视为 True)
 ```
@@ -716,8 +718,8 @@ class MyAction(CustomAction):
 | 事项                        | 结论                                                     |
 | ------------------------- | ------------------------------------------------------ |
 | 截图（Win32 FramePool / WGC） | 保留现有（含 `PostScreencapCapture` RGB 封装）                  |
-| 实时控制 / 光标导航 / YOLO / OCR  | 自研，保留为 CustomAction / 自研引擎，**勿迁**                      |
-| 新增离散流水线（日常、活动代刷）          | **用本文档 §5 范式**，JSON + Custom                           |
+| 实时控制 / 光标导航 / YOLO / OCR / 业务判定 | 留在插件 Python 或 CustomAction（按 §5.6 六条判据），`core` 引擎不感知业务语义 |
+| 新增离散页面流（日常、活动跳转）          | **用本文档 §5 范式**，JSON + Custom（纯锚点直驱标 `_module_driven`） |
 | 自研识别若要进 Pipeline          | 包层 `CustomRecognition` 壳（§6），不动算法                      |
 | 通用 GUI / 可视化调试            | 需要时写 `interface.json`（清单见 §8.1），接通用 UI 生态              |
 | 节点元数据承载位                  | **只放** **`attach`**（§5.2 定案；顶层 `_xxx` 被框架丢弃）           |
