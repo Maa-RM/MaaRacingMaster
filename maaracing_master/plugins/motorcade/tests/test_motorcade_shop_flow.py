@@ -477,3 +477,92 @@ def test_probe_budget_exhausted_returns_zero(monkeypatch):
     assert shop_flow._probe_budget(100.0) == 0.0
     assert shop_flow._probe_budget(99.0) == 0.0
     assert shop_flow._probe_budget(100.1) > 0.0
+
+
+def test_dialog_sold_out_skips_card_and_completes(env, monkeypatch):
+    """货架把已售罄的卡残读成候选：弹窗读到已买满就跳过，不再重试也不拖垮整轮。"""
+    scans, _ = env
+    scans.extend([_selection([_item()], remaining=7),
+                  _selection([_item()], remaining=7)])
+    monkeypatch.setattr(shop_flow.ShopBuyer, "_read_dialog",
+                        lambda self: {"name": "", "consume": 2000, "limit": (7, 7)})
+    graph = _Graph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG})
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    assert buyer.purchased == 0
+    assert buyer.last_outcome == "completed"
+    assert buyer.range_confirmed is True
+    assert shop_flow.NODE_BUY not in graph.runs
+    assert len(graph.clicks) == 1, "确认售罄后不得再点同一张卡"
+    buyer.raw_log.assert_any_call(
+        "弹窗显示已售罄：史诗零件-车架（7/7），跳过这张卡", "WARNING",
+        layer="detail")
+
+
+def test_dialog_sold_out_skips_only_that_card(env, monkeypatch):
+    """确认售罄只跳过那一格：同一 frame 里其余候选照常买。"""
+    scans, _ = env
+    first = _item(cell=shop.Cell(0, 0, (0.2, 0.1, 0.4, 0.3)))
+    second = _item(cell=shop.Cell(0, 1, (0.4, 0.1, 0.6, 0.3)),
+                   name="高级零件-车架", quality="high")
+    scans.extend([
+        _selection([first, second], remaining=7),
+        _selection([first, second], remaining=7),
+        _selection(remaining=0),   # 买后对账
+        _selection(remaining=0),   # 下一轮扫卡
+    ])
+    limits = [(7, 7), (0, 7)]
+    monkeypatch.setattr(shop_flow.ShopBuyer, "_read_dialog",
+                        lambda self: {"name": "", "consume": 2000,
+                                      "limit": limits.pop(0)})
+    graph = _RewardOnceGraph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG,
+                                              shop_flow.NODE_REWARD})
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    assert buyer.purchased == 1
+    assert buyer.last_outcome == "completed"
+    assert len(graph.clicks) == 2
+    assert graph.runs.count(shop_flow.NODE_BUY) == 1
+
+
+def test_dialog_sold_out_identity_survives_reflow(env, monkeypatch):
+    """买掉别的卡后整排会前移：售罄卡按品名+价格记，换位后仍只跳过它自己。"""
+    scans, _ = env
+    dead = _item(cell=shop.Cell(0, 0, (0.2, 0.1, 0.4, 0.3)))             # 2000
+    other = _item(cell=shop.Cell(0, 1, (0.4, 0.1, 0.6, 0.3)),
+                  name="高级零件-车架", quality="high", price=400)
+    scans.extend([
+        _selection([dead, other], remaining=7),   # 售罄卡在左
+        _selection([other, dead], remaining=7),   # 换位后售罄卡移到右
+        _selection(remaining=0),                  # 买后对账
+        _selection(remaining=0),                  # 下一轮扫卡
+    ])
+    limits = [(7, 7), (0, 7)]
+    monkeypatch.setattr(shop_flow.ShopBuyer, "_read_dialog",
+                        lambda self: {"name": "", "consume": 2000,
+                                      "limit": limits.pop(0)})
+    graph = _RewardOnceGraph(hits=_ENTERED | {shop_flow.NODE_BUY_DIALOG,
+                                              shop_flow.NODE_REWARD})
+    buyer = _buyer(graph, _Ctx())
+    assert buyer.run() is True
+    assert buyer.purchased == 1
+    assert len(graph.clicks) == 2
+    buyer.raw_log.assert_any_call(
+        "已购买 高级零件-车架，消耗 2000", "INFO", layer="detail")
+    assert not any("已购买 史诗零件-车架" in str(c.args)
+                   for c in buyer.raw_log.call_args_list)
+
+
+def test_read_dialog_reads_limit_roi_from_calibration():
+    """弹窗口径必须与读取面一致：缺一块在第一次购买就抛，而不是扫卡中途。"""
+
+    class _NullOcr:
+        def recognize(self, frame, roi):
+            return None
+
+    buyer = shop_flow.ShopBuyer(
+        graph=_Graph(), ctx=_Ctx(), params=shop.load_scan_params(),
+        cfg=shop_flow.ShopFlowConfig(), log=MagicMock(),
+        ocr=_NullOcr(), sleep=lambda _s: None,
+    )
+    assert buyer._read_dialog() == {"name": "", "consume": None, "limit": None}
