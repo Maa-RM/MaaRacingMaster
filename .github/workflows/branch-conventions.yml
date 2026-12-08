@@ -1,6 +1,6 @@
 # =============================================================================
 # PR 准入机检 — 分支命名硬拦 / 体积只警告 / 门禁自伤硬拦 / 归档区改动只警告。
-# 口径：docs/adr/0028 决策 5；实现：tools/pr_conventions.py（单测 tests/test_pr_conventions.py）。
+# 口径：docs/RELEASE.md「PR 准入」节；实现：tools/pr_conventions.py（单测 tests/test_pr_conventions.py）。
 #
 # 【生效时机与信任边界】pull_request 事件在 **PR 合并快照** 上运行：工作流定义与检出的
 #   代码都来自该快照（引入本工作流的 #30 在合并前就跑过本 job，即为此语义的实证）。因此：
@@ -10,10 +10,10 @@
 #      未安装上报检查的 GitHub App。加固路径（仓库级策略允许 pull_request_target 并按
 #      workflow_path 限定 / 外部 App 上报同名检查 / Enterprise org required workflows）都存在，
 #      但均未启用、未实测；12-02 的默认封禁只是切换前必须处理的约束，不是能力上限。
-#      实际控制是**门禁文件改动的逐行人工复核**（CONTRIBUTING / ADR-0028）；本 job 另对
+#      实际控制是**门禁文件改动的逐行人工复核**（见 docs/RELEASE.md「PR 准入」节）；本 job 另对
 #      门禁定义改动输出 ::warning 提醒。
-#   要让「命名不合规」真正挡住合并，本 job 的检查名还必须登记进规则集
-#   stable-master-pr-only 的 required_status_checks——未登记时它只是红色提示，不阻塞合并。
+#   本 job 的检查名已登记进规则集 stable-master-pr-only 的 required_status_checks
+#   （与单元测试、Shell 编译并列）——命名不合规会真正挡住合并。
 # 【为什么不检体积为硬门槛】本仓库的收口 PR 常态越线（如 14 文件 / 342 行、
 #   26 文件 / +1192 行），硬拦只会逼出碎 PR 与「为过闸改门禁」。
 # =============================================================================
