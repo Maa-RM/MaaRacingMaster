@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """PR 准入机检：分支命名（硬拦）、体积（只警告）、门禁自伤（硬拦）、归档区改动（只警告）。
 
-口径来自单主干与短命主题分支模型的 PR 准入规范（见 [CONTRIBUTING.md](../CONTRIBUTING.md)，前三项）
+口径来自 [ADR-0028](../docs/adr/0028-arch-global-分支模型定为单主干与短命主题分支.md) 决策 5（前三项）
 与插件归档的冻结口径（[tools/experiments/README.md](../tools/experiments/README.md)「随插件归档」）：
 
 - **命名**：头分支必须匹配 `type/slug`（`feat` / `fix` / `chore` / `hotfix` / `release`，
@@ -31,7 +31,7 @@
 **信任边界**：CI 里执行的是从 base ref 取出的检查器副本（见 branch-conventions.yml），但
 **工作流定义本身仍来自 PR 合并快照**——`pull_request` 事件语义如此，PR 可以改工作流把本
 job 换成空跑。因此本闸对恶意 PR 是提示而非硬约束；门禁文件改动的实际控制是人工复核
-（见 [CONTRIBUTING.md](../CONTRIBUTING.md)）。替代路径 `pull_request_target` 自 2026-12-02 起对公开仓库
+（CONTRIBUTING 与 ADR-0028）。替代路径 `pull_request_target` 自 2026-12-02 起对公开仓库
 默认封禁，组织级 required workflows 仅 Enterprise Cloud 可用，本仓库当前都用不了。
 
 用法（CI 与本地同一条命令）：
@@ -351,7 +351,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::warning title=PR 规模软线::{warn}")
         print(f"[规模] {warn}")
     if gate_paths:
-        warn = f"本 PR 修改门禁定义（{', '.join(gate_paths)}），合入前需人工复核（见 CONTRIBUTING.md）"
+        warn = f"本 PR 修改门禁定义（{', '.join(gate_paths)}），合入前需人工复核（ADR-0028 / CONTRIBUTING）"
         print(f"::warning title=门禁定义改动::{warn}")
         print(f"[门禁] {warn}")
     for warn in archive_warnings(diff.changes):
