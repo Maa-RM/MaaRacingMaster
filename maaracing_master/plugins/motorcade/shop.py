@@ -39,7 +39,8 @@ PARAMS_FILE = RES_DIR / "calibration" / "shop_scan.json"
 _REQUIRED_SECTIONS = ("shelf_zone", "edge", "card", "assign", "truncation",
                       "text", "scope", "dialog")
 
-# 各段必须出现的键：少一个，运行时就会在扫卡中途抛 AttributeError，而不是扫卡前报错
+# 各段必须出现的键：少一个，运行时就会在扫卡或购买中途抛 KeyError/AttributeError，
+# 而不是加载时报警。
 _SECTION_DEFAULTS: dict[str, tuple[str, ...]] = {
     "edge": ("std_k", "close_px", "min_run_height_ratio"),
     "card": ("width_ratio", "width_tol", "y_overlap", "row_gap", "judged_rows"),
@@ -48,8 +49,9 @@ _SECTION_DEFAULTS: dict[str, tuple[str, ...]] = {
     "text": ("limit_keyword", "skip_words", "quality_words", "quality_order",
              "price_min_digits", "price_max_digits", "name_min_len", "name_center_tol",
              "limit_join_gap", "limit_join_overlap", "block_min_score"),
-    # 购买弹窗只读品名与消耗；限购/数量不在弹窗里读（数量走「点最大」），死键不留。
-    "dialog": ("name_roi", "consume_roi"),
+    # 购买弹窗读品名、限购与消耗：限购行用于「弹窗已售罄就不点购买」的护栏，
+    # 数量仍走「点最大」；三块区域缺一块都要在加载处报错，不能拖到购买中途。
+    "dialog": ("name_roi", "limit_roi", "consume_roi"),
 }
 # 必须是正数的键：0 或负数会让判据退化成分母为零或永远不命中
 _SECTION_POSITIVE: dict[str, tuple[str, ...]] = {
@@ -769,9 +771,9 @@ def _could_be_buyable(item: ShopItem, allowed: set[str], params: dict) -> bool:
 
     `LIMIT_ZERO`（已买 0、上限没读到）同样算未知：它确定有余量，但上限未知时点「最大」
     会把数量拉到上限——若那个 `0` 是残读（真实已售罄），就会点到一个买不了的弹窗，
-    整轮以 `purchase_unknown` 收手。买前帧可核对该档上限（`000591.jpg` 读作 `0/220`），
-    而购买弹窗里也读得到上限（`_read_dialog` 已取 `limit`、当前无人消费），要按弹窗
-    上限下单得另加一条「弹窗读到已售罄就不点购买」的护栏，属于独立一步。
+    整轮以 `purchase_unknown` 收手。购买弹窗里读得到真实上限（`_read_dialog`），
+    `_buy_one` 点购买前先核这一行：读到已买满就关窗跳过该卡，本轮按格子记住、不再
+    重试，货架残读最多损失一张卡。
     """
     for word in params["text"]["skip_words"]:
         if str(word) in item.name:

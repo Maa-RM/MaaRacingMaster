@@ -60,6 +60,7 @@ POLL_S = 0.25
 
 _RESULT_BOUGHT = "bought"
 _RESULT_BOUGHT_UNCONFIRMED = "bought_unconfirmed"
+_RESULT_SOLD_OUT = "sold_out"
 _RESULT_NO_MONEY = "unaffordable"
 _RESULT_UNKNOWN = "unknown"
 _RESULT_STOPPED = "stopped"
@@ -70,6 +71,11 @@ _DIGITS_RE = re.compile(r"\d+")
 def _probe_budget(deadline: float) -> float:
     """单次探针预算不超过业务等待的剩余量；耗尽返回 0，调用方不得再开新查询。"""
     return max(0.0, min(PROBE_BUDGET_S, deadline - time.monotonic()))
+
+
+def _card_key(item: shop.ShopItem) -> tuple[str, int | None]:
+    """卡的身份 = 品名 + 货架价。买掉一张后整排会前移，卡位（行列）不能当身份。"""
+    return item.name, item.price
 
 
 class LogFn(Protocol):
@@ -121,6 +127,8 @@ class ShopBuyer:
         self.range_confirmed = False
         # 退场是否确认：None = 未尝试（停止或未进店），True/False = 退大厅的结果。
         self.last_leave_ok: bool | None = None
+        # 弹窗确认已售罄的卡（品名 + 货架价）：货架残读会把它继续当候选，本轮不再点它。
+        self._sold_cards: set[tuple[str, int | None]] = set()
 
     # ------------------------------------------------------------------ 主流程
 
@@ -264,8 +272,26 @@ class ShopBuyer:
                 self.range_confirmed = True
                 self._log("无可买项")
                 return
+            pending = [it for it in before.candidates
+                       if _card_key(it) not in self._sold_cards]
+            if not pending:
+                # 剩下的候选都已在弹窗确认售罄，只是货架残读仍把它们当可买：
+                # 再点只会重复撞弹窗，按「无可买」收口。
+                if before.uncertain:
+                    if not rescanned:
+                        rescanned = True
+                        self._log("有卡没读明白，重扫一次", "WARNING")
+                        self._sleep(RESCAN_GAP_S)
+                        continue
+                    self.last_outcome = "range_unconfirmed"
+                    self._log("未确认扫全，退出商店", "WARNING")
+                    return
+                self.last_outcome = "completed"
+                self.range_confirmed = True
+                self._log("剩余候选均已在弹窗确认售罄")
+                return
             rescanned = False
-            item = before.candidates[0]
+            item = pending[0]
             result = self._buy_one(item)
             if result in (_RESULT_BOUGHT, _RESULT_BOUGHT_UNCONFIRMED):
                 self.purchased += 1
@@ -292,6 +318,9 @@ class ShopBuyer:
                 return
             if result == _RESULT_NO_MONEY:
                 self._log(f"{item.name} 余额不足，继续看后面的卡", "WARNING")
+                continue
+            if result == _RESULT_SOLD_OUT:
+                self._sold_cards.add(_card_key(item))
                 continue
             self.last_outcome = "purchase_unknown"
             self._log("购买结果不明确，结束购买", "WARNING")
@@ -342,7 +371,8 @@ class ShopBuyer:
                 f" / 未读全 {selection.truncated}；跳过 {skipped}")
 
     def _buy_one(self, item: shop.ShopItem) -> str:
-        """买一张卡。返回 bought / unaffordable / unknown / stopped。"""
+        """买一张卡。返回 bought / bought_unconfirmed / sold_out / unaffordable /
+        unknown / stopped。"""
         cx, cy = item.cell.center
         if not self._graph.click(cx, cy, item.cell.rect, CLICK_S):
             return _RESULT_STOPPED if not self._running() else _RESULT_UNKNOWN
@@ -360,6 +390,17 @@ class ShopBuyer:
             self._log(f"弹窗与目标卡不符：期望 {item.name}，实读 {dialog['name']}", "WARNING")
             self._close_dialog()
             return _RESULT_UNKNOWN
+
+        # 弹窗是卡片真实余量的权威读数：货架把已售罄的卡残读成还有货时，点「最大」
+        # 会买不了并拖垮整轮。读到已买满就关窗跳过这张卡，不再点购买。
+        # 实测（2026-12-07 周一，7 笔完整购买）：限购行分别读到 0/7、0/70、0/220；
+        # 已售罄弹窗本身没有真机样本，该分支由桩测试覆盖。
+        limit = dialog.get("limit")
+        if limit is not None and limit[0] >= limit[1]:
+            self._log(f"弹窗显示已售罄：{item.name}（{limit[0]}/{limit[1]}），跳过这张卡",
+                      "WARNING")
+            self._close_dialog()
+            return _RESULT_SOLD_OUT
 
         if (item.remaining or 0) > 1:
             if not self._graph.run(NODE_MAX, deadline_s=NODE_SHORT_S):
