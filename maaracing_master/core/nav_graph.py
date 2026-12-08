@@ -941,19 +941,21 @@ GAMEPAD_BUTTONS = {
 
 
 class InputAction(CustomAction):
-    """输入原语动作：固定坐标点击、手柄按键——MaaRM_Click 覆盖不到的两种场合。
+    """输入原语动作：固定坐标点击、手柄按键、两点拖拽——MaaRM_Click 覆盖不到的三种场合。
 
     为什么必须自建而不用框架内置 action：v4 的 Tasker 绑的是 WgcapController，
     它的 click/click_key/key_down/… 全部 `return True` 占位（宪法 6：帧只从中心
     缓存来，输入也不经框架通道）。内置动作在这里会**假成功**——日志干净、屏幕上
     什么都不发生。真实输入只有这一条通路，与 MaaRM_Click 同一个出口。
 
-    节点参数（point / button 二选一，同给或都不给都算配置错误）：
+    节点参数（point / button / drag 三选一，多给或都不给都算配置错误）：
         point         [cx, cy]  归一化 0..1（与真源一切几何同族），走 graph.click
         button        "B"       GAMEPAD_BUTTONS 表里的名字
+        drag          {from:[x, y], to:[x, y], duration_ms}
+                                两点拖拽，坐标同口径；用于滑块、长按拖动这类动作
         timeout_s     20.0      point：手柄导航到位的等待上限
         duration      0.15      button：按住时长（秒）
-        wait_after_ms 800       输入后的停顿（页面动画），两种模式共用
+        wait_after_ms 800       输入后的停顿（页面动画），三种模式共用
     """
 
     def __init__(self, graph: NavGraph):

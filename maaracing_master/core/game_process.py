@@ -252,7 +252,9 @@ def terminate_by_exe(exe_name: str) -> tuple[int, int]:
     pids: list[int] = []
     snap = _kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
     if snap == -1:
-        return 0
+        # 枚举失败 ≠ 没有进程：调用方必须拿到「未知」而不是 (0, 0)，
+        # 否则 close_game 会把「看不见」写成「已不在运行」（confirmed 的误报）。
+        raise OSError("进程快照创建失败，无法枚举同名进程")
     try:
         e = PROCESSENTRY32W()
         e.dwSize = ctypes.sizeof(PROCESSENTRY32W)
@@ -408,7 +410,10 @@ def close_launcher() -> str:
         if not game_running(LAUNCHER_EXE_NAME):
             return "closed"
         time.sleep(0.5)
-    killed, _ = terminate_by_exe(LAUNCHER_EXE_NAME)
+    try:
+        killed, _ = terminate_by_exe(LAUNCHER_EXE_NAME)
+    except OSError:
+        return "left_running"
     if killed and not game_running(LAUNCHER_EXE_NAME):
         return "closed"
     return "left_running"
@@ -665,7 +670,11 @@ def close_game(hwnd: int = 0, exe_name: str = "") -> CloseResult:
             return CloseResult("denied", "关闭游戏被拒绝（权限不足）")
         logger.log(f"[game] taskkill 返回 {code}，改按进程名兜底", "DEBUG")
     if exe_name:
-        killed, denied = terminate_by_exe(exe_name)
+        try:
+            killed, denied = terminate_by_exe(exe_name)
+        except OSError:
+            # 枚举失败时 game_running() 同样看不见进程，不能据此判「已不在运行」。
+            return CloseResult("unknown", "进程枚举失败，无法确认是否已关闭")
         if killed:
             return CloseResult("closed", f"游戏进程已关闭（按进程名结束 {killed} 个）")
         if denied:

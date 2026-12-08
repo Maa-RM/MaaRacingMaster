@@ -47,8 +47,9 @@ _SECTION_DEFAULTS: dict[str, tuple[str, ...]] = {
     "truncation": ("short_ratio", "touch_ratio"),
     "text": ("limit_keyword", "skip_words", "quality_words", "quality_order",
              "price_min_digits", "price_max_digits", "name_min_len", "name_center_tol",
-             "limit_join_gap", "limit_join_overlap"),
-    "dialog": ("name_roi", "limit_roi", "consume_roi", "quantity_roi"),
+             "limit_join_gap", "limit_join_overlap", "block_min_score"),
+    # 购买弹窗只读品名与消耗；限购/数量不在弹窗里读（数量走「点最大」），死键不留。
+    "dialog": ("name_roi", "consume_roi"),
 }
 # 必须是正数的键：0 或负数会让判据退化成分母为零或永远不命中
 _SECTION_POSITIVE: dict[str, tuple[str, ...]] = {
@@ -56,6 +57,7 @@ _SECTION_POSITIVE: dict[str, tuple[str, ...]] = {
     "card": ("width_ratio", "width_tol", "y_overlap", "row_gap", "judged_rows"),
     "assign": ("col_tol", "top_spread_tol", "pitch_tol"),
     "truncation": ("short_ratio", "touch_ratio"),
+    "text": ("block_min_score",),
 }
 # 比例类键的合法区间：越界不会立刻抛错，而是让判据静默失效（y_overlap=1.01 直接把
 # 真机夹具从 10 格变成 0 格），所以要在加载处挡住。
@@ -68,7 +70,8 @@ _SECTION_RANGES: dict[str, dict[str, tuple[float, float]]] = {
     "assign": {"row_band_tol": (0.0, 0.3), "col_tol": (0.1, 1.0),
                "top_spread_tol": (0.01, 1.0), "pitch_tol": (0.01, 1.0)},
     "truncation": {"short_ratio": (0.01, 1.0), "touch_ratio": (0.0, 0.05)},
-    "text": {"limit_join_gap": (0.0, 0.2), "limit_join_overlap": (0.0, 1.0)},
+    "text": {"limit_join_gap": (0.0, 0.2), "limit_join_overlap": (0.0, 1.0),
+             "block_min_score": (0.0, 1.0)},
 }
 
 _LIMIT_FULL_RE = re.compile(r"(\d+)\s*/\s*(\d+)")

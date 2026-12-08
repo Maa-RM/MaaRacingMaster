@@ -287,7 +287,9 @@ class MotorcadeModule(ActivityModule):
             self._end_grp(outcome)
 
     def _running(self) -> bool:
-        return bool(getattr(self.ctx.lifecycle, "running", True))
+        # 启动前（ctx 尚未建立）问「还在跑吗」按「在跑」处理：没有证据表明已停。
+        lifecycle = getattr(self.ctx, "lifecycle", None) if self.ctx is not None else None
+        return bool(getattr(lifecycle, "running", True))
 
     def _run_shop_phase(self, graph: NavGraph) -> tuple[bool, str]:
         """收菜完成后的商店购买段（只写组内日志，不开组、不收组）。

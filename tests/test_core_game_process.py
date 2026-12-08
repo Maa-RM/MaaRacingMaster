@@ -10,6 +10,8 @@ from __future__ import annotations
 import types
 from pathlib import Path
 
+import pytest
+
 from maaracing_master.core import game_process as gp
 
 
@@ -188,6 +190,27 @@ def test_close_game_by_exe_zero_hits_but_still_running_is_unknown(monkeypatch):
     monkeypatch.setattr(gp, "game_running", lambda name: True)
     result = gp.close_game(hwnd=0, exe_name="game.exe")
     assert result.outcome == "unknown" and not result
+
+
+def test_close_game_by_exe_snapshot_failure_is_unknown(monkeypatch):
+    """枚举失败不能写成「已不在运行」：进程看不见 ≠ 进程不在。"""
+    monkeypatch.setattr(gp, "terminate_by_exe",
+                        lambda name: (_ for _ in ()).throw(OSError("snapshot")))
+    monkeypatch.setattr(gp, "game_running", lambda name: False)
+    result = gp.close_game(hwnd=0, exe_name="game.exe")
+    assert result.outcome == "unknown" and not result.confirmed
+
+
+def test_terminate_by_exe_raises_when_snapshot_unavailable(monkeypatch):
+    """快照拿不到时抛错（调用方转 unknown/left_running），不得返回 (0, 0) 假装枚举成功。"""
+    class _Kernel:
+        @staticmethod
+        def CreateToolhelp32Snapshot(*_args):
+            return -1
+
+    monkeypatch.setattr(gp, "_kernel32", _Kernel())
+    with pytest.raises(OSError):
+        gp.terminate_by_exe("game.exe")
 
 
 def test_close_game_without_target_skips(monkeypatch):

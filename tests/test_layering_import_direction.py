@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""分层红线（ADR 0001）的 Python import 方向机检：core 不得 import 插件。
+"""分层红线（AGENTS 红线 1）的 Python import 方向机检：core 不得 import 插件。
 
-ADR 0001 的机检（truth.namespace_checks）只覆盖 pipeline 真源的按名引用；
+红线 1 的机检（truth.namespace_checks）只覆盖 pipeline 真源的按名引用；
 Python 层的"core 不 import 业务层"此前无门禁——任何人往 core 加一行
 `from maaracing_master.plugins.<某插件> import ...` 都不会被 CI 拦住。本文件补上
 这一条：扫描包内除 plugins/ 外的全部源码 AST，断言无 plugins 子包的 import
@@ -58,7 +58,7 @@ def test_core_never_imports_plugins():
         for name in _plugin_imports(tree):
             offenders.append(f"{p.relative_to(REPO)}: {name}")
     assert not offenders, (
-        "core（或包根）import 了插件——分层红线 ADR 0001：依赖方向只能业务层指向"
+        "core（或包根）import 了插件——分层红线 1：依赖方向只能业务层指向"
         "通用层，反向引用应改为插件侧声明该边：\n" + "\n".join(offenders)
     )
 

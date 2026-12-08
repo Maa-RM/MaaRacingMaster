@@ -12,6 +12,8 @@ import json
 import shutil
 from pathlib import Path
 
+import pytest
+
 from maaracing_master.core import nav_graph as ng
 
 _REPO = Path(__file__).resolve().parents[1]
@@ -80,8 +82,8 @@ def test_mpe_root_metadata_untouched_and_node_defaults_filled(tmp_path):
 
 def test_real_mpe_saved_file_roundtrip(tmp_path):
     """拿归档插件的真实 MPE 存盘文件跑一遍：顶层配置块逐字节不受影响。"""
-    if not _MPE_SAMPLE.exists():  # 归档清理后用例自然跳过，不把历史样本当必需资产
-        return
+    if not _MPE_SAMPLE.exists():
+        pytest.skip("归档样本已清理：真实文件覆盖随归档退役（合成样本用例仍在）")
     dst = tmp_path / "treasure.entry.json"
     shutil.copyfile(_MPE_SAMPLE, dst)
     before = json.loads(dst.read_text(encoding="utf-8-sig"))
