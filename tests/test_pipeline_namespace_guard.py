@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """分层红线：退役插件命名空间的冻结护栏。
 
-归档区（`plugins/_archive/`）不参与默认真源扫描，但其命名空间仍属业务层——
-core 真源占用或点名这些前缀同样是分层红线违规。本文件锁住这份冻结名单的判定。
+退役命名空间仍属业务层，core 真源占用或点名这些前缀同样是分层红线违规。
+本文件锁住这份冻结名单的判定，不依赖归档目录是否存在。
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def test_core_reference_to_retired_namespace_is_flagged():
     }
     origin = {
         "global.hall": _fake_core("core.json"),
-        "treasure.foo.dwell": Path("plugins/_archive/treasure/resources/pipeline/t.json"),
+        "treasure.foo.dwell": Path("plugins/retired_sample/resources/pipeline/t.json"),
     }
     problems = ct.namespace_checks(graph, origin)
     assert any("引用模块节点" in p for p in problems), problems

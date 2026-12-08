@@ -16,8 +16,10 @@ from maa.resource import Resource  # noqa: E402
 
 PACK = REPO / "maaracing_master"
 CORE = PACK / "core" / "resources" / "startup"
-PLUGIN = PACK / "plugins" / "_archive" / "speedrush" / "resources" / "pipeline"
-POLICY = PACK / "plugins" / "_archive" / "speedrush" / "resources" / "policy" / "decision.json"
+PLUGIN = PACK / "plugins" / "infinite_drive" / "resources" / "pipeline"
+# 现役 policy 面是 dict 形态的 hud_regions（speedrush 的 decision.json 是 list 形态）；
+# 两者混入 pipeline 目录都会让整目录加载失败，但触发路径不同，不要写成同一回事。
+POLICY = PACK / "plugins" / "infinite_drive" / "resources" / "policy" / "hud_regions.json"
 
 tmp = Path(tempfile.mkdtemp(prefix="pipeline-audit-redline-"))
 try:

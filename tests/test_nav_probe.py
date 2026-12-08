@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """A5：`NavGraph.probe()` 的只读契约、结果提交闸门与墓碑生命周期。
 
-设计依据（A0 实测，见 `tools/maafw_audit/probe_a0/`）：
+设计依据（A0 实测，脚本随极速插件归档，历史见 git）：
   - `stopping=True` 时框架**忽略**新任务 → `probe()` 必须在入口直接拒绝；
   - 桥异常时 `job.succeeded` 仍为 True → 结果只能以容器记录为准；
   - 只标记 stale 不够 → 提交侧必须检查记录仍为 `pending`。

@@ -6,7 +6,7 @@
   实验关闭走四步：结论迁 home → 仪器提升 → 拔引用 → 删目录。
   历史证据的指针语法 = commit（短 SHA 展示），正式文档不得引用具体实验路径或 plan 文件。
 
-十条规则：
+十一条规则：
   R1 入口护栏：每个主题目录必须有 README.md 且含 `status: active` 行。
      （status 是给 agent 与检查器看的入口护栏，不是生命周期数据库——在树里即 active，
       退役即删除；不存在 "closed 但留在树里" 的状态。区内下划线目录
@@ -54,6 +54,9 @@
      与 API 字样（`_assets.json` 结尾的文件名、`Assets.load`、`global_assets`、
      `generated/pipeline`）。判据限插件脚手架：`templates/plan` 是方案模板、不描述数据面，
      不在本条面内。
+  R11 现役不得读归档：现役代码/测试/工具/文档/资源 JSON 不得读取、导入或指向
+     `plugins/_archive/` 资源；隔离围栏及其回归测试在固定白名单内。判据是路径/导入
+     字面量，不判「归档」这个词本身——POLICY 文档写“归档只作史料”是允许的。
 
 棘手机制：`tools/repo_hygiene_baseline.txt` 记录立规之日的存量违规（legacy，按触碰面
 逐个分诊，见 tools/experiments/README.md）。基线**只减不增**——新违规直接红；
@@ -157,6 +160,29 @@ R9_SKIP_MARKERS = ("/node_modules/", "/experiments/", "/plan/")
 # R10：退役世代字样，限**插件脚手架**（templates/plan 是给方案用的模板，不描述数据面）。
 RETIRED_TERMS = ("_assets.json", "Assets.load", "global_assets", "generated/pipeline")
 TEMPLATE_PLUGIN_GLOBS = ["templates/plugin/**/*.md", "templates/plugin/**/*.py"]
+
+# R11：现役不得读归档。扫描面比 R4 宽：代码 + 文档都看；判据只认路径/导入字面量，
+# 不把「归档」一词当违规。白名单只收两类：隔离围栏本身（发布守卫、pytest/ruff 排除、
+# truth/log_sites 的归档豁免、PR 警告）与其回归测试；这些文件必须写归档路径。
+ARCHIVE_CODE_GLOBS = ["maaracing_master/**/*.py", "tests/**/*.py", "tools/**/*.py",
+                      "scripts/**/*.py", "scripts/**/*.ps1", "apps/**/*.py",
+                      "apps/**/*.cs", "apps/**/*.js",
+                      "maaracing_master/**/*.json", "maaracing_master/**/*.jsonc",
+                      "tests/**/*.json", "tests/**/*.jsonc"]
+ARCHIVE_ALLOW = {
+    "CONTRIBUTING.md",
+    "maaracing_master/core/registry.py",
+    "maaracing_master/plugins/__init__.py",
+    "tools/check_repo_hygiene.py",
+    "tools/pipeline/truth.py",
+    "tools/pr_conventions.py",
+    "tools/pipeline/guides/mpe-pipeline-edit.md",
+    "tests/log_sites.py",
+    "tests/test_pr_conventions.py",
+    "tests/test_release_assembly.py",
+    "tests/test_repo_hygiene.py",
+    "scripts/release/assemble.ps1",
+}
 
 # R7 隐私扫描（红线 4 机检）：只抓「无歧义的本机指纹」——盘符路径 / 用户名目录 /
 # 会话 ID，模式收窄防误报。盘符路径放行系统标准安装位置（Windows / Program Files /
@@ -505,6 +531,35 @@ class Checker:
                 out.append(p)
         return sorted(out)
 
+    # ---- R11 现役不得读归档 ---------------------------------------------------
+
+    def archive_scan_files(self) -> list[Path]:
+        """R11 扫描面：现役代码 + 文档。归档自身与隔离白名单在 scan 里剔除。"""
+        out: list[Path] = []
+        suffixes = {".py", ".ps1", ".cs", ".js", ".json", ".jsonc"}
+        for g in ARCHIVE_CODE_GLOBS:
+            for p in self.root.glob(g):
+                if p.is_file() and p.suffix.lower() in suffixes:
+                    out.append(p)
+        out.extend(self.r9_docs())
+        return sorted(set(out))
+
+    @staticmethod
+    def archive_refs(text: str) -> list[str]:
+        """文本里是否读取/导入/指向归档资源。
+
+        归一化去引号与空白，覆盖 `REPO / "plugins" / "_archive"` 的分段拼法；
+        只认 `plugins/_archive` 与 `plugins._archive` 两种实质路径，不把
+        “归档只作史料”这类政策叙述算违规。
+        """
+        norm = re.sub(r"[\"'\s]", "", text.replace("\\", "/"))
+        out = []
+        if "plugins/_archive" in norm:
+            out.append("指向归档资源")
+        if "plugins._archive" in norm:
+            out.append("导入归档包")
+        return out
+
     def scan(self) -> tuple[set[str], set[str]]:
         viol: set[str] = set()
         topics = self.topics()
@@ -565,6 +620,14 @@ class Checker:
                 for term in RETIRED_TERMS:
                     if term in text:
                         viol.add(f"R10|{self.rel(p)}|{term}")
+
+        for p in self.archive_scan_files():                          # R11 现役不得读归档
+            r = self.rel(p)
+            if r in ARCHIVE_ALLOW or "/_archive/" in r:
+                continue
+            for reason in self.archive_refs(
+                    p.read_text(encoding="utf-8", errors="replace")):
+                viol.add(f"R11|{r}|{reason}")
 
         if self.exper.is_dir():                                     # R5
             area = self.topics() | self.intra_dirs()

@@ -27,7 +27,7 @@ from maa.resource import Resource  # noqa: E402
 
 PACK = REPO / "maaracing_master"
 CORE_PIPE = PACK / "core" / "resources" / "startup"
-PLUGIN_PIPE = PACK / "plugins" / "_archive" / "speedrush" / "resources" / "pipeline"
+PLUGIN_PIPE = PACK / "plugins" / "motorcade" / "resources" / "pipeline"
 
 
 class _StubReco(CustomRecognition):
@@ -93,10 +93,12 @@ def main() -> int:
     res3.register_custom_recognition("MaaRM_Template", _StubReco())
     res3.register_custom_action("MaaRM_Click", _StubAction())
     res3.register_custom_action("MaaRM_Policy", _StubAction())
-    j1 = res3.post_pipeline(str(CORE_PIPE)).wait()
-    print(f"  post(core/startup)       failed={j1.failed}")
-    j2 = res3.post_pipeline(str(PLUGIN_PIPE)).wait()
-    print(f"  post(plugin/pipeline)  failed={j2.failed}")
+    # 先 post 插件：现役插件引用了 startup 节点，分次加载时先加载者必失败；
+    # 换成无跨目录引用的样本会让这一步变成永远成功的空检。
+    j1 = res3.post_pipeline(str(PLUGIN_PIPE)).wait()
+    print(f"  post(plugin/pipeline)  failed={j1.failed}")
+    j2 = res3.post_pipeline(str(CORE_PIPE)).wait()
+    print(f"  post(core/startup)       failed={j2.failed}")
     print(f"  框架可见节点数 = {len(res3.node_list)}")
 
     print()

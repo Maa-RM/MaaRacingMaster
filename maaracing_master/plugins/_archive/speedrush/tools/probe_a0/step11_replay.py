@@ -21,7 +21,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[6]))
 
 from maaracing_master.core.nav_graph import (  # noqa: E402
     NavGraph,
@@ -29,7 +29,7 @@ from maaracing_master.core.nav_graph import (  # noqa: E402
     WgcapController,
 )
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[6]
 SPEEDRUSH_PIPELINE = REPO / "maaracing_master/plugins/_archive/speedrush/resources/pipeline"
 SPEEDRUSH_IMAGE = REPO / "maaracing_master/plugins/_archive/speedrush/resources/image"
 NAV = Path(os.environ.get("MAARM_PROBE_A0_NAV")

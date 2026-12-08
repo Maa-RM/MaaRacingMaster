@@ -41,6 +41,7 @@ debug.txt
 /.*
 !/.gitattributes
 !/.gitignore
+!/.ignore
 !/.zcodeignore
 !/.github/
 

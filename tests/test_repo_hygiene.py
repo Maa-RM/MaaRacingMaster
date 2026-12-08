@@ -5,7 +5,7 @@
   - 失败态：缺 README / 缺 status / 正式文档引用实验路径 / 死引用 / plan 缺头部三行 /
     隐私（本机绝对路径、本地词表命中），各被对应规则抓到。
 
-R3~R10 的引用完整性按「成对」写：每条新判据至少一条红用例 + 一组合法书写不红的用例
+R3~R11 的引用完整性按「成对」写：每条新判据至少一条红用例 + 一组合法书写不红的用例
 （包根相对、外部信源、运行期落点、通配与占位符、会话产物样式）——只有失败例的闸门
 会把误报洗成「大家都习惯忽略的那条红」。
 
@@ -323,6 +323,50 @@ def test_retired_word_in_non_scaffold_doc_clean(tmp_path):
     assert not [v for v in viol if v.startswith("R10|")], viol
 
 
+# ---- R11 现役不得读归档 --------------------------------------------------------
+
+def test_active_code_archive_path_flagged(tmp_path):
+    _mk(tmp_path)
+    _doc(tmp_path, "maaracing_master/core/thing.py",
+         'P = "maaracing_master/plugins/_archive/speedrush/x.py"\n')
+    viol, _ = chk.Checker(tmp_path).scan()
+    assert "R11|maaracing_master/core/thing.py|指向归档资源" in viol
+
+
+def test_active_code_archive_import_flagged(tmp_path):
+    _mk(tmp_path)
+    _doc(tmp_path, "maaracing_master/core/thing.py",
+         "from maaracing_master.plugins._archive.speedrush import X\n")
+    viol, _ = chk.Checker(tmp_path).scan()
+    assert "R11|maaracing_master/core/thing.py|导入归档包" in viol
+
+
+def test_active_doc_archive_reference_flagged(tmp_path):
+    _mk(tmp_path)
+    _doc(tmp_path, "docs/MAAFW_GUIDE.md",
+         "证据见 `plugins/_archive/speedrush/CODE_WIKI.md`。\n")
+    viol, _ = chk.Checker(tmp_path).scan()
+    assert "R11|docs/MAAFW_GUIDE.md|指向归档资源" in viol
+
+
+def test_active_json_archive_reference_flagged(tmp_path):
+    _mk(tmp_path)
+    _doc(tmp_path, "maaracing_master/plugins/x/resources/pipeline/x.json",
+         '{"next": ["plugins/_archive/x"]}\n')
+    viol, _ = chk.Checker(tmp_path).scan()
+    assert "R11|maaracing_master/plugins/x/resources/pipeline/x.json|指向归档资源" in viol
+
+
+def test_archive_fence_and_self_reference_allowed(tmp_path):
+    """隔离围栏的回归测试与归档自身可以写归档路径；现役文件不行。"""
+    _mk(tmp_path)
+    _doc(tmp_path, "tests/log_sites.py", 'P = "plugins/_archive/x.py"\n')
+    _doc(tmp_path, "maaracing_master/plugins/_archive/x.py",
+         'P = "plugins/_archive/x.py"\n')
+    viol, _ = chk.Checker(tmp_path).scan()
+    assert not [v for v in viol if v.startswith("R11|")], viol
+
+
 # ---- R1 口径：区内下划线目录不是实验主题 --------------------------------------
 
 def test_intra_area_dir_not_topic(tmp_path):
@@ -524,12 +568,12 @@ def test_real_repo_violations_all_baselined():
 
 
 def test_baseline_file_exists_and_key_format():
-    """基线文件在树、键格式合法（R1~R10|对象|标识可选）；空基线=全部退役完成，也合法。"""
+    """基线文件在树、键格式合法（R1~R11|对象|标识可选）；空基线=全部退役完成，也合法。"""
     bl = ROOT / "tools" / "repo_hygiene_baseline.txt"
     assert bl.exists()
     keys = [ln.strip() for ln in bl.read_text(encoding="utf-8").splitlines()
             if ln.strip() and not ln.startswith("#")]
-    assert all(k.split("|")[0] in {"R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10"}
+    assert all(k.split("|")[0] in {"R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11"}
                and "|" in k for k in keys)
 
 

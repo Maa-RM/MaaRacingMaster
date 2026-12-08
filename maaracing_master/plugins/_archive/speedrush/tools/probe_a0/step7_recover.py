@@ -1,9 +1,5 @@
 # -*- coding: utf-8 -*-
-"""A0-1 补充：收摊失败后新任务的真实归宿 + 桥异常 + 入口识别失败。
-
-step5 发现 S3 里旧回调 5s 未退出时，新 post_task 的桥根本没被调用。
-这里确认它是「排队等旧任务」还是「被丢弃」，并测异常路径。
-"""
+"""A0-1 补充 2：停止状态何时解除、解除后能否恢复；桥异常的判定口径。"""
 
 from __future__ import annotations
 
@@ -17,14 +13,13 @@ from pathlib import Path
 import cv2
 from maa.controller import CustomController
 from maa.custom_action import CustomAction
-from maa.custom_recognition import CustomRecognition
 from maa.resource import Resource
 from maa.tasker import Tasker
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[6]))
 from maaracing_master.core.nav_graph import TemplateRecognizer  # noqa: E402
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[6]
 CORE_PIPELINE = REPO / "maaracing_master/core/resources/pipeline"
 SPEEDRUSH_PIPELINE = REPO / "maaracing_master/plugins/_archive/speedrush/resources/pipeline"
 IMAGE_DIRS = [REPO / "maaracing_master/plugins/_archive/speedrush/resources/image",
@@ -33,12 +28,12 @@ NAV = Path(os.environ.get("MAARM_PROBE_A0_NAV")
          or Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
          / "MaaRacingMaster" / "debug" / "20261106_185832" / "speedrush" / "nav")
 
-EVENTS: list[str] = []
+EV: list[str] = []
 T0 = time.monotonic()
 
 
 def ev(m: str) -> None:
-    EVENTS.append(f"{time.monotonic()-T0:7.3f} {m}")
+    EV.append(f"{time.monotonic()-T0:7.3f} {m}")
 
 
 class FakeGraph:
@@ -89,22 +84,13 @@ class SlowBridge(CustomAction):
 
 class BoomBridge(CustomAction):
     def run(self, context, argv):
-        ev("bridge BOOM 抛异常")
-        raise RuntimeError("a0-injected-bridge-failure")
-
-
-class MissReco(CustomRecognition):
-    """恒不命中：用于造任务失败。"""
-
-    def analyze(self, context, argv):
-        ev("reco MISS called")
-        return self.AnalyzeResult(box=None, detail={"reason": "a0-always-miss"})
+        ev("bridge BOOM")
+        raise RuntimeError("a0-injected")
 
 
 def build(frame):
     res = Resource()
     res.register_custom_recognition("MaaRM_Template", TemplateRecognizer(FakeGraph()))
-    res.register_custom_recognition("A0_Miss", MissReco())
     res.register_custom_action("A0_Slow", SlowBridge())
     res.register_custom_action("A0_Boom", BoomBridge())
     tmp = Path(tempfile.mkdtemp(prefix="a0-res-"))
@@ -119,15 +105,13 @@ def build(frame):
     return tasker
 
 
-def slow_entry(pid: str, delay: float) -> dict:
+def slow(pid: str, delay: float) -> dict:
     return {"A0.Slow": {
         "recognition": {"type": "DirectHit"},
         "action": {"type": "Custom", "param": {
             "custom_action": "A0_Slow",
-            "custom_action_param": {"probe_id": pid, "delay": delay},
-        }},
-        "rate_limit": 100, "timeout": 3000,
-    }}
+            "custom_action_param": {"probe_id": pid, "delay": delay}}},
+        "rate_limit": 100, "timeout": 3000}}
 
 
 def wait_done(job, timeout: float) -> bool:
@@ -139,68 +123,46 @@ def wait_done(job, timeout: float) -> bool:
     return False
 
 
-def s3_extended(tasker) -> None:
-    print("\n=== S3b 收摊失败后新任务排队多久才跑 ===")
-    job1 = tasker.post_task("A0.Slow", pipeline_override=slow_entry("p1", 5.0))
-    time.sleep(0.3)
-    ev("超时，发停止")
-    tasker.post_stop()
-    settled = wait_done(job1, 1.0)
-    ev(f"收摊 settled={settled}")
-    job2 = tasker.post_task("A0.Slow", pipeline_override=slow_entry("p2", 0.05))
-    ev("p2 已提交")
-    for _ in range(120):           # 最多等 12s
-        if job2.done:
-            break
-        time.sleep(0.1)
-    ev(f"p2 done={job2.done}（提交后 {0:.0f}s 内）")
-    print(f"  p1 settled={settled}  p2 done={job2.done}")
-    print(f"  p1 status={getattr(job1.status,'succeeded',None)} p2 status={getattr(job2.status,'succeeded',None)}")
-    for line in EVENTS:
-        print("   ", line)
-    EVENTS.clear()
-
-
-def s4_bridge_exception(tasker) -> None:
-    print("\n=== S4 桥抛异常 ===")
-    e = {"A0.Boom": {
-        "recognition": {"type": "DirectHit"},
-        "action": {"type": "Custom", "param": {"custom_action": "A0_Boom"}},
-        "rate_limit": 100, "timeout": 2000,
-    }}
-    job = tasker.post_task("A0.Boom", pipeline_override=e)
-    ok = wait_done(job, 5.0)
-    st = getattr(job.status, "succeeded", None) if job.status else None
-    print(f"  job done={ok} succeeded={st}")
-    for line in EVENTS:
-        print("   ", line)
-    EVENTS.clear()
-
-
-def s5_task_failure(tasker) -> None:
-    print("\n=== S5 入口识别恒不命中（任务失败） ===")
-    e = {"A0.MissEntry": {
-        "recognition": {"type": "Custom", "param": {"custom_recognition": "A0_Miss"}},
-        "action": {"type": "DoNothing"},
-        "rate_limit": 100, "timeout": 800,
-    }}
-    t0 = time.monotonic()
-    job = tasker.post_task("A0.MissEntry", pipeline_override=e)
-    ok = wait_done(job, 5.0)
-    dt = time.monotonic() - t0
-    st = getattr(job.status, "succeeded", None) if job.status else None
-    print(f"  job done={ok} succeeded={st} 耗时={dt:.2f}s")
-    for line in EVENTS:
-        print("   ", line)
-    EVENTS.clear()
-
-
 def main() -> None:
     frame = cv2.imread(str(NAV / "000895.jpg"), cv2.IMREAD_COLOR)
     tasker = build(frame)
-    s3_extended(tasker)
-    s4_bridge_exception(tasker)
-    s5_task_failure(tasker)
+
+    print("=== S6 停止后 stopping 状态与恢复 ===")
+    job1 = tasker.post_task("A0.Slow", pipeline_override=slow("p1", 3.0))
+    time.sleep(0.3)
+    ev("post_stop")
+    stop_job = tasker.post_stop()
+    for i in range(10):
+        time.sleep(0.5)
+        ev(f"+{0.5*(i+1):.1f}s stopping={tasker.stopping} job1.done={job1.done} stop_job.done={stop_job.done}")
+        if job1.done and stop_job.done:
+            break
+    ev("收摊完成，尝试新任务 p3")
+    job3 = tasker.post_task("A0.Slow", pipeline_override=slow("p3", 0.05))
+    ok3 = wait_done(job3, 5.0)
+    ev(f"p3 done={ok3} succeeded={getattr(job3.status,'succeeded',None)}")
+    print(f"  p3 恢复: done={ok3} succeeded={getattr(job3.status,'succeeded',None)}")
+    for line in EV:
+        print("   ", line)
+    EV.clear()
+
+    print("\n=== S7 桥异常：job 状态与动作明细 ===")
+    e = {"A0.Boom": {
+        "recognition": {"type": "DirectHit"},
+        "action": {"type": "Custom", "param": {"custom_action": "A0_Boom"}},
+        "rate_limit": 100, "timeout": 2000}}
+    job = tasker.post_task("A0.Boom", pipeline_override=e)
+    wait_done(job, 5.0)
+    st = job.status
+    print(f"  succeeded={getattr(st,'succeeded',None)}")
+    try:
+        det = tasker.get_action_detail("A0.Boom")
+        print(f"  action_detail={det}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"  action_detail EXC {exc}")
+    for line in EV:
+        print("   ", line)
+    EV.clear()
 
 
 if __name__ == "__main__":
