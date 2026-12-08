@@ -21,7 +21,7 @@
 | 活动插件图 | `maaracing_master/plugins/<id>/resources/pipeline/*.json` |
 | 启动步骤自有链 | `maaracing_master/core/resources/startup/pipeline.json` + `image/` |
 | 跨模块共用链 | `maaracing_master/core/resources/pipeline/`——**当前不存在**；出现第二个真实使用者再建 |
-| 归档鉴宝的图与策略表 | `maaracing_master/plugins/_archive/treasure/resources/`；默认发现不扫归档区 |
+| 归档插件（如鉴宝）的图与策略表 | 只作史料；默认发现不扫归档区，现役装配不使用 |
 
 - **分层红线**：节点名全城唯一、无命名空间；core 真源不得占用、也不得引用
   `<module>.` 节点名（`truth.namespace_checks` 机检）。想加“跨模块共用链”先读
@@ -31,7 +31,7 @@
   只索引名为 `pipeline` 的目录或 `interface.json`。不要改成别的名字。
 
 - **policy 表不放在 pipeline 目录**：MaaFW 递归加载会把它当 pipeline 解析，导致整目录失败。
-  策略表本身只属于归档鉴宝；不要再给新模块引入 policy 数据面。
+  策略表只属于模块自有的 policy 目录（现役 infinite_drive 已有）；是否引入 policy 数据面按模块需要决定，不要照搬归档结构，也不要把 policy 放进 pipeline 目录。
 
 ## 2. agent 编辑真源的正确姿势
 
@@ -90,7 +90,7 @@
   不配则原生 OCR 不可用（前端 OCR 仍可用）。
 
 - **索引范围**：mpelb 只索引 `pipeline` 目录下的 json/jsonc，且 `config.json` 的
-  `file.exclude` 默认含 `build`/`.venv` 等但**不含** `archive` → 需手工加入 `archive`，
+  `file.exclude` 默认含 `build`/`.venv` 等但**不含** `_archive` → 需手工加入 `_archive`，
   否则退役图会混进文件面板。索引文件数随真源变化，不在文档里记。
 
 - **改 config.json 严禁带 UTF-8 BOM**：mpelb（Go/viper）遇 BOM 直接退出，只留一句

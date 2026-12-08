@@ -2163,7 +2163,7 @@ class SidecarService:
             "effect": "后台手柄点击方式依赖。未安装时自动降级前台鼠标点击，"
                       "仅显示视图与前台鼠标方式不受影响。",
             "state": "ready" if ready else "missing",
-            "degrade": "自动降级前台鼠标点击（降级分支已内建于鉴宝点击模块）",
+            "degrade": "自动降级前台鼠标点击",
             "guide_target": "vigembus",
             "guide_label": "打开驱动发布页",
             "official": "github.com/nefarius/ViGEmBus",

@@ -1,0 +1,4 @@
+# 归档区是冻结史料，默认不参与全仓搜索，避免已退役代码淹没现役命中。
+# ripgrep / fd 等工具遵循本文件；考古时显式绕过：
+#   rg --no-ignore <pattern> maaracing_master/plugins/_archive
+maaracing_master/plugins/_archive/

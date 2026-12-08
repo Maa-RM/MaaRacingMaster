@@ -63,7 +63,7 @@ tools/pipeline/
 - 活动插件：`plugins/<id>/resources/pipeline/*.json` —— 节点图与锚点
 - 共享默认值：`maaracing_master/core/resources/pipeline/default_pipeline.json` —— 跨模块节点级 timing 默认值（顶层 `Default` 键，MaaFW 原生格式）。maafw 5.12.3 无原生套用机制，由加载边界（`core/nav_graph` 合并 post 前）以 Python 侧套用；校验器跳过此文件。共用链节点目录仍不存在：尚无第二个模块接图，抽公共层为时过早，真出现时再建，且受分层红线约束（core 不得引用 `<module>.` 节点，见 `truth.namespace_checks` 与 MAAFW_GUIDE §5.6）
 - 启动步骤自有链：`maaracing_master/core/resources/startup/` —— （`pipeline.json` + `image/`）。有终点、有业务归属，由 `LaunchGameStep` 显式加载，**不进**共用目录（否则会被所有模块的导航图一起并入）。业务模块需要复用它的锚点/规格时，**在自己的装配里显式 `add_plugin` 那一份**（如车队的入口锚点、极速狂飙崩溃层退路要用的 `startup.spec.*` 退出控件规格）。规则与边界见 [`maaracing_master/core/resources/startup/README.md`](../../maaracing_master/core/resources/startup/README.md)
-- 归档鉴宝的图与策略表仍在 `plugins/_archive/treasure/resources/`；默认发现不扫归档区
+- 归档插件（如鉴宝）的图与策略表只作史料，默认发现不扫归档区；现役装配不使用归档资源
 
 校验（CI 同款）：`python tools/pipeline/truth.py`
 
@@ -101,7 +101,7 @@ tools/pipeline/
 
 **半透明元素不宜作锚点**：压在动态画布上的 HUD 文字与进度条，其像素是逐帧与背景混合的结果，匹配分随背景大幅摆动。此类位置改取**不透明图标**替代，或退为多锚点 Or 组合兜底。
 
-背景干扰还有**第二个入口**：彩色匹配（`colorspace: rgb`）会把搜索区内的**背景颜色**一起算进相似度——换了不透明图标，分数照样会被天光拉低。只比形状（`gray`）可显著收敛，但**根治要靠"跨天光、多轮样本"标定阈值**：单轮样本读出的"稳定"是假象，阈值贴着实际分布的下缘画，就会在实机上抖动成假失配。历史归档参考见 [归档 speedrush 域 §1](../../maaracing_master/plugins/_archive/speedrush/CODE_WIKI.md)（该归档实测半透明文字跨天光 0.94→0.71 失配，不透明图标在 `rgb` 下也会被天光拉低至 0.80）。
+背景干扰还有**第二个入口**：彩色匹配（`colorspace: rgb`）会把搜索区内的**背景颜色**一起算进相似度——换了不透明图标，分数照样会被天光拉低。只比形状（`gray`）可显著收敛，但**根治要靠"跨天光、多轮样本"标定阈值**：单轮样本读出的"稳定"是假象，阈值贴着实际分布的下缘画，就会在实机上抖动成假失配。归档极速域历史实测：半透明文字跨天光 0.94→0.71 失配，不透明图标在 `rgb` 下也会被天光拉低至 0.80（v1 时代样本，只作阈值标定参考）。
 
 **命名**：`<页面>_<元素>[_限定词].png`，全小写下划线；首段页面名与页注册表一致（`hall_` / `rank_` / `speedrush_`…），看文件名即知归属。
 

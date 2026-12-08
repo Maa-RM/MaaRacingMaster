@@ -125,7 +125,7 @@ git push -u origin feat/your-feature
 
 - 改动相关的 `pytest` + 改动文件的 `ruff`；
 - 动到真源（`plugins/*/resources/` 的图与锚点）时加跑 `python tools/pipeline/truth.py`；
-- 动到 `tools/experiments/`、`docs/plan/`（新建或改动工作台文件）、正式文档中的实验/plan 指针、或卫生基线时加跑 `python tools/check_repo_hygiene.py`（AGENTS 红线 6 与红线 4 隐私扫描；基线只减不增；实验退役四步见 [tools/experiments/README.md](tools/experiments/README.md)，plan 头部三行与退役四步见 [docs/README.md](docs/README.md)）；
+- 动到 `tools/experiments/`、`docs/plan/`（新建或改动工作台文件）、正式文档中的实验/plan 指针、或卫生基线时加跑 `python tools/check_repo_hygiene.py`（AGENTS 红线 6 与红线 4 隐私扫描；基线只减不增；实验退役四步见 [tools/experiments/README.md](tools/experiments/README.md)，plan 头部三行与退役四步见 [docs/README.md](docs/README.md)）；R11 同时扫描现役代码/文档是否引用归档，触及归档边界时同样跑它；
 - 动到**声明为基线的数据方案**（真源是该域的复算报告，登记在对应实验区 README）或其报告时，按该目录登记的命令跑锚点校验，并对基线方案加 `--plan-strict`：方案里的数只能写成锚点，裸小数直接判失败；其余方案只跑锚点解析。
 - 改到**跨模块共享契约**（core 能力接口、RPC 白名单、分层边）时建议自愿加跑全仓——影响面跨模块，早发现比等 CI 划算。
 - 新增了抽象（core 目录、共用 pipeline、通用协议、新通路 / 新页面）时，先答一句「**第二个使用者是谁、今天是否真实存在**」——判据见 [AGENTS.md](AGENTS.md)「作业纪律与提交红线」中「抽公共层」那一条；答不出就不抽。
@@ -166,6 +166,8 @@ git push -u origin feat/your-feature
 **规模**：建议单个 PR 不要太大；具体软线阈值与判定口径以 [`tools/pr_conventions.py`](tools/pr_conventions.py) 为准（超线只警告、不拦截），超过时在描述里说明为何不能拆。这不是硬门槛——维护者自己的收口 PR 也会超线，但会写理由。
 
 **归档区**：`maaracing_master/plugins/_archive/` 是退役插件的冻结史料。改这里的文件会触发 CI 警告（不拦截，退出码不变），请在描述里说明为什么必须改它——复算考古、修缮取证样本、随插件搬家的路径修正都属于合法理由，顺手改动不属于。
+
+**现役隔离**：现役代码、测试、工具与文档不得读取归档资源（隔离围栏及其回归测试除外）；归档只由显式考古命令访问（如 `pytest maaracing_master/plugins/_archive/<插件>/tests -m retired`、`rg --no-ignore <pattern> maaracing_master/plugins/_archive`），结论按提交锚点留痕。
 
 **分支寿命**：主题分支目标寿命约两天，合入即删；跨周的大改动请拆成能独立合入的里程碑，每个里程碑都保持 `master` 可运行。
 

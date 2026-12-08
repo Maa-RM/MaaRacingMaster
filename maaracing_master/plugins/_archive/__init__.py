@@ -7,5 +7,8 @@
 - 打包排除——`scripts/release/assemble.ps1` 的 robocopy 显式排除本目录，
   归档代码与资源不进发布包；
 - 仍保持可导入——归档模块的回归锁带 `retired` 标记，`pytest -m retired`
-  需要能导入它们；复活时按各模块 RETIRED.md 的步骤摘标记并移回 `plugins/` 顶层。
+  需要能导入它们；复活时按各模块 RETIRED.md 的步骤摘标记并移回 `plugins/` 顶层；
+- 只读隔离——现役代码、测试、工具与文档不得读取本目录资源（隔离围栏及其回归测试除外）。考古时显式运行：
+  `pytest maaracing_master/plugins/_archive/<插件>/tests -m retired`，或
+  `rg --no-ignore <pattern> maaracing_master/plugins/_archive`。
 """

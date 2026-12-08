@@ -1,6 +1,6 @@
 # A0 实验：`probe()` 只读链路的放行前置
 
-对应 [`maaracing_master/core/nav_graph.py`](../../../maaracing_master/core/nav_graph.py) 中
+对应 [`maaracing_master/core/nav_graph.py`](../../../../../core/nav_graph.py) 中
 `NavGraph.probe()` 只读页面查询契约（不点、不导航、不开调试段、不持手柄租约；
 三态返回 `HIT` / `MISS` / `NOT_READY`；内层段继承运行项存盘声明）的放行验证
 （A0-1 链路与收尾语义、A0-2 同帧等价），以及其实施后的回归复核。
@@ -10,37 +10,37 @@
 
 ```bash
 # A0-1 链路 + 传帧 + 通道
-python tools/maafw_audit/probe_a0/step3_real_reco.py
+python maaracing_master/plugins/_archive/speedrush/tools/probe_a0/step3_real_reco.py
 
 # A0-1 超时 / 停止 / 迟到回调竞态
-python tools/maafw_audit/probe_a0/step5_race.py
+python maaracing_master/plugins/_archive/speedrush/tools/probe_a0/step5_race.py
 
 # A0-1 收摊失败、桥异常、入口识别失败
-python tools/maafw_audit/probe_a0/step6_edges.py
-python tools/maafw_audit/probe_a0/step7_recover.py
+python maaracing_master/plugins/_archive/speedrush/tools/probe_a0/step6_edges.py
+python maaracing_master/plugins/_archive/speedrush/tools/probe_a0/step7_recover.py
 
 # A0-2 同帧逐帧等价（帧段可调）
-python tools/maafw_audit/probe_a0/step4_equivalence.py 880 900
-python tools/maafw_audit/probe_a0/step4_equivalence.py 1405 1425
-python tools/maafw_audit/probe_a0/step4_equivalence.py 2798 2815
+python maaracing_master/plugins/_archive/speedrush/tools/probe_a0/step4_equivalence.py 880 900
+python maaracing_master/plugins/_archive/speedrush/tools/probe_a0/step4_equivalence.py 1405 1425
+python maaracing_master/plugins/_archive/speedrush/tools/probe_a0/step4_equivalence.py 2798 2815
 
 # A0-1 通道量化 + 单次开销
-python tools/maafw_audit/probe_a0/step8_channel.py
+python maaracing_master/plugins/_archive/speedrush/tools/probe_a0/step8_channel.py
 
 # A0-1 结果提交的有效性检查（tombstone 对照）
-python tools/maafw_audit/probe_a0/step9_commit.py
+python maaracing_master/plugins/_archive/speedrush/tools/probe_a0/step9_commit.py
 
 # A5 端到端：真实 maafw 跑 NavGraph.probe（不是桩）
-python tools/maafw_audit/probe_a0/step10_probe_e2e.py
+python maaracing_master/plugins/_archive/speedrush/tools/probe_a0/step10_probe_e2e.py
 
 # A6 离线重放：真实录制帧上的命中序列、单次耗时、主循环占用
-python tools/maafw_audit/probe_a0/step11_replay.py
+python maaracing_master/plugins/_archive/speedrush/tools/probe_a0/step11_replay.py
 
 # T1 端到端：save="self" 时真实 run() 开的 nav 段零存盘帧
-python tools/maafw_audit/probe_a0/step12_t1_nav_no_frames.py
+python maaracing_master/plugins/_archive/speedrush/tools/probe_a0/step12_t1_nav_no_frames.py
 
 # 存盘策略对照：继承 self 零帧 / 显式 save=on 落图（段声明与 NAV_SAVE_FPS=3）
-python tools/maafw_audit/probe_a0/step13_nav_save.py
+python maaracing_master/plugins/_archive/speedrush/tools/probe_a0/step13_nav_save.py
 ```
 
 依赖会话 `20261106_185832` 的 nav 调试帧（`debug/<会话>/speedrush/nav`，缺省按

@@ -22,10 +22,10 @@ from maa.custom_action import CustomAction
 from maa.resource import Resource
 from maa.tasker import Tasker
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[6]))
 from maaracing_master.core.nav_graph import TemplateRecognizer  # noqa: E402
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[6]
 SPEEDRUSH_PIPELINE = REPO / "maaracing_master/plugins/_archive/speedrush/resources/pipeline"
 SPEEDRUSH_IMAGE = REPO / "maaracing_master/plugins/_archive/speedrush/resources/image"
 NAV = Path(os.environ.get("MAARM_PROBE_A0_NAV")
