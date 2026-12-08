@@ -36,7 +36,7 @@ G1 的扫描边界（别把它当全覆盖）
 
 依据（写进代码而非只在提交里）：mode/target/guarded_by 的 0 读取结论来自 AST 扫描 +
 官方 schema 与 3.1 协议文档核对（mode 0 命中；target 仅动作节点级 7 处，参数内 target
-非官方定义）。详见 `docs/adr/` 与 `tools/pipeline/schema/PROVENANCE.md`。
+非官方定义）。详见 `maaracing_master/core/bridge_contract.py` 与 `tools/pipeline/schema/PROVENANCE.md`。
 """
 from __future__ import annotations
 
@@ -327,19 +327,20 @@ def _recognition_param(bridge: str) -> dict[str, Any]:
     return gen.render(contract)[gen.RECOGNITION_FILE]["$defs"][f"{bridge}Param"]
 
 
-def test_input_forces_exactly_one_of_point_and_button() -> None:
-    """point / button 必须且只能给一个：schema 用 oneOf 两分支，各自禁掉另一支的键与旋钮。
+def test_input_forces_exactly_one_of_point_button_drag() -> None:
+    """point / button / drag 必须且只能给一个：schema 用 oneOf 三分支，各自禁掉另两支的键与旋钮。
 
-    实现（`InputAction.run`）是 `(point is None) == (button is None) → ERROR`，
-    不给、都给都算配置错误；schema 这边提前拦住，别等真机日志里才看见。
+    实现（`InputAction.run`）是「三者恰好一个非空才执行」，不给、都给都算配置错误；
+    schema 这边提前拦住，别等真机日志里才看见。
     """
     param = _action_param("MaaRM_Input")
     branches = param["oneOf"]
-    assert [b["required"] for b in branches] == [["point"], ["button"]]
+    assert [b["required"] for b in branches] == [["point"], ["button"], ["drag"]]
     assert [set(b["properties"]) for b in branches] == [
-        {"button", "duration"},
-        {"point", "timeout_s"},
-    ], "point 分支只认 timeout_s、button 分支只认 duration；跨支旋钮应被禁止"
+        {"button", "drag", "duration"},
+        {"point", "drag", "timeout_s"},
+        {"point", "button", "timeout_s", "duration"},
+    ], "每个分支只认自己的选择键；跨支旋钮应被禁止"
 
 
 def test_button_enum_comes_from_implementation() -> None:

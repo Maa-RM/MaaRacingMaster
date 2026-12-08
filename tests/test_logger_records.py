@@ -62,13 +62,17 @@ def test_records_carry_run_identity_and_dual_clocks(log):
 
 # ---------- 生命周期 ----------
 def test_group_lifecycle_auto_outcome_success(log):
-    g = log.group("拍品观察", kind="phase", channel="treasure")
+    fields = {"module_name": "拍品观察", "round_no": 2, "token": "剔除"}
+    g = log.group("拍品观察", kind="phase", channel="treasure", fields=fields)
+    fields["round_no"] = 3
     g.log("识别到目标")
     assert g.end() == "success"
     start = _events(log, "group_start")[0]
     end = _events(log, "group_end")[0]
     assert start["outcome"] == "running" and start["group_id"] == g.id
     assert start["kind"] == "phase" and start["title"] == "拍品观察"
+    assert start["fields"] == {"module_name": "拍品观察", "round_no": 2}
+    assert end["group_id"] == g.id and end["fields"] is None
     assert end["outcome"] == "success" and end["has_error"] is False
     assert end["duration_ms"] is not None
 

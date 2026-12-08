@@ -273,5 +273,5 @@ def test_constructor_validates_dose():
 
 
 def test_step_exhausted_is_runtime_error():
-    """treasure 的 `ClickRetryExhaustedError` 保留为本类别名（迁移期不动捕获点）。"""
+    """耗尽即显式终止：本模块只导出 StepExhaustedError，不保留历史别名。"""
     assert issubclass(StepExhaustedError, RuntimeError)

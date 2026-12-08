@@ -66,6 +66,9 @@ INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_ABSOLUTE = 0x8000
+MOUSEEVENTF_VIRTUALDESK = 0x4000
 KEYEVENTF_KEYUP = 0x0002
 # F13：标准键盘不存在该键，无任何系统/应用组合键副作用，用于解除前台锁定的安全注入键
 VK_F13 = 0x7C
@@ -137,6 +140,8 @@ _UD.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 _UD.ShowWindow.restype = wintypes.BOOL
 _UD.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
 _UD.GetCursorPos.restype = wintypes.BOOL
+_UD.GetSystemMetrics.argtypes = [ctypes.c_int]
+_UD.GetSystemMetrics.restype = ctypes.c_int
 _UD.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
 _UD.ClientToScreen.restype = wintypes.BOOL
 _UD.SendMessageW.argtypes = [
@@ -259,6 +264,60 @@ def send_left_click(down_up_gap_ms: int = 30) -> bool:
     return _event(MOUSEEVENTF_LEFTUP)
 
 
+def send_left_drag(sx1: int, sy1: int, sx2: int, sy2: int,
+                   duration_ms: int = 400, steps: int = 24,
+                   should_abort=None) -> bool:
+    """前台(鼠标)：按住左键从 (sx1, sy1) 平滑拖到 (sx2, sy2)，最后抬起。
+
+    v4 控制器没有可用 Swipe（内置动作全占位），列表滚动只能走这条真实输入通道。
+    移动必须走 SendInput 绝对坐标——只调 SetCursorPos 不产生游戏可读的原始鼠标
+    移动事件，表现是光标动了、列表没动。坐标按**虚拟桌面**编码，副屏负坐标也
+    落在正确位置。should_abort 为真时立即抬键退出，停止不会拖着按键不放。
+    """
+    def _aborted() -> bool:
+        return bool(should_abort and should_abort())
+
+    # SM_XVIRTUALSCREEN/SM_YVIRTUALSCREEN/SM_CXVIRTUALSCREEN/SM_CYVIRTUALSCREEN
+    vx = int(_UD.GetSystemMetrics(76))
+    vy = int(_UD.GetSystemMetrics(77))
+    vw = max(1, int(_UD.GetSystemMetrics(78)))
+    vh = max(1, int(_UD.GetSystemMetrics(79)))
+
+    def _mouse(flags: int, x: int | None = None, y: int | None = None) -> bool:
+        inp = _INPUT()
+        inp.type = INPUT_MOUSE
+        inp.u.mi.dwFlags = flags
+        if x is not None and y is not None:
+            inp.u.mi.dx = int(round((x - vx) * 65535 / vw))
+            inp.u.mi.dy = int(round((y - vy) * 65535 / vh))
+        else:
+            inp.u.mi.dx = 0
+            inp.u.mi.dy = 0
+        return _UD.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT)) == 1
+
+    move_flags = (MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE
+                  | MOUSEEVENTF_VIRTUALDESK)
+    if not _mouse(move_flags, sx1, sy1):
+        return False
+    if not _mouse(MOUSEEVENTF_LEFTDOWN):
+        return False
+    time.sleep(0.03)
+    n = max(1, int(steps))
+    gap = max(0.005, (max(1, duration_ms) / 1000.0) / n)
+    for i in range(1, n + 1):
+        if _aborted():
+            _mouse(MOUSEEVENTF_LEFTUP)
+            return False
+        t = i / n
+        x = int(round(sx1 + (sx2 - sx1) * t))
+        y = int(round(sy1 + (sy2 - sy1) * t))
+        if not _mouse(move_flags, x, y):
+            _mouse(MOUSEEVENTF_LEFTUP)
+            return False
+        time.sleep(gap)
+    return _mouse(MOUSEEVENTF_LEFTUP)
+
+
 # =====================================================================
 #  后台消息点击（不抢前台焦点：移窗口对齐 / 瞬移光标 + SendMessage）
 # =====================================================================
@@ -364,6 +423,54 @@ def bg_click_cursor_pos(hwnd: int, client_x: int, client_y: int,
     try:
         _send_bg_mouse_click(hwnd, client_x, client_y, down_up_gap_ms)
     finally:
+        _UD.SetCursorPos(orig_cur.x, orig_cur.y)
+    return True
+
+
+def bg_drag_cursor_pos(hwnd: int, client_x1: int, client_y1: int,
+                       client_x2: int, client_y2: int,
+                       duration_ms: int = 400, steps: int = 24,
+                       should_abort=None) -> bool:
+    """鼠标动、游戏不动：向窗口发按下/移动/抬起消息，光标跟随轨迹后归位。
+
+    后台移窗口（bg_winpos）的「鼠标不动」语义无法用于拖动，调用方应直接拒绝；
+    本函数只服务 bg_cursor。should_abort 为真时抬键并恢复光标，不在停止后继续拖。
+    """
+    if not hwnd or not _UD.IsWindow(hwnd) or _UD.IsIconic(hwnd):
+        return False
+    orig_cur = wintypes.POINT()
+    if not _UD.GetCursorPos(ctypes.byref(orig_cur)):
+        return False
+    p1 = wintypes.POINT(int(client_x1), int(client_y1))
+    p2 = wintypes.POINT(int(client_x2), int(client_y2))
+    if not _UD.ClientToScreen(hwnd, ctypes.byref(p1)):
+        return False
+    if not _UD.ClientToScreen(hwnd, ctypes.byref(p2)):
+        return False
+    lp1 = ((int(client_y1) & 0xFFFF) << 16) | (int(client_x1) & 0xFFFF)
+    if not _UD.SetCursorPos(p1.x, p1.y):
+        return False
+    _UD.SendMessageW(hwnd, _WM_MOUSEMOVE, 0, lp1)
+    _UD.SendMessageW(hwnd, _WM_LBUTTONDOWN, _MK_LBUTTON, lp1)
+    try:
+        time.sleep(0.03)
+        n = max(1, int(steps))
+        gap = max(0.005, (max(1, duration_ms) / 1000.0) / n)
+        for i in range(1, n + 1):
+            if should_abort and should_abort():
+                return False
+            t = i / n
+            cx = int(round(client_x1 + (client_x2 - client_x1) * t))
+            cy = int(round(client_y1 + (client_y2 - client_y1) * t))
+            sx = int(round(p1.x + (p2.x - p1.x) * t))
+            sy = int(round(p1.y + (p2.y - p1.y) * t))
+            _UD.SetCursorPos(sx, sy)
+            lp = ((cy & 0xFFFF) << 16) | (cx & 0xFFFF)
+            _UD.SendMessageW(hwnd, _WM_MOUSEMOVE, _MK_LBUTTON, lp)
+            time.sleep(gap)
+    finally:
+        lp2 = ((int(client_y2) & 0xFFFF) << 16) | (int(client_x2) & 0xFFFF)
+        _UD.SendMessageW(hwnd, _WM_LBUTTONUP, 0, lp2)
         _UD.SetCursorPos(orig_cur.x, orig_cur.y)
     return True
 
@@ -614,10 +721,11 @@ def hwnd_from_pid(pid: int) -> int:
     return _cache.get("hwnd", 0)
 
 
-def terminate_process_by_hwnd(hwnd: int) -> None:
-    """根据窗口句柄终结其所属进程（含子进程树）。用于「运行结束后自动关闭游戏」。
+def terminate_process_by_hwnd(hwnd: int) -> int:
+    """根据窗口句柄终结其所属进程（含子进程树），返回 taskkill 退出码。
 
     经由 GetWindowThreadProcessId 取 PID → taskkill /T 连子树一并杀。
+    退出码交给调用方判读：0 = 已结束，5 = 拒绝访问，其余 = 未确认。
     """
     if not hwnd:
         raise ValueError("hwnd 为空")
@@ -625,11 +733,12 @@ def terminate_process_by_hwnd(hwnd: int) -> None:
     _UD.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     if not pid.value:
         raise RuntimeError("无法由 hwnd 获取 PID")
-    # capture_output 抑制 taskkill 中文输出刷到控制台；check=False 失败时返回非零码由调用方判读
-    subprocess.run(
+    # capture_output 抑制 taskkill 中文输出刷到控制台；check=False 由退出码判定结果
+    proc = subprocess.run(
         ["taskkill", "/PID", str(pid.value), "/F", "/T"],
         timeout=15, check=False, capture_output=True,
     )
+    return int(proc.returncode or 0)
 
 
 def has_physical_controller() -> bool:

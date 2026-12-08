@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from maaracing_master.core.hall_return import return_to_hall
-from maaracing_master.core.nav_graph import ProbeOutcome
+from maaracing_master.core.nav_graph import PROBE_BUDGET_S, ProbeOutcome
 from maaracing_master.core.ocr import OcrBlock, RapidOcrEngine, get_det_engine
 
 from . import shop
@@ -59,6 +59,7 @@ RESCAN_GAP_S = 0.6
 POLL_S = 0.25
 
 _RESULT_BOUGHT = "bought"
+_RESULT_BOUGHT_UNCONFIRMED = "bought_unconfirmed"
 _RESULT_NO_MONEY = "unaffordable"
 _RESULT_UNKNOWN = "unknown"
 _RESULT_STOPPED = "stopped"
@@ -66,10 +67,16 @@ _RESULT_STOPPED = "stopped"
 _DIGITS_RE = re.compile(r"\d+")
 
 
+def _probe_budget(deadline: float) -> float:
+    """单次探针预算不超过业务等待的剩余量；耗尽返回 0，调用方不得再开新查询。"""
+    return max(0.0, min(PROBE_BUDGET_S, deadline - time.monotonic()))
+
+
 class LogFn(Protocol):
     """日志回调：等级缺省 INFO，与模块的 `_tlog` 签名一致。"""
 
-    def __call__(self, msg: str, level: str = "INFO") -> None: ...
+    def __call__(self, msg: str, level: str = "INFO", *,
+                 layer: str = "detail") -> None: ...
 
 
 @dataclass(frozen=True)
@@ -94,15 +101,34 @@ class ShopBuyer:
         self._ctx = ctx
         self._params = params
         self._cfg = cfg
-        self._log = log
+        # 商店内部保留过程证据，模块在购买和退场都结束后汇报结果。
+        def _shop_log(msg: str, level: str = "INFO") -> None:
+            log(msg, level, layer="detail")
+
+        self._log = _shop_log
+        self.raw_log = log
         self._ocr = ocr if ocr is not None else RapidOcrEngine()
         self._sleep = sleep
         self.purchased = 0
+        # 结构化收口：模块据此提交业务卡终态，不再从布尔值与日志文本反推。
+        # last_outcome 取 entered / completed / stopped / enter_failed /
+        # shelf_unreadable / shelf_blank / purchase_unknown / purchase_unconfirmed /
+        # range_unconfirmed / purchase_limit / deadline。
+        # 其中只有 completed（+ range_confirmed）是「确实没有可买」：shelf_blank 是
+        # 「一格品名都没读到」，range_unconfirmed 是「有可买但读不全」，二者才配 warning。
+        self.last_outcome = "not_started"
+        # 是否已确认「范围内没有待处理项」（仅正常扫到无候选且未确认数为 0 时为 True）。
+        self.range_confirmed = False
+        # 退场是否确认：None = 未尝试（停止或未进店），True/False = 退大厅的结果。
+        self.last_leave_ok: bool | None = None
 
     # ------------------------------------------------------------------ 主流程
 
     def run(self) -> bool:
-        """跑完一整段商店购买。返回 False = 被用户停止或基础设施失败。"""
+        """跑完一整段商店购买。返回 False = 被用户停止或进店失败。"""
+        self.last_outcome = "running"
+        self.range_confirmed = False
+        self.last_leave_ok = None
         if not self._enter():
             return False
         try:
@@ -122,42 +148,87 @@ class ShopBuyer:
 
         全部走 `_module_driven` 单发节点：图里带 next 的节点会把流程带进收菜轮询表，
         所以这里一步一点一确认，超时由本文件兜。
+
+        `NOT_READY` 是「这次没查成」，不能当作「页面不在」去回退大厅或重试进店：
+        未知页面上的入口动作可能点错东西，也可能重复开一笔流程。直接放弃本段。
         """
-        if not self._wait_probe(NODE_MARKET, MAP_PROBE_S):
-            if not (self._graph.run(NODE_OPEN_HALL, deadline_s=ENTRY_HALL_S)
-                    and self._wait_probe(NODE_CONFIRM_MAP, ENTRY_HALL_S)):
-                self._log("[商店] 未能进入经营地图，跳过商店段", "WARNING")
-                return False
+        market = self._wait_probe(NODE_MARKET, MAP_PROBE_S)
+        if market is ProbeOutcome.NOT_READY:
+            self._log("交易中心查询未取得结果，本次不进入商店", "WARNING")
+            return self._give_up("enter_failed")
+        if market is not ProbeOutcome.HIT:
+            if not self._graph.run(NODE_OPEN_HALL, deadline_s=ENTRY_HALL_S):
+                self._log("未能进入经营地图，跳过商店", "WARNING")
+                return self._give_up("enter_failed")
+            if self._wait_probe(NODE_CONFIRM_MAP, ENTRY_HALL_S) is not ProbeOutcome.HIT:
+                self._log("未能确认经营地图，跳过商店", "WARNING")
+                return self._give_up("enter_failed")
         for attempt in range(2):
             if not self._running():
-                return False
-            if (self._graph.run(NODE_MARKET, deadline_s=NODE_SHORT_S)
-                    and self._wait_probe(NODE_MARKET_DETAIL, DIALOG_WAIT_S)
-                    and self._graph.run(NODE_ENTER_SHOP, deadline_s=NODE_SHORT_S)
-                    and self._wait_probe(NODE_SHOP_READY, DIALOG_WAIT_S)):
-                self._log("[商店] 已进入经营商店")
+                return self._give_up("enter_failed")
+            if not self._graph.run(NODE_MARKET, deadline_s=NODE_SHORT_S):
+                self._log(f"进店第 {attempt + 1} 次未到位，重试", "WARNING")
+                self._sleep(RESCAN_GAP_S)
+                continue
+            detail = self._wait_probe(NODE_MARKET_DETAIL, DIALOG_WAIT_S)
+            if detail is ProbeOutcome.NOT_READY:
+                self._log("交易中心详情查询未取得结果，本次不进入商店", "WARNING")
+                return self._give_up("enter_failed")
+            if detail is not ProbeOutcome.HIT:
+                self._log(f"进店第 {attempt + 1} 次未到位，重试", "WARNING")
+                self._sleep(RESCAN_GAP_S)
+                continue
+            if not self._graph.run(NODE_ENTER_SHOP, deadline_s=NODE_SHORT_S):
+                self._log(f"进店第 {attempt + 1} 次未到位，重试", "WARNING")
+                self._sleep(RESCAN_GAP_S)
+                continue
+            ready = self._wait_probe(NODE_SHOP_READY, DIALOG_WAIT_S)
+            if ready is ProbeOutcome.NOT_READY:
+                self._log("商店就绪查询未取得结果，本次不进入商店", "WARNING")
+                return self._give_up("enter_failed")
+            if ready is ProbeOutcome.HIT:
+                self._log("已进入经营商店")
+                self.last_outcome = "entered"
                 return True
-            self._log(f"[商店] 进店第 {attempt + 1} 次未到位，重试", "WARNING")
+            self._log(f"进店第 {attempt + 1} 次未到位，重试", "WARNING")
             self._sleep(RESCAN_GAP_S)
-        self._log("[商店] 交易中心入口未打通，跳过商店段", "WARNING")
+        self._log("交易中心入口未打通，跳过商店", "WARNING")
+        return self._give_up("enter_failed")
+
+    def _give_up(self, outcome: str) -> bool:
+        """进店失败收口：用户停止优先于入口失败，两者都写结构化原因。"""
+        self.last_outcome = "stopped" if not self._running() else outcome
         return False
 
-    def _wait_probe(self, node: str, timeout_s: float) -> bool:
-        """反复只读探测某节点，直到命中或超时。只读探测不改图状态。"""
+    def _wait_probe(self, node: str, timeout_s: float) -> ProbeOutcome:
+        """反复只读探测某节点，直到命中或超时。
+
+        超时时只认**最后一拍**的证据：期间见过有效未命中、之后一直没查成，不能
+        拿早期 MISS 驱动入口退路——最近一次观测已经是未知，页面状态就不再确定。
+        """
         deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
+        last: ProbeOutcome = ProbeOutcome.NOT_READY
+        while True:
             if not self._running():
-                return False
-            if self._graph.probe(node) is ProbeOutcome.HIT:
-                return True
+                return ProbeOutcome.NOT_READY
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return last
+            budget = _probe_budget(deadline)
+            if budget <= 0:
+                return last
+            outcome = self._graph.probe(node, budget_s=budget)
+            if outcome is ProbeOutcome.HIT:
+                return ProbeOutcome.HIT
+            last = outcome
             self._sleep(POLL_S)
-        return False
 
     def _leave(self) -> None:
         if not self._running():
             return
-        if not return_to_hall(self._graph, HALL_ANCHOR):
-            self._log("[商店] 退回大厅未确认，交由后续模块自行落位", "WARNING")
+        self.last_leave_ok = bool(return_to_hall(self._graph, HALL_ANCHOR))
+        if not self.last_leave_ok and self._running():
+            self._log("退回大厅未确认，交由后续模块自行落位", "WARNING")
 
     # ------------------------------------------------------------------ 购买循环
 
@@ -166,55 +237,107 @@ class ShopBuyer:
         rescanned = False
         while time.monotonic() < deadline and self.purchased < self._cfg.max_purchases:
             if not self._running():
+                self.last_outcome = "stopped"
                 return
             before = self._scan()
             if before is None:
-                self._log("[商店] 本帧没取到货架，结束购买", "WARNING")
+                self.last_outcome = "shelf_unreadable"
+                self._log("本帧没取到货架，结束购买", "WARNING")
                 return
             self._log(self._summary(before))
             if not before.candidates:
-                if before.uncertain and not rescanned:
-                    rescanned = True
-                    self._log("[商店] 有卡没读明白，重扫一次", "WARNING")
-                    self._sleep(RESCAN_GAP_S)
-                    continue
-                self._log("[商店] 未确认扫全，退出商店" if before.uncertain
-                          else "[商店] 无可买项", "WARNING" if before.uncertain else "INFO")
+                verdict = before.verdict
+                if verdict == "blank":
+                    self.last_outcome = "shelf_blank"
+                    self._log("货架没读到可判读的品名，退出商店", "WARNING")
+                    return
+                if verdict == "partial":
+                    if not rescanned:
+                        rescanned = True
+                        self._log("有卡没读明白，重扫一次", "WARNING")
+                        self._sleep(RESCAN_GAP_S)
+                        continue
+                    self.last_outcome = "range_unconfirmed"
+                    self._log("未确认扫全，退出商店", "WARNING")
+                    return
+                self.last_outcome = "completed"
+                self.range_confirmed = True
+                self._log("无可买项")
                 return
             rescanned = False
             item = before.candidates[0]
             result = self._buy_one(item)
-            if result == _RESULT_STOPPED:
-                return
-            if result == _RESULT_BOUGHT:
+            if result in (_RESULT_BOUGHT, _RESULT_BOUGHT_UNCONFIRMED):
                 self.purchased += 1
+                if result == _RESULT_BOUGHT_UNCONFIRMED:
+                    # 本笔已买到，但界面没有确认恢复到可继续购买：不能再派下一笔。
+                    if not self._running():
+                        self.last_outcome = "stopped"
+                    else:
+                        self.last_outcome = "purchase_unconfirmed"
+                        self._log("奖励弹窗未确认关闭，停止本轮后续购买", "WARNING")
+                    return
+                if not self._running():
+                    # 单笔已确认后又收到停止：保留笔数，停止优先。
+                    self.last_outcome = "stopped"
+                    return
                 self._reconcile(before)
                 continue
+            if not self._running():
+                # 单笔动作期间被停止：停止优先于这笔的结果未确认。
+                self.last_outcome = "stopped"
+                return
+            if result == _RESULT_STOPPED:
+                self.last_outcome = "stopped"
+                return
             if result == _RESULT_NO_MONEY:
-                self._log(f"[商店] {item.name} 余额不足，继续看后面的卡", "WARNING")
+                self._log(f"{item.name} 余额不足，继续看后面的卡", "WARNING")
                 continue
-            self._log("[商店] 购买结果不明确，结束购买", "WARNING")
+            self.last_outcome = "purchase_unknown"
+            self._log("购买结果不明确，结束购买", "WARNING")
             return
-        self._log(f"[商店] 本轮购买结束（{self.purchased} 笔）")
+        # 笔数上限或总时限先到：补一次只读收尾扫描。到限本身不是未完成，只有收尾
+        # 仍见候选或未确认项才算未买全；范围确认无待处理项时按正常完成收口。
+        final = self._scan()
+        if final is not None:
+            self._log(self._summary(final))
+        if final is not None and final.verdict == "blank":
+            self.last_outcome = "shelf_blank"
+            self._log("货架没读到可判读的品名，退出商店", "WARNING")
+            return
+        if final is not None and final.verdict == "clear":
+            self.last_outcome = "completed"
+            self.range_confirmed = True
+            self._log("无可买项")
+            return
+        if final is not None and final.verdict == "partial":
+            self.last_outcome = "range_unconfirmed"
+            self._log("未确认扫全，退出商店", "WARNING")
+            return
+        self.last_outcome = (
+            "purchase_limit" if self.purchased >= self._cfg.max_purchases else "deadline")
+        self._log(f"本轮购买结束（{self.purchased} 笔）")
 
     def _scan(self) -> shop.Selection | None:
         frame, _fid, _ts, age_ms = self._ctx.capture.frame_with_age()
         if frame is None:
             return None
         if age_ms > FRAME_AGE_MAX_MS:
-            self._log(f"[商店] 取到旧帧（{age_ms:.0f}ms），先丢掉这次扫描", "WARNING")
+            self._log(f"取到旧帧（{age_ms:.0f}ms），先丢掉这次扫描", "WARNING")
         blocks: list[OcrBlock] | None = get_det_engine().recognize_blocks_in(
             frame, self._params["shelf_zone"],
             min_score=float(self._params["text"]["block_min_score"]))
         if blocks is None:
-            self._log("[商店] 文字检测引擎不可用，跳过商店段", "ERROR")
+            self._log("文字检测引擎不可用，跳过商店", "WARNING")
             return None
         return shop.scan(frame, blocks, self._params, scope=self._cfg.scope)
 
     @staticmethod
     def _summary(selection: shop.Selection) -> str:
+        """扫卡摘要。`未读全` 数的是「被视口裁切且没读到限购行」的格——裁切行读到限购行
+        时照样按读数判，不进这个数。字段名与顺序沿用既有格式，外部按词匹配。"""
         skipped = "、".join(f"{k}{v}" for k, v in sorted(selection.skipped.items())) or "无"
-        return (f"[商店] 扫卡：{selection.cells} 格 / 限购行 {selection.limit_rows}"
+        return (f"扫卡：{selection.cells} 格 / 限购行 {selection.limit_rows}"
                 f" / 可买 {len(selection.candidates)} / 未确认 {selection.uncertain}"
                 f" / 未读全 {selection.truncated}；跳过 {skipped}")
 
@@ -223,48 +346,65 @@ class ShopBuyer:
         cx, cy = item.cell.center
         if not self._graph.click(cx, cy, item.cell.rect, CLICK_S):
             return _RESULT_STOPPED if not self._running() else _RESULT_UNKNOWN
-        if not self._wait_dialog():
-            self._log(f"[商店] 点卡后购买弹窗没出现：{item.name}", "WARNING")
+        outcome_state = self._wait_dialog()
+        if outcome_state is not ProbeOutcome.HIT:
+            if outcome_state is ProbeOutcome.MISS:
+                self._log(f"点卡后购买弹窗没出现：{item.name}", "WARNING")
+            else:
+                self._log(f"点卡后购买弹窗查询未取得结果：{item.name}", "WARNING")
             self._close_dialog()
             return _RESULT_UNKNOWN
 
         dialog = self._read_dialog()
         if dialog["name"] and not self._dialog_matches(item, dialog):
-            self._log(f"[商店] 弹窗与目标卡不符：期望 {item.name}，实读 {dialog['name']}", "WARNING")
+            self._log(f"弹窗与目标卡不符：期望 {item.name}，实读 {dialog['name']}", "WARNING")
             self._close_dialog()
             return _RESULT_UNKNOWN
 
         if (item.remaining or 0) > 1:
             if not self._graph.run(NODE_MAX, deadline_s=NODE_SHORT_S):
-                self._log("[商店] 「最大」没点到，按当前数量继续", "WARNING")
+                self._log("「最大」没点到，按当前数量继续", "WARNING")
         if not self._graph.run(NODE_BUY, deadline_s=NODE_SHORT_S):
-            self._log("[商店] 「购买」没点到", "WARNING")
+            self._log("「购买」没点到", "WARNING")
             self._close_dialog()
             return _RESULT_UNKNOWN
 
         outcome = self._wait_outcome()
         if outcome == "reward":
-            self._claim_reward()
-            self._log(f"[商店] 已购买 {item.name} · 消耗 {dialog['consume']}", "INFO")
-            return _RESULT_BOUGHT
+            closed = self._claim_reward()
+            self._log(f"已购买 {item.name}，消耗 {dialog['consume']}", "INFO")
+            return _RESULT_BOUGHT if closed else _RESULT_BOUGHT_UNCONFIRMED
         if outcome == "no_money":
             self._close_dialog()
             return _RESULT_NO_MONEY
         if outcome == "stopped":
             return _RESULT_STOPPED
-        self._log("[商店] 点购买后既没奖励也没不足提示", "WARNING")
+        if outcome == "unknown":
+            self._log("购买结果未取得（奖励/不足查询未完成），按未核实处理", "WARNING")
+            self._close_dialog()
+            return _RESULT_UNKNOWN
+        self._log("点购买后既没奖励也没不足提示", "WARNING")
         self._close_dialog()
         return _RESULT_UNKNOWN
 
-    def _wait_dialog(self) -> bool:
+    def _wait_dialog(self) -> ProbeOutcome:
+        """等购买弹窗出现；超时只认最后一拍的证据。"""
         deadline = time.monotonic() + DIALOG_WAIT_S
-        while time.monotonic() < deadline:
+        last: ProbeOutcome = ProbeOutcome.NOT_READY
+        while True:
             if not self._running():
-                return False
-            if self._graph.probe(NODE_BUY_DIALOG) is ProbeOutcome.HIT:
-                return True
+                return ProbeOutcome.NOT_READY
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return last
+            budget = _probe_budget(deadline)
+            if budget <= 0:
+                return last
+            outcome = self._graph.probe(NODE_BUY_DIALOG, budget_s=budget)
+            if outcome is ProbeOutcome.HIT:
+                return ProbeOutcome.HIT
+            last = outcome
             self._sleep(POLL_S)
-        return False
 
     def _read_dialog(self) -> dict:
         """读弹窗里的品名 / 限购 / 消耗。读不到给 None，不猜。"""
@@ -298,25 +438,70 @@ class ShopBuyer:
         return shop.quality_of(name, self._params) == item.quality
 
     def _wait_outcome(self) -> str:
-        """购买后的三选一：奖励弹窗 / 资金不足 / 超时。"""
+        """购买后的三选一：奖励弹窗 / 资金不足 / 超时或未取得结果。
+
+        只有最后一拍两个查询都给出有效未命中，超时才表示「既没奖励也没不足提示」；
+        最后一拍有任何一次没查成，就按「未取得结果」收口，不拿未知当否定——
+        错误地宣布购买失败会诱使上层重试扣款。
+        """
         deadline = time.monotonic() + OUTCOME_WAIT_S
-        while time.monotonic() < deadline:
+        last_all_miss = False
+        while True:
             if not self._running():
                 return "stopped"
-            if self._graph.probe(NODE_REWARD) is ProbeOutcome.HIT:
+            if time.monotonic() >= deadline:
+                break
+            budget = _probe_budget(deadline)
+            if budget <= 0:
+                break
+            reward = self._graph.probe(NODE_REWARD, budget_s=budget)
+            if reward is ProbeOutcome.HIT:
                 return "reward"
-            if self._graph.probe(NODE_NO_MONEY) is ProbeOutcome.HIT:
+            budget = _probe_budget(deadline)
+            if budget <= 0:
+                break
+            no_money = self._graph.probe(NODE_NO_MONEY, budget_s=budget)
+            if no_money is ProbeOutcome.HIT:
                 return "no_money"
+            last_all_miss = (reward is ProbeOutcome.MISS
+                             and no_money is ProbeOutcome.MISS)
             self._sleep(POLL_S)
-        return "timeout"
+        return "timeout" if last_all_miss else "unknown"
 
-    def _claim_reward(self) -> None:
-        """点掉奖励弹窗（可能多页），直到它不在。"""
+    def _claim_reward(self) -> bool:
+        """点掉奖励弹窗（可能多页）。返回 True 仅当有效确认它已不在。
+
+        购买事实已由奖励命中确认，弹窗关没关妥不改变这笔购买；但「这笔买到了」
+        不等于「界面已恢复到可继续购买」——`NOT_READY` 只表示这次没查成，不能
+        当作已关闭，否则下一张卡可能点在残留弹窗上。等待有界，未确认就如实返回
+        False，由购买循环收手。
+        """
         for _ in range(3):
-            if not self._graph.run(NODE_REWARD, deadline_s=NODE_SHORT_S):
-                return
-            if self._graph.probe(NODE_REWARD) is not ProbeOutcome.HIT:
-                return
+            if not self._running():
+                return False
+            self._graph.run(NODE_REWARD, deadline_s=NODE_SHORT_S)
+            deadline = time.monotonic() + NODE_SHORT_S
+            while True:
+                if not self._running():
+                    return False
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self._log("奖励弹窗关闭未确认（查询未取得结果）", "WARNING")
+                    return False
+                budget = _probe_budget(deadline)
+                if budget <= 0:
+                    self._log("奖励弹窗关闭未确认（查询未取得结果）", "WARNING")
+                    return False
+                outcome = self._graph.probe(NODE_REWARD,
+                                            budget_s=budget)
+                if outcome is ProbeOutcome.MISS:
+                    return True
+                if outcome is ProbeOutcome.HIT:
+                    break  # 还有一页，回到外层再点
+                self._sleep(POLL_S)
+        # 页数上限用完仍能命中：没有确认关闭。
+        self._log("奖励弹窗多页未点完，界面未确认恢复", "WARNING")
+        return False
 
     def _close_dialog(self) -> None:
         """关掉当前弹窗：先按关闭叉，认不出再退回一层。"""
@@ -333,11 +518,11 @@ class ShopBuyer:
         self._sleep(RECONCILE_WAIT_S)
         after = self._scan()
         if after is None or before.cells != after.cells:
-            self._log("[商店] 购买结果未核实（两次扫卡的读数覆盖不可比），继续", "WARNING")
+            self._log("购买结果未核实（两次扫卡的读数覆盖不可比），继续", "WARNING")
             return
         if before.remaining_total is None or after.remaining_total is None:
-            self._log("[商店] 购买结果未核实（剩余量读不全），继续", "WARNING")
+            self._log("购买结果未核实（剩余量读不全），继续", "WARNING")
             return
         if after.remaining_total >= before.remaining_total:
-            self._log(f"[商店] 购买后剩余量没有下降"
+            self._log(f"购买后剩余量没有下降"
                       f"（{before.remaining_total}→{after.remaining_total}）", "WARNING")

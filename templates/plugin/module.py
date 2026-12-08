@@ -17,11 +17,13 @@ from __future__ import annotations
 from maaracing_master.core.base import ActivityContext, ActivityModule
 from maaracing_master.core.logger import logger
 
+from .manifest import ID as _PLUGIN_ID
+
 
 class SampleModule(ActivityModule):
     """把一个游戏活动（导航 → 循环 → 结算）实现为独立模块的最小骨架。"""
 
-    ID = "sample"
+    ID = _PLUGIN_ID
     NAME = "示例模块"
 
     # 阶段清单：GUI 阶段列表与断点下拉的唯一来源；首阶段通常为「归位/进入活动」
@@ -129,7 +131,7 @@ class SampleModule(ActivityModule):
         return {"text": f"循环间隔 {self._loop_interval_s} 秒", "level": "ok"}
 
     # 人工接管期声明（可选）：返回 True 的时段，紧急停止不把按键当急停信号
-    # （录制驾驶等「玩家自己操作」阶段；判据与急停循环见 core/CODE_WIKI.md §5.3.1）
+    # （录制驾驶等「玩家自己操作」阶段；具体启用范围见 core/controller.py 与 core/base.py）
     # def manual_input_active(self) -> bool:
     #     return self._current_stage == "人工驾驶"
 

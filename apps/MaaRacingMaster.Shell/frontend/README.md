@@ -1,9 +1,9 @@
 # Shell 前端（WebView2）
 
-> **本文是什么**：Shell 前端的开发与图标规范——文件构成、图标唯一真源、`file://` 约束、无 CDN 硬约束。
-> **本文不是什么**：不是壳工程与 IPC 契约（见 [../README.md](../README.md)）；不是 GUI 宿主选型的理由（见 [ADR-0004](../../../docs/adr/0004-choice-shell-GUI宿主定案.md)），窗口与标题栏形态的理由见 [../README.md](../README.md)「窗口形态与标题栏」（原 ADR-0005，按 [ADR-0006](../../../docs/adr/0006-meta-adr-决策粒度只收跨模块约束.md) 迁入）。
-> **信源等级**：L2 —— 可作「前端怎么改、图标怎么加」的直接依据；图标数据真源 = [`icons.js`](./icons.js)。
-> **继承**：通用协作与信源规则见 [`AGENTS.md`](../../../AGENTS.md)。
+> **本文是什么**：Shell 前端的开发与图标规范——文件构成、图标唯一真源、`file://` 约束、无 CDN 硬约束、配置面板与日志渲染契约。
+> **本文不是什么**：不是壳工程、宿主选型、窗口形态与 IPC 契约（见 [../README.md](../README.md)）。
+> **真源路由**：图标数据真源 = [`icons.js`](./icons.js)。
+> **继承**：通用协作规则见 [`AGENTS.md`](../../../AGENTS.md)。
 
 MaaRM GUI 的界面层：`index.html`（静态骨架）+ `app.js`（启动装配：标签页、窗口控制）+
 `js/`（通信层与各功能模块；看板中心在 `js/dashboard.js`，关于页更新与公告在
@@ -178,11 +178,10 @@ Chromium 不提供待编译清单，漏登记只影响该弹窗首次打开的�
 
 ## 模块配置面板（插件声明、宿主渲染）
 
-- 面板内容来自 `get_module_config` 的 `_ui`：插件类声明有序分组字段（开关 / 分段 / 下拉 /
-  数字 / 滚轮计数器 / 文本），`config-panel.js` 按类型通用渲染；壳不认识任何模块字段。字段显隐走
-  `visible_if`，组内字段全部隐藏时整组一并隐藏（标题、分隔线与字段跟着走，不单独声明）。
-  契约、字段白名单与状态机（`none/ok/partial/invalid/unsupported_version`）见
-  `core/config_ui_contract.py` 与 ADR-0016。
+- 面板内容来自 `get_module_config` 的 `_ui`：模块用类属性声明 `CONFIG_UI_CONTRACT`（整数版本，扩控件类型时递增）与 `CONFIG_UI`（有序分组字段：开关 / 分段 / 下拉 / 数字 / 滚轮计数器 / 文本），`config-panel.js` 按类型通用渲染；壳不认识任何模块字段。字段键必须在该模块 `DEFAULT_MODULE_CONFIG` 内；字段显隐走 `visible_if`，组内字段全部隐藏时整组一并隐藏（标题、分隔线与字段跟着走，不单独声明）；下拉存值已不在候选集时，通用补显为「无（原选项已失效）」。
+  契约白名单重建、字段合法性裁剪与状态机（`none/ok/partial/invalid/unsupported_version`）由
+  [`core/config_ui_contract.py`](../../../maaracing_master/core/config_ui_contract.py) 唯一承担，经
+  [`core/sidecar.py`](../../../maaracing_master/core/sidecar.py)（`_attach_config_meta`）与 `core/base.py` 钩子（`config_choices` / `config_summary` / `config_status`）下发，前端不再二次解释；回归锁见 [`tests/test_config_ui_contract.py`](../../../tests/test_config_ui_contract.py) 与 [`tests/test_frontend_config_panel.py`](../../../tests/test_frontend_config_panel.py)。
 - **布局归宿主（硬约束）**：插件只声明字段语义（类型、标签、说明、范围），行结构、分组缩进、
   间距、控件尺寸和数字胶囊外观全部由 `style.css` 的 `.cfg-group` / `.cfg-row` 系与
   `config-panel.js` 决定。模块不得带 CSS、内联样式或自带 HTML（契约白名单也不接受）；
@@ -221,9 +220,7 @@ Chromium 不提供待编译清单，漏登记只影响该弹窗首次打开的�
 - 时序：同卡保存串行，保存中再改合并成 pending；列表重建时 `configPanel.reset()` 递增代际，
   旧卡在途回调作废、不写已卸载节点。纯逻辑在 `js/config-panel-state.js`，由
   `tests/js/config_panel_state.test.mjs`（node --test）覆盖。
-- 反馈承载：状态行只放「执行到哪了」与影响本次结果的异常——保存成功静默回落到 `_status`，
-  不闪回执；失败走行内红字停留。模块的 `config_status()` 不得用 `warn` 级报正常状态。
-  判据见 ADR-0022。
+- **写入类操作静默反馈**：界面反馈只承载「阶段进度」与「影响本次结果的异常」。所有写入类操作（配置保存、权限优化、忽略提醒等）成功一律静默——保存成功后状态行回落到模块声明的 `_status`，不得闪「已保存」等成功回执或播报 toast；失败走行内红字停留（落盘失败仅在 sidecar 记 WARNING，界面不假装知道写盘结果）。模块的 `config_status()` 不得用 `warn` 级报正常状态，正常状态归任务卡摘要与控件本身。实现见 [`js/config-panel.js`](../../../apps/MaaRacingMaster.Shell/frontend/js/config-panel.js)（`runSave`）、[`js/settings.js`](../../../apps/MaaRacingMaster.Shell/frontend/js/settings.js) 与 [`js/rpc.js`](../../../apps/MaaRacingMaster.Shell/frontend/js/rpc.js)。
 - 安全：动态文本一律 `textContent`，渲染器不拼 HTML；契约的白名单重建在校验侧完成，前端
   不再二次解释模块内容。
 - 内置步骤（启动 / 关闭游戏）仍由 `js/run.js` 的 `BUILTIN_FIELDS` 渲染，不走插件 schema；
@@ -344,24 +341,69 @@ ClearType 式次像素抗锯齿，文字转灰度渲染；字号越小越明显�
 
 ## 运行日志卡片
 
-主控页右栏由 `js/log.js` 渲染，数据源是 `fetch_logs` 的**结构化事件**（契约见 ADR-0007，
-实现真源 `core/logger.py`）。几条别改坏的不变量：
+主控页右栏由 `js/log.js` 渲染，数据源是 `fetch_logs` 的**结构化事件**（实现真源 [`core/logger.py`](../../../maaracing_master/core/logger.py)，回归锁 [`tests/test_logger_records.py`](../../../tests/test_logger_records.py)、[`tests/test_fetch_logs_contract.py`](../../../tests/test_fetch_logs_contract.py)）。记录为唯一事实源，文件与 GUI 均只是投影；前端严禁从文本内容推导层级或状态。
 
-- **组卡只来自组事件**：`group_start` 建卡（徽章「进行中」脉冲蓝），`group_end` 按
-  `outcome` 落终态徽章（成功/警告/失败/未完成）——**前端不按行数自行推导状态**。
-  结局驱动的自动展开（[ADR-0024](../../../docs/adr/0024-arch-shell-日志面板读侧叙事视图.md)、
-  [ADR-0025](../../../docs/adr/0025-arch-shell-自动展开收窄为真异常.md)）：
-  仅 `failure` 收尾且有正文的卡自动展开；`warning` / `incomplete` / `success` 保持折叠，
-  信号由徽章承载。展开由 outcome 驱动，空身卡不展开（与「可点性=内容存在」同口径）。
-- **散行进「其他日志」容器卡**（承载规则见 [ADR-0017](../../../docs/adr/0017-arch-shell-无组散行收进其他日志容器卡.md)，
-  展开默认值由 [ADR-0022](../../../docs/adr/0022-arch-shell-界面反馈只承载阶段进度与影响结果的异常.md) 修订、
-  叙事视图渲染门槛见 [ADR-0024](../../../docs/adr/0024-arch-shell-日志面板读侧叙事视图.md)）：
+### 生态参照（MaaAssistantArknights 官方客户端）
+
+信息密度按 MAA 官方客户端的日志面板校准（一手源码：`AsstProxy.cs` 的任务开始/完成写入、
+`TaskQueueViewModel.cs` 的日志投递）：
+
+- **任务即卡片**：任务开始开一张卡，完成把「完成任务 + 用时」追加到同一张卡；不是扁平调试流。
+- **成功静默**：连接成功、子步骤开始/完成多数不写；只写状态跃迁、结果和有语义的进度点。
+- **跳过不是失败**：先写原因（如「周计划今日未勾选」），再写「任务跳过」，普通色、不单独开卡。
+- **进度在事件点写**：战斗开始写次数，掉落写累计，进设施写「当前设施」；不按帧刷。
+- **连接诊断每次一组**：连接模拟器、最快截图耗时等短行常显，超过可行动阈值才升级为警告。
+- **失败必显**：任务出错写红色行并附截图；结束给总用时与失败清单。
+
+### 日志层级（L1 / L2 / L3）
+
+- **L1（任务卡）**：`group_start` 建卡，卡头 = 左侧状态位 + 「开始任务：模块名」
+  （`fields.module_name`，旧组回退 `title`）+ 右侧开组时间。`group_end` 时状态位**原地改写**
+  为终态词（完成 / 失败 / 未完成，色随 `outcome`）、时间**原地改写**为「共用时 X」
+  （`duration_ms`）。运行中持续展开；收口时收起，失败保持展开。卡头可点、整卡折叠，机制
+  复用容器卡那套（`.log-section-head` + `--expandable`/`--open`），不另写一套：空卡不给
+  可点承诺，展开走同一套高度过渡与悬浮提示。
+- **L2（阶段块）**：`group_start.fields.parent_group_id` 指向父任务卡时建阶段块，嵌进父卡
+  卡体；头 = 「开始第 N 轮模块名」（`fields.round_no` + `fields.module_name`）+ 开组时间，
+  **不回写终态与用时**；正文是阶段成果汇报（`fields.layer == "report"`，只追加不改写）。
+  L2 本身就是成果：开始句与成果句常显。**块头同时是本阶段细则的折叠开关**（计数胶囊在时间
+  左侧，L2 展开即露出 L3，不另起一行细则标签）。父卡不在场（开组记录被环形缓冲冲出）时按
+  L1 卡渲染以保住终态。
+- **L3（细则）**：组内其余正文（含缺字段历史正文与宿主 `step` 记录）默认折叠，挂到它
+  **之前最近一条汇报**；还没有汇报时落「过程记录」折叠区（L2 挂在块头下、L1 卡内单起一行
+  降级样式；实时建、默认折叠、之后不搬动）。只有错误行自动展开。归属即时完成，没有待归属
+  队列。
+
+**分类判据**：玩家需要知道「做了什么、结果如何、为什么停下」的进 L2——任务内部阶段的
+开始与结束都是 L2 汇报；框架装配、扫卡计数、重扫、识别细节、画面无更新等证据进 L3。
+**纯导航动作（点击、跳转、等待）不写汇报**：点一下就多一条 L2 会把结果淹没。L2 的结果句
+要交代 L3 告警的影响。
+
+**前端边界**：只读 `fields.layer` / `parent_group_id` / `diagnostic`，不按级别、文本或行序
+推导层级与状态（级别只决定行文字色；`report_status` 不再渲染行内徽章）。
+`fields.diagnostic == "capture_stale"` 的散行在「其他日志」内同一会话、同一 `run_id` 下
+连续可见时，由首条承载后续细则；其他可见行、卡片边界或截断结束本段，原始事件仍进复制与导出。
+
+### 文案纪律
+
+- 一句说清发生了什么、结果如何，必要时给数量；不拼接字段，不用「·」或 `key: value`。
+- 正文不带来源前缀——卡头已经说明模块；卡头与正文不互相复述（模块、轮次、终态、用时）。
+- 删掉后读者少知道什么的说明一律删掉；卡头副标题只留区分同名卡片的标识。
+- 汇报只追加不改写；L2 结果句交代影响，技术证据放 L3。
+
+其他不变量：
+
+- **宿主生命周期组不建卡**：`kind=lifecycle` 的组（运行启动/运行收尾）只承载归属，
+  前端不建卡、不打断散行序列，组内行按「其他日志」门槛处理（纯 INFO 静默，
+  WARNING+ 可见，ERROR 展开）。区分只读协议字段 `kind`，不按标题或文本特判，不给它挂状态徽章或承载进度；组事件、组号、文件投影与复制文本中的 `GROUP-START` / `GROUP-END` 仍完整保留。实现见 [`core/controller.py`](../../../maaracing_master/core/controller.py)（`_run_group`）与 [`js/log.js`](../../../apps/MaaRacingMaster.Shell/frontend/js/log.js)（`renderEvents`），回归锁见 [`tests/test_controller_run_groups.py`](../../../tests/test_controller_run_groups.py)。
+- **散行进「其他日志」容器卡**：
   无 `group_id` 的散行不铺成裸文本——相邻的合并进一张容器卡，开出任何组卡（含无头组匿名卡）
-  即断开、后续散行另起一张。容器卡不挂徽章、不按内容推导状态。
-  叙事视图：纯 INFO 容器不落 DOM（设置回显、注册表优化这类家务行只进复制与文件），
-  卡体收到首条 WARNING+ 时整卡连此前缓冲行按原时序插入，含 ERROR 或截断提示才展开；
-  级别色仍由正文行承载，展开回看细节。能归组的行必须在后端归组，容器卡不是漏归组的兜底。
-  一个位置一种承载：卡头看词（徽章），正文看色；无关键词着色、无彩点、无色条。
+  即断开、后续散行另起一张。**容器卡绝不挂 `outcome` 徽章、绝不按最坏级别或内容推导状态**（仅按相邻性切段）。
+  读侧叙事视图规则：
+  1. **容器卡渲染门槛与 `failure`/ERROR 自动展开**：纯 INFO 容器不落 DOM（设置回显、注册表优化、静音边界等家务行只进复制与文件），容器卡含 ≥1 条 WARNING/ERROR 行才落 DOM 并把此前缓冲行按原时序插入；**仅含 ERROR 行或截断提示时展开**（WARNING-only 容器卡渲染后保持折叠，卡头计数为唯一在场信号）。组卡仅 `group_end` 的 `outcome == "failure"` 且有正文时自动展开（`warning` / `incomplete` 由卡头徽章承载信号、保持折叠；空身卡不展开）；截断提示无条件可见。
+  2. **读侧叙事不裁剪数据源、禁前端特判放行 INFO**：组卡正文不做行级裁剪；数据通道、文件日志与复制保持全量 INFO+（隐藏行只是不渲染，不得在数据通道裁掉事件）。前端**禁止按行文本特判放行个别 INFO**（「用户相关 INFO」放行只能走生产侧显示类别标记协议）。能归组的行必须在生产者侧归组，容器卡不是漏归组的兜底。
+  3. **一个位置一种承载**：卡头看词（徽章），正文看色（级别色由正文行承载，展开回看细节）；无关键词着色、无彩点、无色条。
+  实现见 [`js/log.js`](../../../apps/MaaRacingMaster.Shell/frontend/js/log.js)（`_bareSection` / `_bareDrop` / `appendLogs` / `renderEvents`），回归锁见 [`tests/test_log_attribution.py`](../../../tests/test_log_attribution.py)、[`tests/test_controller_run_groups.py`](../../../tests/test_controller_run_groups.py)、[`tests/test_frontend_remote_render.py`](../../../tests/test_frontend_remote_render.py)。
 - **可点性与内容一致**：首条正文落进卡体时 `addRow` 才挂 `.log-section--expandable`
   （指针光标 + 悬停底色 + 「N 条」计数胶囊）；空卡不给可点承诺，也不显示展开箭头。
   建卡即 `bindSectionToggle`（正在写入的卡也要点得开）。
@@ -378,7 +420,7 @@ ClearType 式次像素抗锯齿，文字转灰度渲染；字号越小越明显�
   `tests/test_frontend_remote_render.py`）。**复制文本由 `_records` 记录拼装**
   （`#seq ts LEVEL [g=id] msg`，fields 逐行 `key: value`，组开合标 GROUP-START/END），
   与文件日志的 `::group::` 标记和环形序号可对照；旧 sidecar 回退 `dataset.raw`。
-  复制不受叙事视图渲染门槛影响：被隐藏的家务行照常进复制事实源（ADR-0024）。
+  复制不受叙事视图渲染门槛影响：被隐藏的家务行照常进复制事实源。
 - 浏览器侧验证（无 WebView2 桥）：定义 `window.chrome.webview` 桩（`postMessage` 收
   `{type:'call',callId,method}`、异步派发 `{type:'response',callId,ok,data}`）+ 脚本化
   `fetch_logs` 批次，即可用真 `rpc.js`/`log.js` 渲染审计（探针手法同 `冒烟验证` 节）。

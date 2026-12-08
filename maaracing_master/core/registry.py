@@ -13,6 +13,9 @@
 - manifest 契约：ID（唯一标识）+ MODULE_CLASS（定位模块类）；
   NAME / STAGE_ORDER / REQUIRES / REQUIRES_GAMEPAD_EXCLUSIVE / REQUIRED_ASSETS /
   HAS_DASHBOARD / DASHBOARD_CONTRACT 从模块类读取（单一来源）；
+- 身份与配置面在注册期裁决：类属性 `ID` 与 `manifest.ID` 不一致时以 manifest 为准
+  （只记 WARNING，运行身份不分裂）；声明了非空 `DEFAULT_MODULE_CONFIG` 却没有
+  `set_module_config` 的插件**拒绝注册**——面板能改、值进不去是静默失效，不允许；
 - 可选的活动有效期：manifest 里的 VALID_FROM / VALID_UNTIL（ISO 8601，两端均含，
   未声明 = 永久有效）。过期模块照常注册（GUI 仍需列出并置灰），只是不再自动选中，
   显式选择必须带 force；
@@ -111,6 +114,13 @@ def _plugin_entries(root: Path) -> list[Path]:
     return [e for e in sorted(root.iterdir()) if e.is_dir() and (e / "manifest.py").exists()]
 
 
+def _builtin_step_ids() -> frozenset[str]:
+    """内置步骤的任务 ID（按需导入：离线工具导入注册表时不拉入宿主运行依赖）。"""
+    from maaracing_master.core.builtin_steps import BUILTIN_STEPS
+
+    return frozenset(BUILTIN_STEPS)
+
+
 def _ensure_user_plugin_pkg(entry: Path) -> str:
     """把用户插件目录包装成可导入的包（<合成包>.<目录名>），返回包名。
 
@@ -149,19 +159,44 @@ def _register_entry(entry: Path, pkg: str, root_label: str) -> None:
         cls_ref = getattr(manifest, "MODULE_CLASS", None)
         if not mod_id or not cls_ref:
             return
-        if mod_id in MODULE_REGISTRY:
+        existing = _PLUGIN_DIRS.get(mod_id)
+        if existing is not None:
             # 同 ID 以先扫到的为准：内置根在前，随包版本与产品契约绑定；
-            # 用户根的副本视为过时残留，跳过并提示
-            if root_label == "用户根":
-                logger.log(
-                    f"[registry] 用户插件 {entry.name} 与内置插件同 ID（{mod_id}），以内置版本为准，跳过",
-                    "WARNING")
+            # 用户根的副本视为过时残留，跳过并说明冲突来源。
+            if existing.is_relative_to(_PLUGINS_ROOT):
+                where = "内置插件"
+            else:
+                where = f"已注册的用户插件 {existing.name}"
+            logger.log(
+                f"[registry] 插件 {entry.name} 与{where}同 ID（{mod_id}），"
+                "以先注册者为准，跳过", "WARNING")
+            return
+        if mod_id in _builtin_step_ids():
+            # 内置步骤与插件共用任务列表、配置槽与队列执行路径；同 ID 会让
+            # 配置归一和直接创建落到错误实现。注册阶段就拒绝，后置过滤不够。
+            logger.log(f"[registry] 插件 {entry.name} 与内置步骤同 ID（{mod_id}），"
+                       "跳过", "WARNING")
             return
         path, _, attr = cls_ref.rpartition(".")
         mod = importlib.import_module(f"{pkg}.{path}" if path else pkg)
         cls = getattr(mod, attr)
         if not (isinstance(cls, type) and issubclass(cls, ActivityModule)):
             logger.log(f"[registry] 插件 {entry.name}: {cls_ref} 非 ActivityModule 子类，跳过", "WARNING")
+            return
+        cls_id = getattr(cls, "ID", None)
+        if cls_id is not None and cls_id != mod_id:
+            # 历史插件可以把类 ID 作为可读值保留；宿主运行身份统一取 manifest.ID。
+            logger.log(f"[registry] 插件 {entry.name}: 类 ID {cls_id!r} 与 "
+                       f"manifest.ID {mod_id!r} 不一致，运行身份以 manifest.ID 为准",
+                       "WARNING")
+        # 声明了配置面却没有注入入口：面板能改、值永远进不去，玩家侧只表现为
+        # 「我明明设了怎么没用」。注册期就拒绝，让它在接入测试里红，而不是等
+        # 玩家改完设置才发现。判据只认「声明了非空配置面」，无配置面的模块不受影响。
+        declared = getattr(cls, "DEFAULT_MODULE_CONFIG", None)
+        if declared and not callable(getattr(cls, "set_module_config", None)):
+            logger.log(
+                f"[registry] 插件 {entry.name}: 声明了配置面 {sorted(declared)} 但未实现 "
+                "set_module_config，拒绝注册（配置无法注入）", "WARNING")
             return
         MODULE_REGISTRY[mod_id] = cls
         _PLUGIN_DIRS[mod_id] = entry
@@ -291,12 +326,26 @@ def check_required_assets(module_id: str) -> list[str]:
     """检查插件 REQUIRED_ASSETS 声明的资源是否齐全，返回缺失项的完整路径列表。
 
     双根下按注册的物理目录定位（内置插件在内置根、用户插件在用户根），缺失项报绝对路径。
+    声明必须是插件目录内的相对路径：绝对路径与 ``..`` 越界按缺失处理，防止整目录
+    移植后仍悄悄读别的目录。
     """
     plugin_dir = get_plugin_dir(module_id)
+    root = plugin_dir.resolve()
     missing: list[str] = []
     for rel in get_module_info(module_id)["required_assets"]:
-        if not (plugin_dir / rel).is_file():
-            missing.append(str(plugin_dir / rel))
+        declared = Path(rel)
+        if declared.is_absolute():
+            # 绝对路径即使当前落在插件根内，搬目录后也会失效；声明必须是相对路径。
+            missing.append(str(declared))
+            continue
+        path = plugin_dir / declared
+        try:
+            resolved = path.resolve()
+        except OSError:
+            missing.append(str(path))
+            continue
+        if not resolved.is_relative_to(root) or not resolved.is_file():
+            missing.append(str(path))
     return missing
 
 

@@ -130,6 +130,16 @@ def test_team_invite_popup_is_never_advanced():
     assert _pick([_block("稍后进入房间", (0.46, 0.60, 0.55, 0.63))]) is None
 
 
+def test_race_entry_cta_is_never_advanced():
+    """极速入口事故：左列 tab 被顶出时，兜底推进器不得把主 CTA 当成「进入」族点掉。
+
+    对照保留普通「点击屏幕继续」，锁黑名单只拦主 CTA，没有误伤整个推进词族。
+    """
+    assert _pick([_block("进入拉力赛", (0.45, 0.82, 0.62, 0.90))]) is None
+    hit = _pick([_block("点击屏幕继续", (0.35, 0.60, 0.65, 0.68))])
+    assert hit is not None and hit[0].text == "点击屏幕继续"
+
+
 def test_blocklist_covers_high_risk_button_texts():
     """词表覆盖回归：高风险按钮文案来自游戏本地化表，不许靠人记着补词。
 

@@ -1,11 +1,6 @@
 # 活动插件样板（Plugin Template）
 
-> **本文是什么**：活动插件样板的构成与契约——目录结构、改名步骤、能力接口用法。
-> **本文不是什么**：不是插件平台架构（见 [docs/CODE_WIKI.md](../../docs/CODE_WIKI.md) 与 [core/CODE_WIKI.md](../../maaracing_master/core/CODE_WIKI.md)）；不是 MaaFW 协议口径（见 [docs/MAAFW_GUIDE.md](../../docs/MAAFW_GUIDE.md)）。
-> **信源等级**：L2 —— 可作「新插件怎么起」的直接依据；样板代码本身即真源（`templates/plugin/`）。
-> **继承**：通用协作与信源规则见 [`AGENTS.md`](../../AGENTS.md)。
-
-开发新活动插件的起点：本目录是一份**最小完整、可运行骨架**，演示平台对插件的全套契约。
+> 开发新活动插件的起点：本目录是一份**最小完整、可运行骨架**，演示平台对插件的全套契约。协作规则见 [`AGENTS.md`](../../AGENTS.md)，MaaFW 协议口径见 [`docs/MAAFW_GUIDE.md`](../../docs/MAAFW_GUIDE.md)。
 
 > **为什么放在 `templates/` 而不是 `maaracing_master/plugins/`**：
 > [core/registry.py](../../maaracing_master/core/registry.py) 只扫描 `maaracing_master/plugins/*/manifest.py`。
@@ -19,6 +14,7 @@ templates/plugin/
 ├── manifest.py          # 清单：ID + MODULE_CLASS（registry 发现入口）+ 可选声明
 ├── __init__.py          # PLUGIN_DIR / RES_DIR 常量（资源自引用）
 ├── module.py            # SampleModule：ActivityModule 最小完整实现 + 声明面示范
+├── tests/               # 可选：插件域回归（放进插件根后默认收集，随目录走）
 └── resources/           # 插件专属资源（自包含，随插件分发）
     ├── image/           # 模板图（导航/阶段判定用）
     └── pipeline/        # 导航图真源：MAA Pipeline 节点 JSON（v4，编辑器与引擎同读一份）
@@ -27,9 +23,11 @@ templates/plugin/
 ## 启用步骤（复制即装）
 
 1. **复制**：把 `templates/plugin/` 整个目录复制为 `maaracing_master/plugins/<你的插件id>/`。
-2. **改 `manifest.py`**：`ID = "<你的插件id>"`（与目录名一致，全局唯一）。
+2. **改 `manifest.py`**：`ID = "<你的插件id>"`（全局唯一；节点前缀、配置槽与用户数据目录都取它）。
+   目录名只负责定位文件：外置到用户根后可以改名，ID 不变，已保存的配置与数据仍能对上。
 3. **改 `module.py`**：类名 `SampleModule` → `<你的模块类名>`，同步 `manifest.py` 的
    `MODULE_CLASS = "module.<你的模块类名>"`；填写 `NAME` / `STAGE_ORDER` / `REQUIRES` / `REQUIRED_ASSETS`。
+   类里的 `ID` 已从 `manifest.py` 引入，不再手写第二份。
 4. **重启 GUI**：模块下拉自动出现新模块（registry 启动时扫描，无需注册代码）。
 
 > 模板自带的示范随复制生效：配置面板（循环间隔）、任务卡摘要、封面与调试存盘档位在
@@ -41,6 +39,21 @@ templates/plugin/
 > 外置到用户根的插件会被装进另一个合成包名，绝对包名 `maaracing_master.plugins.<id>`
 > 会把资源指回内置目录；内置副本不在时导入直接失败、插件被跳过。
 > `tests/test_plugin_registry_dualroot.py` 对运行时文件做机检。
+
+## 复制后还要动哪些中央登记
+
+样板复制进去就能出现在模块列表。但有几类事实按设计由中央门禁审批，插件自己声明不算数——
+复制后按这张清单过一遍，不要等门禁报错才知道：
+
+| 中央位置 | 什么时候要动 | 为什么不能放进插件目录 |
+|---|---|---|
+| `tests/log_sites.py` | 使用 INFO 及以上的直接日志调用时逐条登记；推荐改用 `_tlog` 包装（有组走组，无组回退只登记包装器本身） | 日志站点是**使用点**审批：同一条文案换个函数出现也要重新说明用途，防止日志泛滥和归属丢失 |
+| `tools/pipeline/truth.py` 的 `TEMPLATE_SITES` | 每张模板图在哪个节点、作什么用途（`reco` / `module`） | 素材准入需要人审：由插件自证会跳过「这个用途该不该用图」的判断 |
+| `tools/pipeline/truth.py` 的 `TEMPLATE_FILE_KINDS` | 新增模板图时登记它是无字图形、结构锚点还是带字控件 | 同上；带字控件会计入台账并推动改用 OCR |
+| `tools/pipeline/truth.py` 的 `TEXT_BTN_DEBT` | 确需保留带字模板时登记理由 | 台账只许删不许加，新增要说明为什么文字判据不够 |
+
+不需要动中央的位置：节点图、插件测试、资源文件、封面、成就目录、配置面板。它们随插件目录走，
+`truth.py` 自动扫描插件真源；发布打包也按目录整包复制，不用加清单。
 
 ## 安装别人分享的插件（Windows 发行版）
 
@@ -56,10 +69,13 @@ templates/plugin/
 
 | 文件 | 职责 |
 |------|------|
-| `manifest.py` | 清单：`ID`（唯一标识，GUI 下拉/配置持久化用它）+ `MODULE_CLASS`（`文件名.类名`）；可选有效期 / 成就目录指针 / 资产安装器声明见文件内注释 |
+| `manifest.py` | 清单：`ID`（持久身份，节点前缀 / GUI 下拉 / 配置与数据槽都用它）+ `MODULE_CLASS`（`文件名.类名`）；可选有效期 / 成就目录指针 / 资产安装器声明见文件内注释 |
 | `__init__.py` | `PLUGIN_DIR` / `RES_DIR` 路径常量；插件内所有资源路径从这里派生 |
-| `module.py` | 模块实现：生命周期（`start`/`stop`/`cleanup`）、阶段状态机、声明面（配置面板/封面/看板/性能）与能力取用示范 |
+| `module.py` | 模块实现：生命周期（`start`/`stop`/`cleanup`）、阶段状态机、声明面（配置面板/封面/看板/性能）与能力取用示范；`ID` 从 `manifest.py` 引入 |
+| `tests/` | 可选：插件域回归与夹具；放进插件根后默认 pytest 收集，用例随目录整体迁移 |
 | `resources/` | 插件专属资源；`REQUIRED_ASSETS` 声明的路径相对插件根目录 |
+
+改动起点按目的分三条（细节写在各自真源，不在本文件复制）：改页面识别与连线从 `resources/pipeline/` 的节点 JSON 起；改购买、收菜这类业务判据先读本插件 `RULES.md`；改与宿主的交互面（配置注入、日志组、调试作用域）先读 `maaracing_master/core/base.py` 与本仓 [`docs/MAAFW_GUIDE.md`](../../docs/MAAFW_GUIDE.md)。
 
 ## 模块类契约速查（来自 `core/base.py`）
 
@@ -100,9 +116,7 @@ templates/plugin/
 | `PERF_CONTRACT` / `PERF_ROWS` / `THREAD_LABELS` | 性能面板声明行 + 线程中文别名；运行期在 `read_perf_snapshot()` 只给值，判级归 core（缺失即缺失，显示「—」不冒充 0） |
 | `DASHBOARD_CONTRACT` / `read_dashboard()` | 数据看板：版本化 block 载荷（stats/list/text/path/action/empty）；classmethod，不得依赖模块实例 |
 
-配置面板契约与字段白名单见 `core/config_ui_contract.py`（决策背景见
-[ADR-0016](../../docs/adr/0016-contract-core-模块配置面板由插件声明宿主渲染.md)）；
-性能契约见 `core/perf_contract.py`（判级权二分）；看板契约见 `core/dashboard_contract.py`。
+配置面板契约与字段白名单见 [`core/config_ui_contract.py`](../../maaracing_master/core/config_ui_contract.py)（宿主通用渲染、插件不带 HTML/JS）；性能契约见 `core/perf_contract.py`（判级权二分）；看板契约见 `core/dashboard_contract.py`。
 
 **主循环铁律**：每帧检查 `ctx.lifecycle.running`；睡眠一律 `ctx.lifecycle.sleep()`，
 禁止 `time.sleep`（无法响应停止）；单帧异常自行兜底，不要让一帧失败杀死整个模块。

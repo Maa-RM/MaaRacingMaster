@@ -24,6 +24,8 @@
 - 进程"尚无音频会话"时（未发声）枚举匹配不到 → 返回 0/空，调用方记 WARNING。
 - COM 调用必须在已 CoInitialize 的线程内完成，本模块每次调用函数内
   CoInitializeEx/CoUninitialize 配对（sidecar 的 worker 线程也可安全调用）。
+- 测试边界：WASAPI 的 COM 会话枚举依赖真实音频会话与游戏进程，不做自动化测试锁；
+  单测只锁控制器侧（controller._start_run_mute / _restore_run_mute）的重试与原音量记录/恢复。
 """
 from __future__ import annotations
 

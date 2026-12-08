@@ -3,8 +3,8 @@
 > 从零跑通 MaaRacingMaster 的**分步验收清单**：每步给你「怎么验、成功是什么样、失败怎么查」。
 > 适合新环境部署、跨机器迁移、或运行异常时定位「是环境问题还是功能 bug」。
 >
-> **信源等级**：L3 —— 可作「环境与启动怎么验」的操作依据；判定标准以实际命令输出与测试为准（本文不复制其取值）。
-> **继承**：通用协作与信源规则见 [`AGENTS.md`](../AGENTS.md)。
+> **判定标准**：以实际命令输出与测试为准（本文不复制其取值）。
+> **继承**：通用协作规则见 [`AGENTS.md`](../AGENTS.md)。
 
 所有命令默认在**仓库根目录**（含 `README.md` 的那一层）执行。本文与 [README 从源码运行](../README.md#从源码运行) 配套。
 
@@ -161,7 +161,7 @@ echo {"id":1,"method":"get_initial_state","params":{}}
 | 日志出现「窗口连接失败」 | 游戏未开 / 未前台 / 游戏窗口标题不符 → 确认游戏已到主界面 |
 | 日志频繁「前台校验失败」 | 游戏窗口不在前台（安全策略不抢前台）→ 把游戏切到前台 |
 | OCR 心跳正常、阶段正常流转 | 截图 + 识别链路健康 |
-| 模块中途静默退出 | 参考 [无限驾驶文档 CODE_WIKI](../maaracing_master/plugins/infinite_drive/CODE_WIKI.md) 的坑点与调试 |
+| 模块中途静默退出 | 参考 [`maaracing_master/plugins/infinite_drive/`](../maaracing_master/plugins/infinite_drive/) 源码与 [`RULES.md`](../maaracing_master/plugins/infinite_drive/RULES.md) |
 
 > 单帧异常已被主循环兜底（忽略并继续），只有连续多帧系统性问题才会终止——若持续异常，请收集 `Debug` 存盘截图 + 日志后提 Issue。
 

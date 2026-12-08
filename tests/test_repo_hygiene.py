@@ -29,8 +29,8 @@ _GOOD_PLAN = (
     "# 演示方案\n\n"
     "> **状态**：active\n"
     "> **更新**：2026-10-28\n"
-    "> **归属去向**：docs/adr/ADR-9999\n"
-    "> **退役条件**：实现合入且 ADR 落地后转移\n"
+    "> **归属去向**：docs/MAAFW_GUIDE.md 或对应模块 docstring\n"
+    "> **退役条件**：实现合入且结论迁回后转移\n"
     "> **落地锚**：PR #28 / master 提交 2e67af5\n\n"
     "## 行为契约\n"
 )
@@ -142,17 +142,16 @@ def test_dead_reference_flagged(tmp_path):
 
 
 # ---- R3 扩面：相对拼写与代码面 ------------------------------------------------
-# 立规实例：ADR-0005 三处 `../plan/…` 指向已清空的工作台文件，只认字面 `docs/plan/`
-# 的检查器一直是绿的；归档插件代码里的 plan 引用同理从不被计过。
+# 立规实例：三处 `../plan/…` 指向已清空的工作台文件，只认字面 `docs/plan/` 的检查器一直是绿的。
 
 def test_plan_reference_relative_spelling_flagged(tmp_path):
     _mk(tmp_path)
-    d = tmp_path / "docs" / "adr"
+    d = tmp_path / "docs" / "guides"
     d.mkdir(parents=True)
-    (d / "0001-choice-x.md").write_text("定案过程见 [方案](../plan/gone-note.md)。\n",
-                                        encoding="utf-8")
+    (d / "note.md").write_text("定案过程见 [方案](../plan/gone-note.md)。\n",
+                              encoding="utf-8")
     viol, _ = chk.Checker(tmp_path).scan()
-    assert any(v.startswith("R3|docs/adr/0001-choice-x.md|") for v in viol)
+    assert any(v.startswith("R3|docs/guides/note.md|") for v in viol)
 
 
 def test_plan_reference_in_code_flagged(tmp_path):
@@ -176,9 +175,9 @@ def _doc(tmp: Path, rel: str, body: str) -> Path:
 def test_dead_markdown_link_flagged(tmp_path):
     _mk(tmp_path)
     (tmp_path / "tests").mkdir()
-    _doc(tmp_path, "docs/CODE_WIKI.md", "回归锁见 [tests](../tests/test_gone.py)。\n")
+    _doc(tmp_path, "docs/MAAFW_GUIDE.md", "回归锁见 [tests](../tests/test_gone.py)。\n")
     viol, _ = chk.Checker(tmp_path).scan()
-    assert "R8|docs/CODE_WIKI.md|../tests/test_gone.py" in viol
+    assert "R8|docs/MAAFW_GUIDE.md|../tests/test_gone.py" in viol
 
 
 def test_dead_backtick_path_flagged(tmp_path):
@@ -202,13 +201,13 @@ def test_dead_asset_type_link_flagged(tmp_path):
 def test_relative_link_missing_one_level_flagged(tmp_path):
     """少写一级：换个基准就凑得开，所以显式相对写法只按本文档目录解析。"""
     _mk(tmp_path)
-    real = tmp_path / "maaracing_master" / "plugins" / "speedrush"
+    real = tmp_path / "maaracing_master" / "plugins" / "demo"
     real.mkdir(parents=True)
-    (real / "CODE_WIKI.md").write_text("# 现状\n", encoding="utf-8")
-    _doc(tmp_path, "docs/adr/0009-criteria-x.md",
-         "现状见 [CODE_WIKI](../maaracing_master/plugins/speedrush/CODE_WIKI.md)。\n")
+    (real / "RULES.md").write_text("# 规则\n", encoding="utf-8")
+    _doc(tmp_path, "docs/guides/x.md",
+         "规则见 [RULES](../maaracing_master/plugins/demo/RULES.md)。\n")
     viol, _ = chk.Checker(tmp_path).scan()
-    assert "R8|docs/adr/0009-criteria-x.md|../maaracing_master/plugins/speedrush/CODE_WIKI.md" in viol
+    assert "R8|docs/guides/x.md|../maaracing_master/plugins/demo/RULES.md" in viol
 
 
 def test_live_and_styled_paths_clean(tmp_path):
@@ -219,7 +218,7 @@ def test_live_and_styled_paths_clean(tmp_path):
     (tmp_path / "tests" / "real.py").write_text("X = 1\n", encoding="utf-8")
     (tmp_path / "maaracing_master" / "core").mkdir(parents=True)
     (tmp_path / "maaracing_master" / "core" / "wgcap.py").write_text("X = 2\n", encoding="utf-8")
-    _doc(tmp_path, "docs/CODE_WIKI.md",
+    _doc(tmp_path, "docs/MAAFW_GUIDE.md",
          "现存 `tests/real.py`；包根相对 `core/wgcap.py`；官方文档 `docs/zh_cn/3.1-协议.md`；"
          "运行期 `framework/config/maa_option.json` 与 `%APPDATA%/MaaRacingMaster/`；"
          "通配 `plugins/*/module.py`；占位符 `plugins/<id>/resources/policy/x.json`；"
@@ -230,15 +229,24 @@ def test_live_and_styled_paths_clean(tmp_path):
 
 # ---- R9 本机不入库面：盘上存在也不合法 ----------------------------------------
 
+def test_archived_plugin_doc_exempt_from_r8(tmp_path):
+    """归档区 `_archive/` 下的历史文档是冻结史料，不参与 R2/R3/R8 现役引用校验。"""
+    _mk(tmp_path)
+    _doc(tmp_path, "maaracing_master/plugins/_archive/old/RETIRED.md",
+         "旧链接 [gone](../../../../docs/CODE_WIKI.md)。\n")
+    viol, _ = chk.Checker(tmp_path).scan()
+    assert not [v for v in viol if "/_archive/" in v], viol
+
+
 def test_local_only_dir_reference_flagged(tmp_path):
     """`archive/` 在盘上凑巧存在，存在性检查会放行——这一类要靠字面禁令兜住。"""
     _mk(tmp_path)
     (tmp_path / "archive" / "racing").mkdir(parents=True)
     (tmp_path / "archive" / "racing" / "loop.py").write_text("X = 1\n", encoding="utf-8")
-    _doc(tmp_path, "maaracing_master/plugins/speedrush/CODE_WIKI.md",
+    _doc(tmp_path, "maaracing_master/plugins/speedrush/RULES.md",
          "旧实现在 `archive/racing/loop.py` 里。\n")
     viol, _ = chk.Checker(tmp_path).scan()
-    assert "R9|maaracing_master/plugins/speedrush/CODE_WIKI.md|archive/racing/loop.py" in viol
+    assert "R9|maaracing_master/plugins/speedrush/RULES.md|archive/racing/loop.py" in viol
 
 
 def test_local_only_dir_flagged_when_absent_from_disk(tmp_path):
@@ -246,16 +254,16 @@ def test_local_only_dir_flagged_when_absent_from_disk(tmp_path):
     否则这条只在开发机红、CI 整条空转——已提交的 build/ 类回归恰恰要靠 CI 拦。"""
     _mk(tmp_path)
     (tmp_path / ".gitignore").write_text("build/\n", encoding="utf-8")
-    _doc(tmp_path, "docs/CODE_WIKI.md", "本轮实测数据源：`build/release/report.md`。\n")
+    _doc(tmp_path, "docs/MAAFW_GUIDE.md", "本轮实测数据源：`build/release/report.md`。\n")
     viol, _ = chk.Checker(tmp_path).scan()
-    assert "R9|docs/CODE_WIKI.md|build/release/report.md" in viol
+    assert "R9|docs/MAAFW_GUIDE.md|build/release/report.md" in viol
 
 
 def test_runtime_data_dir_reference_clean(tmp_path):
     """用户数据目录那几类与本机不入库目录同名时说的是运行期落点，不该被 R9 误伤。"""
     _mk(tmp_path)
     (tmp_path / ".gitignore").write_text("logs/\ndata/\n", encoding="utf-8")
-    _doc(tmp_path, "docs/CODE_WIKI.md", "会话记录在 `logs/<会话>/x.jsonl`，宏在 `data/y.json`。\n")
+    _doc(tmp_path, "docs/MAAFW_GUIDE.md", "会话记录在 `logs/<会话>/x.jsonl`，宏在 `data/y.json`。\n")
     viol, _ = chk.Checker(tmp_path).scan()
     assert not [v for v in viol if v.startswith("R9|")], viol
 
@@ -307,10 +315,10 @@ def test_scaffold_retired_generation_flagged(tmp_path):
     assert any(v.startswith("R10|templates/plugin/README.md|_assets.json") for v in viol)
 
 
-def test_retired_word_in_adr_history_clean(tmp_path):
-    """ADR 背景章提退役世代是合法的历史叙述，不在 R10 面内。"""
+def test_retired_word_in_non_scaffold_doc_clean(tmp_path):
+    """非插件脚手架文档提退役世代（历史叙述）不在 R10 面内。"""
     _mk(tmp_path)
-    _doc(tmp_path, "docs/adr/0002-arch-global-x.md", "## 背景\n\nv3 有 `*_assets.json` 与 `global_assets`。\n")
+    _doc(tmp_path, "docs/RELEASE.md", "## 背景\n\nv3 有 `*_assets.json` 与 `global_assets`。\n")
     viol, _ = chk.Checker(tmp_path).scan()
     assert not [v for v in viol if v.startswith("R10|")], viol
 
@@ -352,10 +360,10 @@ def test_undeclared_area_dir_still_dead(tmp_path):
 def test_plan_reference_flagged(tmp_path):
     _mk(tmp_path)
     (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "CODE_WIKI.md").write_text(
+    (tmp_path / "docs" / "MAAFW_GUIDE.md").write_text(
         "方案详见 docs/plan/some-workbench-note.md。\n", encoding="utf-8")
     viol, _ = chk.Checker(tmp_path).scan()
-    assert any(v.startswith("R3|docs/CODE_WIKI.md|") for v in viol)
+    assert any(v.startswith("R3|docs/MAAFW_GUIDE.md|") for v in viol)
 
 
 def test_plan_head_ok_passes(tmp_path):
@@ -368,7 +376,7 @@ def test_plan_head_ok_passes(tmp_path):
 
 def test_plan_missing_status_flagged(tmp_path):
     _mk(tmp_path)
-    _plan(tmp_path, "# 演示\n\n> **归属去向**：docs/adr/ADR-9999\n> **退役条件**：y\n")
+    _plan(tmp_path, "# 演示\n\n> **归属去向**：docs/MAAFW_GUIDE.md\n> **退役条件**：y\n")
     viol, _ = chk.Checker(tmp_path).scan()
     assert "R6|docs/plan/demo-plan.md|缺状态行（> **状态**：active）" in viol
 
@@ -508,107 +516,6 @@ def test_privacy_canonical_system_path_clean(tmp_path):
     assert not [v for v in viol if v.startswith("R7|")]
 
 
-# ---- R11 契约文档正文腐化（成对：腐化指纹红 / 合法书写不红 / 棘轮）--------------
-
-def _wiki(tmp: Path, body: str, rel: str = "docs/CODE_WIKI.md") -> Path:
-    return _doc(tmp, rel, body)
-
-
-def test_r11_date_flagged(tmp_path):
-    _mk(tmp_path)
-    _wiki(tmp_path, "# 现状\n\n模型预加载（2026-10-23）落地。\n")
-    viol, _ = chk.Checker(tmp_path).scan()
-    assert "R11|docs/CODE_WIKI.md|日期|2026-10-23" in viol
-
-
-def test_r11_session_stamp_flagged(tmp_path):
-    _mk(tmp_path)
-    _wiki(tmp_path, "# 现状\n\n取证见 20261006_141159 局。\n")
-    viol, _ = chk.Checker(tmp_path).scan()
-    assert "R11|docs/CODE_WIKI.md|会话戳|20261006_141159" in viol
-
-
-def test_r11_round_number_flagged(tmp_path):
-    _mk(tmp_path)
-    _wiki(tmp_path, "# 现状\n\n第八轮取证换装定案。\n")
-    viol, _ = chk.Checker(tmp_path).scan()
-    assert "R11|docs/CODE_WIKI.md|轮次|第八轮" in viol
-
-
-def test_r11_phase_code_flagged(tmp_path):
-    _mk(tmp_path)
-    _wiki(tmp_path, "# 现状\n\n阶段 B 第二块契约落地。\n")
-    viol, _ = chk.Checker(tmp_path).scan()
-    assert "R11|docs/CODE_WIKI.md|阶段代号|阶段 B" in viol
-
-
-def test_r11_step_number_flagged(tmp_path):
-    _mk(tmp_path)
-    _wiki(tmp_path, "# 现状\n\nstep 5 离线链路一起接。\n")
-    viol, _ = chk.Checker(tmp_path).scan()
-    assert "R11|docs/CODE_WIKI.md|step编号|step 5" in viol
-
-
-def test_r11_migration_phase_flagged(tmp_path):
-    _mk(tmp_path)
-    _wiki(tmp_path, "# 现状\n\nP4a 整删批后清干净。\n")
-    viol, _ = chk.Checker(tmp_path).scan()
-    assert "R11|docs/CODE_WIKI.md|迁移期号|P4a" in viol
-
-
-def test_r11_count_snapshot_flagged(tmp_path):
-    _mk(tmp_path)
-    _wiki(tmp_path, "# 现状\n\n全仓 21 passed，21 节点零差异。\n")
-    viol, _ = chk.Checker(tmp_path).scan()
-    assert "R11|docs/CODE_WIKI.md|计数快照|21 passed" in viol
-    assert "R11|docs/CODE_WIKI.md|计数快照|21 节点" in viol
-
-
-def test_r11_commit_pointer_and_threshold_clean(tmp_path):
-    _mk(tmp_path)
-    _wiki(tmp_path, "# 现状\n\n证据见 commit `bc76ac9`，阈值 conf=0.35、帧预算 33ms。\n")
-    viol, _ = chk.Checker(tmp_path).scan()
-    assert not [v for v in viol if v.startswith("R11|")]
-
-
-def test_r11_percentile_and_game_stage_clean(tmp_path):
-    _mk(tmp_path)
-    _wiki(tmp_path, "# 现状\n\nP50/P95 见 perf；驾驶阶段 1 与阶段 2 各跑一段。\n")
-    viol, _ = chk.Checker(tmp_path).scan()
-    assert not [v for v in viol if v.startswith("R11|")]
-
-
-def test_r11_archive_wiki_exempt(tmp_path):
-    _mk(tmp_path)
-    _wiki(tmp_path, "# 历史\n\n归档（2026-10-23）。\n",
-          rel="maaracing_master/plugins/_archive/treasure/CODE_WIKI.md")
-    viol, _ = chk.Checker(tmp_path).scan()
-    assert not [v for v in viol if v.startswith("R11|")]
-
-
-def test_r11_non_wiki_doc_exempt(tmp_path):
-    _mk(tmp_path)
-    _doc(tmp_path, "docs/adr/0001-x.md", "# 决策\n\n日期：2026-10-23。\n")
-    _doc(tmp_path, "docs/update_log.md", "## v1\n\n2026-10-23 发布。\n")
-    viol, _ = chk.Checker(tmp_path).scan()
-    assert not [v for v in viol if v.startswith("R11|")]
-
-
-def test_r11_new_hit_fails_ci(tmp_path):
-    _mk(tmp_path)
-    _wiki(tmp_path, "# 现状\n\n（2026-10-23）落地。\n")
-    assert chk.main([], root=tmp_path) == 1
-
-
-def test_r11_baselined_hit_passes_ci(tmp_path):
-    _mk(tmp_path)
-    _wiki(tmp_path, "# 现状\n\n（2026-10-23）落地。\n")
-    (tmp_path / "tools").mkdir(exist_ok=True)
-    (tmp_path / "tools" / "repo_hygiene_baseline.txt").write_text(
-        "R11|docs/CODE_WIKI.md|日期|2026-10-23\n", encoding="utf-8")
-    assert chk.main([], root=tmp_path) == 0
-
-
 def test_real_repo_violations_all_baselined():
     """真实仓库当前态：不得有基线外违规（CI 同口径，防本地绿/CI 红漂移）。"""
     viol, baseline = chk.Checker(ROOT).scan()
@@ -617,12 +524,12 @@ def test_real_repo_violations_all_baselined():
 
 
 def test_baseline_file_exists_and_key_format():
-    """基线文件在树、键格式合法（R1~R11|对象|标识可选）；空基线=全部退役完成，也合法。"""
+    """基线文件在树、键格式合法（R1~R10|对象|标识可选）；空基线=全部退役完成，也合法。"""
     bl = ROOT / "tools" / "repo_hygiene_baseline.txt"
     assert bl.exists()
     keys = [ln.strip() for ln in bl.read_text(encoding="utf-8").splitlines()
             if ln.strip() and not ln.startswith("#")]
-    assert all(k.split("|")[0] in {"R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11"}
+    assert all(k.split("|")[0] in {"R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10"}
                and "|" in k for k in keys)
 
 

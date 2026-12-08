@@ -64,7 +64,7 @@ VALID_RELEASE = {
 @pytest.mark.parametrize("url", [
     "https://github.com/Maa-RM/MaaRacingMaster",
     "https://github.com/Maa-RM/MaaRacingMaster/releases",
-    "https://github.com/Maa-RM/MaaRacingMaster/blob/master/docs/CODE_WIKI.md",
+    "https://github.com/Maa-RM/MaaRacingMaster/blob/master/docs/README.md",
     "https://cnb.cool/MaaRacingMaster/MAIN/-/releases",
 ])
 def test_official_url_accepts_project_pages(url):

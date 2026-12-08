@@ -156,7 +156,7 @@ def test_stop_does_not_hang_when_framework_never_settles(pure_maa, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-#  收尾失败态（ADR-0018）：未确认 worker 退出时，宁可泄漏也不销毁
+#  收尾失败态：未确认 worker 退出时，宁可泄漏也不销毁
 # ---------------------------------------------------------------------------
 
 def test_shutdown_returns_true_after_workers_settle(pure_maa):

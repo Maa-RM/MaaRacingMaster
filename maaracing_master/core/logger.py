@@ -31,9 +31,12 @@ sidecar 启动时的 profile 回读启用。每次开启新建一个**会话目�
   措辞锚点，结构事件不得混入，保证现网字节兼容）。
 - 协议版本字段统一为 `schema_version`（record 与未来 RPC 信封同名，不另设
   log_protocol_version）。
-- 分组原语：`group()` 返回 GroupHandle（句柄制，**不依赖线程隐式栈**——sidecar、
-  Tasker、OCR/IO worker 多线程并发下隐式栈会串组）；`with` 糖在异常时以
-  failure 收尾并**原样抛出业务异常**；跨线程追加事件用 `log(..., group_id=...)`。
+- 分组原语：`group()` 返回 GroupHandle（句柄制，**不依赖线程局部/通道级隐式「当前组」
+  注册表**——sidecar、Tasker、OCR/IO worker 多线程并发派发下隐式状态会串组，跨线程
+  必须显式传派发时捕获的 `group_id`）；`with` 糖在异常时以 failure 收尾并**原样抛出
+  业务异常**；跨线程追加事件用 `log(..., group_id=...)`。
+- 降噪验收口径：比较日志量用「行/帧」而非总行数（时长不同总行数不可比），确保砍掉
+  的是稳态重复而非 INFO/WARNING 业务信号。
 - 生命周期语义（锁死，勿凭猜）：
   * `handle.end()` 首次调用返回最终 outcome 字符串；重复调用幂等——返回同一
     outcome、不产生新事件、计入 `internal_counters["double_end"]`；
@@ -154,7 +157,8 @@ class Logger:
     # 同义包装，迟到站点应归到首个业务调用点。与 tests/log_sites.py 的静态扫描
     # 共享同一份口径——改这里必须同步改登记处的包装器断言。
     WRAPPER_FUNCS = frozenset({
-        "_tlog", "_mlog", "_clog", "_lg", "_log", "_run_group", "_open_grp", "log",
+        "_tlog", "_mlog", "_clog", "_lg", "_log", "_run_group", "_open_grp",
+        "_open_task_grp", "log",
     })
 
     # 会话关闭时给伴随写手的有界排空期限（秒）；期限内未收尾即终态化。
@@ -569,11 +573,11 @@ class Logger:
             return seq
 
     def group(self, title: str, kind: str | None = None,
-              channel: str | None = None) -> "GroupHandle":
+              channel: str | None = None, *, fields: dict | None = None) -> "GroupHandle":
         """开一个组（GUI 卡片的真源）。返回句柄；组事件不受通道级别闸门约束。
 
         kind 为稳定机器枚举字符串（phase/session/loop…），中文不进枚举；
-        非字符串 kind 记 None 并计数。
+        非字符串 kind 记 None 并计数。fields 随开组事件发布，使用与正文相同的净化规则。
         """
         with self._lock:
             if kind is not None and not isinstance(kind, str):
@@ -584,7 +588,7 @@ class Logger:
             rec = self._make_record(
                 "group_start", channel=channel or self.DEFAULT_CHANNEL, level="INFO",
                 title=self._as_text(title), kind=kind, group_id=gid,
-                outcome="running", seq=seq)
+                fields=self._sanitize_fields(fields), outcome="running", seq=seq)
             self._groups[gid] = {
                 "channel": rec["channel"], "kind": kind, "title": rec["title"],
                 "opened": time.monotonic(), "has_warning": False, "has_error": False,

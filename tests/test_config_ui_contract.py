@@ -276,7 +276,21 @@ class _LiveModule:
 def _svc(monkeypatch, live=None, cache=None):
     svc = object.__new__(SidecarService)
     svc._lock = threading.RLock()
-    svc._controller = type("C", (), {"active_module": live})()
+
+    class _Ctrl:
+        """控制器最小桩：活动身份按注册键同步（测试里可后置替换实例）。"""
+
+        def __init__(self, current):
+            self.active_module = current
+
+        @property
+        def current_module_id(self):
+            return "fake" if self.active_module is not None else ""
+
+        def active_module_snapshot(self):
+            return (self.current_module_id, self.active_module)
+
+    svc._controller = _Ctrl(live)
     svc._selected_module = "fake"
     svc._module_config_cache = dict(cache or {})
     svc._module_config_rev = {}

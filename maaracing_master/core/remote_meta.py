@@ -14,7 +14,7 @@
 - **动作型字段**（`url` / `download_url`）一律从严——它们一旦被采信就有副作用
   （交给默认浏览器打开），且这条路径不依赖 XSS 就能成立。
 
-字段形状的权威定义在 `docs/announcement.md`（L1 规范）；本模块只实现它，不另立一份。
+字段形状的权威定义在 `docs/announcement.md`；本模块只实现它，不另立一份。
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ _CNB_ORG = CNB_REPO.split("/")[0]
 EXTERNAL_TARGETS: dict[str, str] = {
     "home": f"https://github.com/{GITHUB_REPO}",
     "issue": f"https://github.com/{GITHUB_REPO}/issues",
-    "docs": f"https://github.com/{GITHUB_REPO}/blob/master/docs/CODE_WIKI.md",
+    "docs": f"https://github.com/{GITHUB_REPO}/blob/master/docs/README.md",
     "release": f"https://github.com/{GITHUB_REPO}/releases/latest",
     "release_all": f"https://github.com/{GITHUB_REPO}/releases",
     "release_cnb": f"https://cnb.cool/{CNB_REPO}/-/releases",

@@ -23,6 +23,7 @@ import os
 import re
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from maaracing_master.core.logger import logger
@@ -33,6 +34,7 @@ _GAME_EXE_REL = Path("g112") / "Binaries" / "Win64" / "g112-Win64-Shipping.exe"
 
 # 直启参数：与官方启动器实测命令行逐字一致。少一个都可能影响加载（-force_load_content
 # 关系到补丁 pak 的加载），所以默认值不由使用者手打，界面给的是这一份。
+# 注：含 -nosound 时游戏本身不建音频会话，「运行时静音游戏」找不到音频会话属预期。
 DEFAULT_ARGS = (
     "-nosound",
     "-nohmd",
@@ -199,8 +201,8 @@ def find_window_by_process() -> int:
 
     给"游戏不是本程序起的"这条路径用：用户手动开的游戏，安装路径没配、启动器配置
     也读不到时，进程名仍然认得出。匹配的是默认发行渠道的主程序包名，非标准安装或
-    别的渠道会在这里落空——那是调用方回退到按标题找的场景，不代表游戏没开。同理，
-    画面由模拟器进程承载时窗口不属于游戏主程序进程，也走那条回退。
+    别的渠道会在这里落空——因此调用方的标题关键字最后一级回退绝不可删（同理，
+    画面由模拟器进程承载时窗口也不属于游戏主程序进程，必须走那条标题回退）。
     """
     return find_window_by_exe(_GAME_EXE_REL.name)
 
@@ -232,8 +234,12 @@ def game_running(exe_name: str) -> bool:
         _kernel32.CloseHandle(snap)
 
 
-def terminate_by_exe(exe_name: str) -> int:
-    """按进程名结束全部同名进程，返回结束的数量（窗口找不到时的兜底）。"""
+def terminate_by_exe(exe_name: str) -> tuple[int, int]:
+    """按进程名结束全部同名进程，返回 (结束数量, 拒绝访问数量)。
+
+    两个数必须分开：0 结束可能是「本来就没有」，也可能是「有进程但打不开」。
+    关闭终态要据此区分「已不在运行」与「未能关闭」。
+    """
     class PROCESSENTRY32W(ctypes.Structure):
         _fields_ = [
             ("dwSize", wt.DWORD), ("cntUsage", wt.DWORD), ("th32ProcessID", wt.DWORD),
@@ -246,7 +252,9 @@ def terminate_by_exe(exe_name: str) -> int:
     pids: list[int] = []
     snap = _kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
     if snap == -1:
-        return 0
+        # 枚举失败 ≠ 没有进程：调用方必须拿到「未知」而不是 (0, 0)，
+        # 否则 close_game 会把「看不见」写成「已不在运行」（confirmed 的误报）。
+        raise OSError("进程快照创建失败，无法枚举同名进程")
     try:
         e = PROCESSENTRY32W()
         e.dwSize = ctypes.sizeof(PROCESSENTRY32W)
@@ -259,16 +267,20 @@ def terminate_by_exe(exe_name: str) -> int:
         _kernel32.CloseHandle(snap)
 
     n = 0
+    denied = 0
     for pid in pids:
         h = _kernel32.OpenProcess(_PROCESS_TERMINATE, False, pid)
         if not h:
+            denied += 1
             continue
         try:
             if _kernel32.TerminateProcess(h, 1):
                 n += 1
+            else:
+                denied += 1
         finally:
             _kernel32.CloseHandle(h)
-    return n
+    return n, denied
 
 
 # --------------------------------------------------------------------------
@@ -398,7 +410,11 @@ def close_launcher() -> str:
         if not game_running(LAUNCHER_EXE_NAME):
             return "closed"
         time.sleep(0.5)
-    if terminate_by_exe(LAUNCHER_EXE_NAME) and not game_running(LAUNCHER_EXE_NAME):
+    try:
+        killed, _ = terminate_by_exe(LAUNCHER_EXE_NAME)
+    except OSError:
+        return "left_running"
+    if killed and not game_running(LAUNCHER_EXE_NAME):
         return "closed"
     return "left_running"
 
@@ -586,9 +602,9 @@ def wait_launcher_ready(stop_event=None, timeout_s: float = 1800.0,
 def spawn(exe: Path, args: list[str]) -> subprocess.Popen:
     """拉起进程：不共享控制台、不收本进程的 Ctrl+Break。
 
-    这两个标志只管控制台与进程组归属，**不改父子关系**：壳侧关停后端超时后会强杀
-    整棵进程树，这里拉起的进程照样在树里被带走。别把「游戏在本程序被结束后还活着」
-    当成这两个标志能兑现的承诺。
+    这两个标志只管控制台与进程组归属，**不改父子关系**：壳侧关停后端超时后会走
+    ``Kill(entireProcessTree: true)`` 强杀整棵进程树，这里拉起的进程照样在树里被带走。
+    别把「游戏在本程序被结束后还活着」当成这两个标志能兑现的承诺。
     """
     return subprocess.Popen(
         [str(exe), *args],
@@ -615,21 +631,55 @@ def wait_for_window(exe_name: str, timeout_s: float, stop_event=None) -> int:
     return 0
 
 
-def close_game(hwnd: int = 0, exe_name: str = "") -> str:
+@dataclass(frozen=True)
+class CloseResult:
+    """关闭游戏的业务终态。
+
+    只有 `confirmed` 表示「已确认关闭或本来就没在运行」；权限不足、结果未知、
+    没有可关目标都不算——调用方据此决定能不能接着退出本程序。
+    """
+
+    outcome: str  # closed / not_running / no_window / denied / unknown
+    message: str
+
+    @property
+    def confirmed(self) -> bool:
+        return self.outcome in ("closed", "not_running")
+
+    def __bool__(self) -> bool:
+        return self.confirmed
+
+
+def close_game(hwnd: int = 0, exe_name: str = "") -> CloseResult:
     """关闭游戏：优先按窗口句柄结束进程，找不到窗口时按进程名兜底。
 
-    返回人类可读的结果串（供调用方写日志），失败不抛异常——关闭失败要能在日志里
-    看见原因，而不是把整轮打成异常退出。
+    返回结构化终态而不是成败串。失败不抛异常——关闭失败要能在日志里看见原因，
+    而不是把整轮打成异常退出；但也不能把「没确认关掉」当成关掉了。正式包与启动器
+    都 `requireAdministrator`、游戏由它们拉起（同权限），玩家路径上「关不掉」主要
+    出现在开发态直跑（未提权）与进程受更高权限或反作弊保护时。
     """
     if hwnd:
         try:
-            terminate_process_by_hwnd(hwnd)
-            return "游戏进程已关闭"
+            code = terminate_process_by_hwnd(hwnd)
         except Exception as exc:  # noqa: BLE001
             logger.log(f"[game] 按窗口关闭失败，改按进程名兜底: {exc!r}", "WARNING")
+            code = -1
+        if code == 0:
+            return CloseResult("closed", "游戏进程已关闭")
+        if code == 5:
+            return CloseResult("denied", "关闭游戏被拒绝（权限不足）")
+        logger.log(f"[game] taskkill 返回 {code}，改按进程名兜底", "DEBUG")
     if exe_name:
-        n = terminate_by_exe(exe_name)
-        if n:
-            return f"游戏进程已关闭（按进程名结束 {n} 个）"
-        return "未找到运行中的游戏进程"
-    return "未找到游戏窗口，跳过关闭"
+        try:
+            killed, denied = terminate_by_exe(exe_name)
+        except OSError:
+            # 枚举失败时 game_running() 同样看不见进程，不能据此判「已不在运行」。
+            return CloseResult("unknown", "进程枚举失败，无法确认是否已关闭")
+        if killed:
+            return CloseResult("closed", f"游戏进程已关闭（按进程名结束 {killed} 个）")
+        if denied:
+            return CloseResult("denied", f"游戏进程未能关闭（{denied} 个拒绝访问）")
+        if game_running(exe_name):
+            return CloseResult("unknown", "游戏进程仍在运行，关闭结果未知")
+        return CloseResult("not_running", "未找到运行中的游戏进程")
+    return CloseResult("no_window", "未找到游戏窗口，跳过关闭")

@@ -1,8 +1,8 @@
 # Pipeline 工具链（MPE + Studio + 校验）
 
 > **本文是什么**：pipeline 真源的编辑与取证工具——入口命令、Studio 两页、真源文件位置、模板图采集工作流、校验器护栏、MPE 排错。
-> **本文不是什么**：不是真源组织的规则与理由（见 [MAAFW_GUIDE §5.6](../../docs/MAAFW_GUIDE.md#56-真源组织与分层协议没有命名空间分离只能靠引用方向) / [ADR-0001](../../docs/adr/0001-arch-global-分层靠引用方向不靠目录.md)）；不是引擎侧装配契约（见 [core/CODE_WIKI.md](../../maaracing_master/core/CODE_WIKI.md)）；不是节点 schema 定义（见 [PIPELINE_V4.md §2](../../docs/PIPELINE_V4.md)）。
-> **信源等级**：L2 —— 可作「工具怎么用、资产怎么采、校验怎么跑」的直接依据；不得作为真源规则（L1）与节点/锚点取值（L0）的最终依据。
+> **本文不是什么**：不是真源组织的规则与理由（见 [`AGENTS.md`](../../AGENTS.md) 与 [MAAFW_GUIDE §5.6](../../docs/MAAFW_GUIDE.md#56-真源组织与分层协议没有命名空间分离只能靠引用方向)）；不是引擎侧装配契约（见 [`maaracing_master/core/nav_graph.py`](../../maaracing_master/core/nav_graph.py)）；不是节点校验规则定义（见 [`truth.py`](./truth.py)）。
+> **定位**：工具链操作参考——可作「工具怎么用、资产怎么采、校验怎么跑」的直接依据；不得作为分层规则（见 [`AGENTS.md`](../../AGENTS.md) 与 [`docs/MAAFW_GUIDE.md`](../../docs/MAAFW_GUIDE.md)）与节点/锚点取值（见节点 JSON 真源）的最终依据。
 > **真源路由**：节点真源 = `plugins/*/resources/pipeline/**` 与 `core/resources/**`（本文只写位置，不复制取值）；校验项 = [`truth.py`](./truth.py)。
 
 > 画布编辑由 MPE 承担（round-trip 保真已实证）；回放预览与 ROI 调整由 `tools/pipeline/studio/` 的单端口两页服务承担。
@@ -62,7 +62,7 @@ tools/pipeline/
 
 - 活动插件：`plugins/<id>/resources/pipeline/*.json` —— 节点图与锚点
 - 共享默认值：`maaracing_master/core/resources/pipeline/default_pipeline.json` —— 跨模块节点级 timing 默认值（顶层 `Default` 键，MaaFW 原生格式）。maafw 5.12.3 无原生套用机制，由加载边界（`core/nav_graph` 合并 post 前）以 Python 侧套用；校验器跳过此文件。共用链节点目录仍不存在：尚无第二个模块接图，抽公共层为时过早，真出现时再建，且受分层红线约束（core 不得引用 `<module>.` 节点，见 `truth.namespace_checks` 与 MAAFW_GUIDE §5.6）
-- 启动步骤自有链：`maaracing_master/core/resources/startup/` —— （`pipeline.json` + `image/`）。有终点、有业务归属，由 `LaunchGameStep` 显式加载，**不进**共用目录（否则会被所有模块的导航图一起并入）。业务模块需要复用它的锚点/规格时，**在自己的装配里显式 `add_plugin` 那一份**（如车队的入口锚点、极速狂飙崩溃层退路要用的 `startup.spec.*` 退出控件规格）。规则见该目录下的 `README.md`，决策见 ADR-0018
+- 启动步骤自有链：`maaracing_master/core/resources/startup/` —— （`pipeline.json` + `image/`）。有终点、有业务归属，由 `LaunchGameStep` 显式加载，**不进**共用目录（否则会被所有模块的导航图一起并入）。业务模块需要复用它的锚点/规格时，**在自己的装配里显式 `add_plugin` 那一份**（如车队的入口锚点、极速狂飙崩溃层退路要用的 `startup.spec.*` 退出控件规格）。规则与边界见 [`maaracing_master/core/resources/startup/README.md`](../../maaracing_master/core/resources/startup/README.md)
 - 归档鉴宝的图与策略表仍在 `plugins/_archive/treasure/resources/`；默认发现不扫归档区
 
 校验（CI 同款）：`python tools/pipeline/truth.py`
@@ -85,7 +85,7 @@ tools/pipeline/
 
 判据是**三元组**，不是节点名——给已登记节点追加第三张图，或在它的 `And`/`Or` 内联子项里新塞一个模板，都会落到一条没登记的站点上，当场红；反向也查（表里有、图里没有 = 登记腐坏，必须同步删行）。另有两条兜底：搜索区面积上限 0.6（一个占掉大半个屏幕的搜索窗等于放弃区域约束）；资源目录下**任何** JSON 里出现的模板名都必须已登记、且该 JSON 本身必须是 pipeline 真源或已列入 `MODULE_SIGNAL_FILES`。后一条挡的是「新开一个数据文件绕开登记」——闸门扫不到代码字面量，所以模板事实一律不许留在代码里。
 
-带字模板之所以要单独记账：换文案、换肤都会让字图失效，而失效时校验器一片绿——它只保证图自洽。新增带字模板必须先在计划里排批次、写明为什么不能用文字判据，再登记进台账；迁移完成后删掉那一行，棘轮才收紧。存量带字模板受 [ADR-0029](../../docs/adr/0029-arch-global-识别件选型定为文字优先三问.md) 冻结（已真机验证的链不回头改造），台账不动不构成迁移压力。
+带字模板之所以要单独记账：换文案、换肤都会让字图失效，而失效时校验器一片绿——它只保证图自洽。新节点按「文字优先」选型（见 [`docs/MAAFW_GUIDE.md`](../../docs/MAAFW_GUIDE.md) §5.3）；新增带字模板必须先在计划里排批次、写明为什么不能用文字判据，再登记进台账；迁移完成后删掉那一行，棘轮才收紧。存量带字模板已冻结（已真机验证的链不回头改造，由 [`truth.py`](./truth.py) 台账锁定），台账不动不构成迁移压力。
 
 ## 模板图采集工作流（2026-09-07 定案，v4 载体沿用）
 
@@ -101,7 +101,7 @@ tools/pipeline/
 
 **半透明元素不宜作锚点**：压在动态画布上的 HUD 文字与进度条，其像素是逐帧与背景混合的结果，匹配分随背景大幅摆动。此类位置改取**不透明图标**替代，或退为多锚点 Or 组合兜底。
 
-背景干扰还有**第二个入口**：彩色匹配（`colorspace: rgb`）会把搜索区内的**背景颜色**一起算进相似度——换了不透明图标，分数照样会被天光拉低。只比形状（`gray`）可显著收敛，但**根治要靠"跨天光、多轮样本"标定阈值**：单轮样本读出的"稳定"是假象，阈值贴着实际分布的下缘画，就会在实机上抖动成假失配。各域的实测数据见其域文档（如 [归档 speedrush 域 §1](../../maaracing_master/plugins/_archive/speedrush/CODE_WIKI.md)）。
+背景干扰还有**第二个入口**：彩色匹配（`colorspace: rgb`）会把搜索区内的**背景颜色**一起算进相似度——换了不透明图标，分数照样会被天光拉低。只比形状（`gray`）可显著收敛，但**根治要靠"跨天光、多轮样本"标定阈值**：单轮样本读出的"稳定"是假象，阈值贴着实际分布的下缘画，就会在实机上抖动成假失配。历史归档参考见 [归档 speedrush 域 §1](../../maaracing_master/plugins/_archive/speedrush/CODE_WIKI.md)（该归档实测半透明文字跨天光 0.94→0.71 失配，不透明图标在 `rgb` 下也会被天光拉低至 0.80）。
 
 **命名**：`<页面>_<元素>[_限定词].png`，全小写下划线；首段页面名与页注册表一致（`hall_` / `rank_` / `speedrush_`…），看文件名即知归属。
 

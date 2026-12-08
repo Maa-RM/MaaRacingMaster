@@ -66,6 +66,10 @@ def fake_registry(monkeypatch):
 class _StubController:
     def __init__(self):
         self.active_module = None
+        self.current_module_id = ""
+
+    def active_module_snapshot(self):
+        return (self.current_module_id, self.active_module)
 
 
 class _StubLiveModule:
@@ -82,6 +86,7 @@ def _svc(monkeypatch, selected="fake_a", cache=None, live=None):
     svc._lock = threading.RLock()
     svc._controller = _StubController()
     svc._controller.active_module = live
+    svc._controller.current_module_id = getattr(live, "ID", "") if live is not None else ""
     svc._selected_module = selected
     svc._module_config_cache = dict(cache or {})
     svc._module_config_rev = {}
@@ -284,6 +289,47 @@ def test_other_module_running_does_not_hijack_read(monkeypatch, fake_registry):
     assert cfg["gamma"] is True and "alpha" not in cfg
 
 
+def test_live_config_reads_identity_and_instance_in_one_snapshot(monkeypatch, fake_registry):
+    """实时配置必须一次读取（注册键, 实例）：分两次读会拼出 A 实例 + B 注册键。"""
+    class _Live:
+        def get_module_config(self):
+            return {"beta": 2}
+
+    class _Ctrl:
+        @property
+        def active_module(self):
+            raise AssertionError("不得单独读活动实例")
+
+        @property
+        def current_module_id(self):
+            raise AssertionError("不得单独读注册键")
+
+        def active_module_snapshot(self):
+            return ("fake_a", _Live())
+
+    svc = _svc(monkeypatch, selected="fake_a")
+    svc._controller = _Ctrl()
+    ok, cfg, err = svc.get_module_config({"module_id": "fake_a"})
+    assert ok and err is None and cfg["beta"] == 2
+
+
+class _StubLiveWithoutClassId:
+    """历史/外置插件形态：实例没有 ID 类属性，身份只有宿主注册键。"""
+
+    def get_module_config(self):
+        return {"alpha": 11}
+
+
+def test_live_instance_without_class_id_is_authoritative(monkeypatch, fake_registry):
+    """缺类 ID 的插件运行中仍按注册键路由到实例（身份不依赖实例属性）。"""
+    live = _StubLiveWithoutClassId()
+    svc = _svc(monkeypatch, selected="fake_a", live=live)
+    svc._controller.current_module_id = "fake_a"
+    ok, cfg, err = svc.get_module_config({"module_id": "fake_a"})
+    assert ok and err is None
+    assert cfg["alpha"] == 11
+
+
 # ---------- 配置面迁移（旧键折算留给模块，core 不认模块字段）----------
 
 class _FakeLegacy(_NoInstantiateModule):
@@ -328,6 +374,176 @@ def test_set_config_migrates_legacy_keys(monkeypatch):
     })
     assert ok and err is None
     assert cfg["drive_mode"] == "macro" and "macro_mode" not in cfg
+
+
+# ---------- 合并态配置（显式接入的插件看完整组合）----------
+
+class _FakeEffective(_NoInstantiateModule):
+    """合并态夹具：直行档不保留录制，非法档回落直行。"""
+
+    ID = "fake_effective"
+    DEFAULT_MODULE_CONFIG = {"drive_mode": "straight", "record_mode": False}
+
+    def __init__(self, ctx=None):  # pragma: no cover
+        raise AssertionError("配置读写不得构造模块实例")
+
+    @classmethod
+    def normalize_config(cls, config):
+        out = dict(config)
+        if "drive_mode" in out and out["drive_mode"] not in ("straight", "depth"):
+            out["drive_mode"] = "straight"
+        return out
+
+    @classmethod
+    def normalize_effective_config(cls, config):
+        out = dict(cls.DEFAULT_MODULE_CONFIG)
+        out.update(config)
+        if out["drive_mode"] not in ("straight", "depth"):
+            out["drive_mode"] = "straight"
+        out["record_mode"] = (bool(out.get("record_mode"))
+                              and out["drive_mode"] != "straight")
+        return out
+
+
+class _FakeEffectiveOn(_FakeEffective):
+    """合并态夹具：默认录制开，直行档必须联动关。"""
+
+    ID = "fake_effective_on"
+    DEFAULT_MODULE_CONFIG = {"drive_mode": "straight", "record_mode": True}
+
+    @classmethod
+    def config_summary(cls, config):
+        return [f"record={config['record_mode']}"]
+
+
+class _FakeLegacySparse(_NoInstantiateModule):
+    """旧接口夹具：只有同时收到档位与数量时才钳制，单键补丁按原值保留。"""
+
+    ID = "fake_legacy_sparse"
+    DEFAULT_MODULE_CONFIG = {"profile": "eco", "limit": 30}
+
+    def __init__(self, ctx=None):  # pragma: no cover
+        raise AssertionError("配置读写不得构造模块实例")
+
+    @classmethod
+    def normalize_config(cls, config):
+        out = dict(config)
+        if "profile" in out and "limit" in out and out["profile"] == "eco":
+            out["limit"] = min(int(out["limit"]), 30)
+        return out
+
+
+def test_effective_config_merges_single_key_patch(monkeypatch):
+    """直行档下单键开录制被组合归一；随后只切档位不复活。"""
+    monkeypatch.setattr(sc, "MODULE_REGISTRY", {_FakeEffective.ID: _FakeEffective})
+    monkeypatch.setattr(sc, "module_expired", lambda mid: False)
+    svc = _svc(monkeypatch, selected=_FakeEffective.ID)
+
+    _, cfg, _ = svc.set_module_config({
+        "module_id": _FakeEffective.ID, "config": {"record_mode": True},
+    })
+    assert cfg["drive_mode"] == "straight" and cfg["record_mode"] is False
+
+    _, cfg2, _ = svc.set_module_config({
+        "module_id": _FakeEffective.ID, "config": {"drive_mode": "depth"},
+    })
+    assert cfg2["record_mode"] is False
+    assert svc._module_config_cache[_FakeEffective.ID] == {
+        "drive_mode": "depth", "record_mode": False}
+
+
+def test_effective_config_normalizes_restored_slot(monkeypatch):
+    """旧存档里的直行+录制组合在回填时归一，不留可复活状态。"""
+    monkeypatch.setattr(sc, "MODULE_REGISTRY", {_FakeEffective.ID: _FakeEffective})
+    monkeypatch.setattr(sc, "module_expired", lambda mid: False)
+    monkeypatch.setattr(sc, "_load_profile", lambda: {
+        "module_config": {_FakeEffective.ID: {
+            "drive_mode": "straight", "record_mode": True}},
+    })
+    svc = _svc(monkeypatch, selected=_FakeEffective.ID)
+    svc._restore_profile()
+    assert svc._module_config_cache == {_FakeEffective.ID: {
+        "drive_mode": "straight", "record_mode": False}}
+
+
+def test_restore_legacy_flat_effective_config(monkeypatch):
+    """旧扁平存档回填只保留原有键：归一施加组合约束，但不补默认值。"""
+    monkeypatch.setattr(sc, "MODULE_REGISTRY", {_FakeEffective.ID: _FakeEffective})
+    monkeypatch.setattr(sc, "module_expired", lambda mid: False)
+    monkeypatch.setattr(sc, "_load_profile", lambda: {
+        "module_config": {"module_id": _FakeEffective.ID, "record_mode": True},
+    })
+    svc = _svc(monkeypatch, selected=_FakeEffective.ID)
+    svc._restore_profile()
+    assert svc._module_config_cache == {_FakeEffective.ID: {"record_mode": False}}
+
+
+def test_effective_single_key_patch_stays_sparse(monkeypatch):
+    """单键提交只持久化该键（含联动修正），不把无关默认值写进存档。"""
+    monkeypatch.setattr(sc, "MODULE_REGISTRY", {_FakeEffective.ID: _FakeEffective})
+    monkeypatch.setattr(sc, "module_expired", lambda mid: False)
+    svc = _svc(monkeypatch, selected=_FakeEffective.ID)
+
+    ok, _, err = svc.set_module_config({
+        "module_id": _FakeEffective.ID, "config": {"record_mode": True},
+    })
+    assert ok and err is None
+    assert svc._module_config_cache[_FakeEffective.ID] == {"record_mode": False}
+    saved = svc.saved_profiles[-1]["module_config"][_FakeEffective.ID]
+    assert saved == {"record_mode": False}, "存档是稀疏补丁，不是有效配置快照"
+
+
+def test_effective_config_keeps_valid_recording_combo(monkeypatch):
+    """合法录制组合原样保留：自动驾驶档 + 录制开。"""
+    monkeypatch.setattr(sc, "MODULE_REGISTRY", {_FakeEffective.ID: _FakeEffective})
+    monkeypatch.setattr(sc, "module_expired", lambda mid: False)
+    svc = _svc(monkeypatch, selected=_FakeEffective.ID)
+
+    svc.set_module_config({"module_id": _FakeEffective.ID,
+                           "config": {"drive_mode": "depth"}})
+    _, cfg, _ = svc.set_module_config({
+        "module_id": _FakeEffective.ID, "config": {"record_mode": True},
+    })
+    assert cfg["drive_mode"] == "depth" and cfg["record_mode"] is True
+    assert svc._module_config_cache[_FakeEffective.ID] == {
+        "drive_mode": "depth", "record_mode": True}
+
+
+def test_effective_projection_keeps_declared_keys_and_defaults(monkeypatch):
+    """投影供摘要与能力预检使用：默认值补齐、组合约束已施加。"""
+    monkeypatch.setattr(sc, "MODULE_REGISTRY", {_FakeEffective.ID: _FakeEffective})
+    eff = sc._project_config(_FakeEffective.ID, {"record_mode": True})
+    assert eff == {"drive_mode": "straight", "record_mode": False}
+
+
+def test_effective_view_and_summary_share_projection(monkeypatch):
+    """未运行时表单与摘要读同一份有效配置：联动修正不能被稀疏投影丢掉。
+
+    夹具默认录制为开；提交只带档位时，存档只有档位（稀疏），但表单视图与
+    摘要都必须看到直行档强制关录制的联动结果。
+    """
+    monkeypatch.setattr(sc, "MODULE_REGISTRY", {_FakeEffectiveOn.ID: _FakeEffectiveOn})
+    monkeypatch.setattr(sc, "module_expired", lambda mid: False)
+    svc = _svc(monkeypatch, selected=_FakeEffectiveOn.ID)
+
+    svc.set_module_config({"module_id": _FakeEffectiveOn.ID,
+                           "config": {"drive_mode": "straight"}})
+    _, cfg, _ = svc.get_module_config({"module_id": _FakeEffectiveOn.ID})
+    assert cfg["record_mode"] is False, "表单视图必须是有效配置"
+    assert cfg["_summary"] == ["record=False"], "摘要与表单同源"
+
+
+def test_legacy_hook_keeps_sparse_single_key_patch(monkeypatch):
+    """未接入合并态的外置插件：单键 limit=60 保持 60，不被默认值合并改写。"""
+    monkeypatch.setattr(sc, "MODULE_REGISTRY", {_FakeLegacySparse.ID: _FakeLegacySparse})
+    monkeypatch.setattr(sc, "module_expired", lambda mid: False)
+    svc = _svc(monkeypatch, selected=_FakeLegacySparse.ID)
+
+    _, cfg, _ = svc.set_module_config({
+        "module_id": _FakeLegacySparse.ID, "config": {"limit": 60},
+    })
+    assert cfg["limit"] == 60
+    assert svc._module_config_cache[_FakeLegacySparse.ID] == {"limit": 60}
 
 
 # ---------- 真实模块的回归锁（缺插件注册时跳过）----------

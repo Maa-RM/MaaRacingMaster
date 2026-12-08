@@ -111,21 +111,59 @@ def _markers(rec):
 def test_happy_path_two_groups_in_order(env):
     c, rec, mod = env
     c.start_module("fake", None, {"max_daily_loops": 50})
-    assert rec.events[0] == ("group_start", "g-1", "session", "运行启动")
+    assert rec.events[0] == ("group_start", "g-1", "lifecycle", "运行启动")
     assert ("log", "g-1", "INFO",
             "[controller] 模块'fake'配置已注入: ['max_daily_loops']") in rec.events
     assert ("log", "g-1", "INFO",
             "WGC 中心采集器已就绪（全模块截图统一走缓存）") in rec.events
     seq = _markers(rec)
-    assert seq == [("group_start", "g-1", "session", "运行启动"),
+    assert seq == [("group_start", "g-1", "lifecycle", "运行启动"),
                    ("group_end", "g-1", "success"),
-                   ("group_start", "g-2", "session", "运行收尾"),
+                   ("group_start", "g-2", "lifecycle", "运行收尾"),
                    ("group_end", "g-2", "success")]
     # 正常完成不再有"结束后开关"行：关游戏/退出都是任务步骤，收尾组只放清理
     assert [e for e in rec.events
             if e[0] == "log" and e[1] == "g-2"] == []
     assert [e for e in rec.events if e[0] == "log" and e[1] is None] == []
     assert mod.calls[0][0] == "config" and ("start", None) in mod.calls
+
+
+def test_config_without_setter_logs_warning(env, monkeypatch):
+    """有待注入配置却没有入口：不再静默，警告留在运行启动组内。"""
+    c, rec, mod = env
+    monkeypatch.delattr(type(mod), "set_module_config")
+    c.start_module("fake", None, {"max_daily_loops": 50})
+    assert ("log", "g-1", "WARNING",
+            "[controller] 模块'fake'未实现 set_module_config，"
+            "本次配置未注入: ['max_daily_loops']") in rec.events
+
+
+def test_setter_raising_does_not_block_start(env):
+    """注入入口自己抛异常：宿主记 WARNING 后照常开跑——坏配置不得拦启动。"""
+    c, rec, mod = env
+
+    def _boom(cfg):
+        raise ValueError("bad config")
+
+    mod.set_module_config = _boom
+    c.start_module("fake", None, {"max_daily_loops": 50})
+    assert any(e[0] == "log" and e[2] == "WARNING" and "配置注入失败" in e[3]
+               for e in rec.events)
+    assert ("start", None) in mod.calls
+
+
+def test_current_module_id_uses_registry_key_not_class_attr(env):
+    """活动身份取注册键：实例没有类 ID 也能对上，收尾后清空。
+
+    外置/历史插件可以缺类 ID 或保留与 manifest.ID 不同的旧值；实时配置与状态
+    投影按注册键路由，才不会落到非实时视图。
+    """
+    c, rec, mod = env
+    seen: list[str] = []
+    mod.on_start = lambda: seen.append(c.current_module_id)
+    c.start_module("fake")
+    assert seen == ["fake"]
+    assert c.current_module_id == ""
 
 
 def test_startup_exception_group_ends_failure(env, monkeypatch):
@@ -137,7 +175,7 @@ def test_startup_exception_group_ends_failure(env, monkeypatch):
     monkeypatch.setattr(ctl, "create_module", boom)
     with pytest.raises(RuntimeError):
         c.start_module("fake")
-    assert rec.events[0] == ("group_start", "g-1", "session", "运行启动")
+    assert rec.events[0] == ("group_start", "g-1", "lifecycle", "运行启动")
     assert ("group_end", "g-1", "failure") in rec.events
 
 
@@ -154,7 +192,7 @@ def test_connect_failure_lines_in_start_group(env, monkeypatch):
     assert ("group_end", "g-1", "failure") in rec.events
     assert not any(call[0] == "start" for call in mod.calls)
     # 收尾组照常存在（资源清理不受启动失败豁免）
-    assert ("group_start", "g-2", "session", "运行收尾") in rec.events
+    assert ("group_start", "g-2", "lifecycle", "运行收尾") in rec.events
 
 
 def test_connect_runs_in_start_group_when_hwnd_adopted(env, monkeypatch):

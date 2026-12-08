@@ -16,7 +16,11 @@ from maa.controller import Win32Controller
 from maa.define import MaaWin32ScreencapMethodEnum
 
 from maaracing_master.core import game_process
-from maaracing_master.core.base import ActivityContext, ModuleDependencyError
+from maaracing_master.core.base import (
+    DEBUG_SAVE_VALUES,
+    ActivityContext,
+    ModuleDependencyError,
+)
 from maaracing_master.core.debug import NavigationDebugger
 from maaracing_master.core.logger import logger
 from maaracing_master.core.paths import debug_dir
@@ -40,8 +44,8 @@ class _NullGroup:
 
     id = None
 
-    def log(self, msg: str, level: str = "INFO") -> None:
-        logger.log(msg, level)
+    def log(self, msg: str, level: str = "INFO", *, fields: dict | None = None) -> None:
+        logger.log(msg, level, fields=fields)
 
     def end(self, outcome: str | None = None) -> None:
         pass
@@ -53,8 +57,12 @@ class _NullGroup:
         return False
 
 
-def _run_group(title: str, kind: str = "session"):
-    """controller 生命周期组（运行启动/运行收尾）；桩无 group() 时回退 legacy 行。"""
+def _run_group(title: str, kind: str = "lifecycle"):
+    """controller 生命周期组（运行启动/运行收尾）；桩无 group() 时回退 legacy 行。
+
+    `kind=lifecycle` 表示宿主家务组：前端不建卡，组内行按「其他日志」的渲染门槛
+    处理（正常 INFO 静默，WARNING+ 才可见），与 MAA 生态「成功静默、失败必显」同型。
+    """
     if getattr(logger, "group", None) is None:
         logger.log(title)
         return _NullGroup()
@@ -75,7 +83,7 @@ TEARDOWN_FAILED_MSG = "上次收尾未完成（框架线程未退出），已保
 class StepSession:
     """内置步骤的执行会话：只独占导航图，宿主资源交还控制器回收。
 
-    所有权分三层（ADR-0018）：
+    所有权分三层：
       - **控制器**：窗口连接、WGC 采集器、虚拟手柄设备、ActivityContext——跨任务
         共享，由控制器按自己的生命周期回收，会话只请求启动；
       - **会话**：导航图及其框架句柄——本会话独占，结束即销毁；
@@ -206,6 +214,7 @@ class MaaRacingMasterController:
         self._running = False  # 模块运行标志（start_module 生命周期内为 True）
         self._step_active = False  # 内置步骤执行中（与 _running 并列，互不赋值）
         self._active_module = None  # 当前活动模块实例（生命周期由 start_module 管理）
+        self._active_module_id: str | None = None  # 活动实例的注册键（身份真源）
         self._ctx = None  # ActivityContext 懒创建
         self.stop_event = threading.Event()  # 停止信号（运行开始清；手动停止保留到整轮结束）
         self._manual_stop = False  # 本次运行是否被用户手动停止（区分"模块自然跑完"如到限自动停止）
@@ -338,8 +347,22 @@ class MaaRacingMasterController:
 
     @property
     def current_module_id(self) -> str:
-        """正在运行的模块 id（无活动模块时为空串）"""
-        return getattr(self.active_module, "ID", "") if self.active_module else ""
+        """正在运行的模块 id（注册键；无活动模块时为空串）。
+
+        身份取宿主注册键而不是实例 ``ID``：外置/历史插件可以没有或复用一个
+        不同于 manifest.ID 的类属性，实时配置与状态投影必须仍能对上注册槽。
+        """
+        return self._active_module_id or ""
+
+    def active_module_snapshot(self) -> tuple[str, object | None]:
+        """一次原子读取（注册键, 实例）：两者必须来自同一发布时刻。
+
+        分两次读会在 A 收尾、B 启动的窗口里拼出「A 的实例 + B 的注册键」，
+        实时配置随之串槽。发布侧（start_module / 收尾）本来就在同一把锁内，
+        读取侧也取同一把锁即可。
+        """
+        with self._lifecycle_lock:
+            return (self._active_module_id or "", self._active_module)
 
     @property
     def manual_stop_requested(self) -> bool:
@@ -401,8 +424,8 @@ class MaaRacingMasterController:
 
         生命周期归组（契约 §8 终态）：启动行（配置注入/窗口连接/WGC）入
         「运行启动」组，收尾行（资源释放/手动停止标记）入「运行收尾」组——
-        这批行在 GUI 不再散作裸行。静音与音量恢复按轮在运行边界执行（ADR-0019
-        决策 6：全局性质跨整轮，不得挂进单项的生命周期组），有意无组，GUI 收进
+        这批行在 GUI 不再散作裸行。静音与音量恢复按轮在运行边界执行（全局性质跨整轮，
+        不得挂进单项的生命周期组），有意无组，GUI 收进
         「其他日志」容器卡。启动段异常路径把「运行启动」组以 failure 收尾；
         「模块执行异常」保持裸 ERROR 行（发生即红，不并入收尾组——收尾组卡建在其后）。
         启动段与执行段共用同一清理边界：模块创建后任何一步抛异常都释放已占状态。
@@ -437,7 +460,7 @@ class MaaRacingMasterController:
                             f"{module_id}: missing capabilities: {sorted(missing)}"
                         )
                     # 模块配置注入（GUI 设置的循环上限、策略 profile 等）：
-                    # 模块未定义 set_module_config 时静默跳过（如 racing 暂不支持）。
+                    # 有待注入的配置却没有入口，说明插件声明与实际实现不一致，必须可见。
                     if module_config:
                         setter = getattr(module, "set_module_config", None)
                         if callable(setter):
@@ -446,12 +469,23 @@ class MaaRacingMasterController:
                                 g.log(f"[controller] 模块{module_id!r}配置已注入: {sorted(module_config.keys())}")
                             except Exception as exc:  # noqa: BLE001
                                 g.log(f"[controller] 模块{module_id!r}配置注入失败: {exc}", "WARNING")
+                        else:
+                            g.log(
+                                f"[controller] 模块{module_id!r}未实现 set_module_config，"
+                                f"本次配置未注入: {sorted(module_config.keys())}", "WARNING")
                     self.active_module = module
+                    self._active_module_id = module_id
                 # 调试作用域：段收尾必须早于 ctx.close（渲染器租约与最后几帧）。
                 # 存盘归属由模块声明：save=self 的模块（如极速狂飙）只写索引段行，
                 # 帧仍走自己的取证目录，统一流不复制第二份（契约 I7）。
-                scope = self._open_debug_scope(
-                    module_id, module_id, save=getattr(module, "DEBUG_SAVE", "on"))
+                # 取值域是 on / self / off；写错的档位会让统一流按未定义方式落盘，
+                # 所以在开 scope 前收敛并按 on 处理，同时把错值留在日志里。
+                save = getattr(module, "DEBUG_SAVE", "on")
+                if save not in DEBUG_SAVE_VALUES:
+                    g.log(f"[controller] 模块{module_id!r} DEBUG_SAVE={save!r} 不在 "
+                          f"{sorted(DEBUG_SAVE_VALUES)} 内，按 on 处理", "WARNING")
+                    save = "on"
+                scope = self._open_debug_scope(module_id, module_id, save=save)
                 self._running = True
                 self._last_run_natural = False
                 # WGC 中心采集器前置条件：_hwnd 与 MAA 连接由 connect() 建立（幂等：已连接
@@ -486,7 +520,7 @@ class MaaRacingMasterController:
                     except Exception:
                         teardown_ok = False
                     if not teardown_ok:
-                        # 框架 worker 未收摊（ADR-0018 决策 6）：隔离持有模块到进程结束，
+                        # 框架 worker 未收摊（避免销毁仍在被原生线程使用的句柄）：隔离持有模块到进程结束，
                         # 宿主资源（Context/手柄/采集）一并保留，下一轮启动被污染态拒绝。
                         self._teardown_quarantine.append(module)
                         self._teardown_failed = True
@@ -510,6 +544,7 @@ class MaaRacingMasterController:
                         self._ctx = None
                     with self._lifecycle_lock:
                         self.active_module = None
+                        self._active_module_id = None
                     self._running = False
                     if teardown_ok:
                         # 运行结束销毁虚拟手柄（懒创建：下次 start_module 首次用到手柄方式时重建）。
@@ -557,14 +592,18 @@ class MaaRacingMasterController:
         self._last_run_natural = False
         self._last_step_outcome = "failed"
         cfg = dict(step_config or {})
-        step = cls(self, grp=g)
-        session = StepSession(self, step.required_resources(cfg), grp=g)
-        scope = self._open_debug_scope(step_id, cls.NAME)
 
         step_ok = False
         teardown_ok = True
+        scope = None
+        session = None
         self._step_active = True
         try:
+            # 构造与资源求值也可能抛（配置面/资源声明坏了）：与 run 放在同一异常
+            # 边界里，组才能「开一次、收一次」，而不是开组后静默悬挂。
+            step = cls(self, grp=g)
+            session = StepSession(self, step.required_resources(cfg), grp=g)
+            scope = self._open_debug_scope(step_id, cls.NAME)
             step_ok = bool(step.run(cfg, self.stop_event, g.log, session))
             self._last_step_outcome = step.last_outcome
         except BaseException:
@@ -573,8 +612,10 @@ class MaaRacingMasterController:
         finally:
             try:
                 # 先收调试作用域，再释放会话（Context / 手柄 / 采集）
-                self._close_debug_scope(scope, self._last_step_outcome or "failed")
-                teardown_ok = session.close()
+                if scope is not None:
+                    self._close_debug_scope(scope, self._last_step_outcome or "failed")
+                if session is not None:
+                    teardown_ok = session.close()
             except Exception as exc:  # noqa: BLE001 —— close 约定不抛，这里只防御
                 teardown_ok = False
                 g.log(f"会话收尾异常: {exc!r}", "ERROR")
@@ -910,7 +951,7 @@ class MaaRacingMasterController:
 
         只回收**会话期间启动/创建**的那部分：Context 关闭并置空（与 start_module
         的收尾同一条规则）、按 owner 决定是否销毁虚拟手柄、停采集器。窗口连接
-        （`controller` / `_hwnd`）是跨任务共享状态，不在这里清理——见 ADR-0018。
+        （`controller` / `_hwnd`）是跨任务共享状态，不在这里清理。
         """
         if self._ctx is not None:
             try:

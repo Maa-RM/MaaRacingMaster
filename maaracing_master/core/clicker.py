@@ -25,8 +25,10 @@ import time
 from maaracing_master.core.window_utils import (
     bg_click_cursor_pos,
     bg_click_window_pos,
+    bg_drag_cursor_pos,
     norm_to_screen,
     send_left_click,
+    send_left_drag,
     set_cursor_visible,
     window_client_size,
 )
@@ -85,6 +87,27 @@ class Clicker:
         finally:
             self.intent = prev
         self._result = {"type": "move", "ok": ok, "intent": True, "label": label}
+        return True
+
+    def submit_drag(self, from_cx: float, from_cy: float,
+                    to_cx: float, to_cy: float, *,
+                    duration_ms: int = 400, label: str | None = None,
+                    should_abort=None) -> bool:
+        """提交一次拖拽（列表滚动）。True=已执行并入槽；成功与否看 consume_result。
+
+        前台走真实鼠标按下-移动-抬起；后台只有 bg_cursor 支持（鼠标动、游戏不动）。
+        bg_winpos 的窗口瞬移语义无法承载连续拖动，直接拒拖，不偷偷移动光标。
+        意图模式下只把光标移到起点。should_abort 为真时中止并抬键。
+        """
+        if self.mode == "real":
+            ok = self._drag_real(from_cx, from_cy, to_cx, to_cy, duration_ms,
+                                 should_abort)
+        elif self.mode == "bg_cursor":
+            ok = self._drag_bg(from_cx, from_cy, to_cx, to_cy, duration_ms,
+                               should_abort)
+        else:
+            ok = False
+        self._result = {"type": "drag", "ok": ok, "intent": self.intent, "label": label}
         return True
 
     def is_busy(self) -> bool:
@@ -164,7 +187,10 @@ class Clicker:
         return True
 
     def _click_bg(self, cx: float, cy: float, down_up_gap_ms: int) -> bool:
-        """后台消息点击：bg_winpos（游戏动、鼠标不动）或 bg_cursor（鼠标动、游戏不动）。"""
+        """后台消息点击：bg_winpos（游戏动、鼠标不动）或 bg_cursor（鼠标动、游戏不动）。
+
+        已知实机局限：后台消息模式的单次点击与拖动在当前真机均无响应，前台模式正常。
+        """
         if not self.hwnd:
             return False
         size = window_client_size(self.hwnd)
@@ -181,3 +207,46 @@ class Clicker:
         if self.mode == "bg_cursor":
             return bg_click_cursor_pos(self.hwnd, px, py, down_up_gap_ms)
         return bg_click_window_pos(self.hwnd, px, py, down_up_gap_ms)
+
+    def _drag_real(self, from_cx, from_cy, to_cx, to_cy, duration_ms,
+                   should_abort=None) -> bool:
+        """前台(鼠标)：按下 → 平滑移动 → 抬起；意图模式只移光标到起点。"""
+        if not self.hwnd:
+            return False
+        size = window_client_size(self.hwnd)
+        if size is None or size[0] <= 0 or size[1] <= 0:
+            return False
+        cw, ch = size
+        p1 = norm_to_screen(self.hwnd, from_cx, from_cy, cw, ch)
+        p2 = norm_to_screen(self.hwnd, to_cx, to_cy, cw, ch)
+        if p1 is None or p2 is None:
+            return False
+        self._last_pos = p1
+        if self.intent:
+            return set_cursor_visible(p1[0], p1[1])
+        return send_left_drag(p1[0], p1[1], p2[0], p2[1], duration_ms,
+                              should_abort=should_abort)
+
+    def _drag_bg(self, from_cx, from_cy, to_cx, to_cy, duration_ms,
+                 should_abort=None) -> bool:
+        """后台消息拖动（仅 bg_cursor）：窗口保持静止，光标跟随轨迹后归位。
+
+        已知实机局限：后台消息模式的拖动与单次点击在当前真机均无响应，前台模式正常。
+        """
+        if not self.hwnd:
+            return False
+        size = window_client_size(self.hwnd)
+        if size is None or size[0] <= 0 or size[1] <= 0:
+            return False
+        cw, ch = size
+        px1 = min(cw - 1, max(0, round(from_cx * cw)))
+        py1 = min(ch - 1, max(0, round(from_cy * ch)))
+        px2 = min(cw - 1, max(0, round(to_cx * cw)))
+        py2 = min(ch - 1, max(0, round(to_cy * ch)))
+        pos = norm_to_screen(self.hwnd, from_cx, from_cy, cw, ch)
+        if pos is not None:
+            self._last_pos = pos
+        if self.intent:
+            return set_cursor_visible(pos[0], pos[1]) if pos is not None else False
+        return bg_drag_cursor_pos(self.hwnd, px1, py1, px2, py2, duration_ms,
+                                  should_abort=should_abort)

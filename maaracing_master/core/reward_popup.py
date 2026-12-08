@@ -7,8 +7,9 @@
 **本模块只给几何，不认物品**：`find_title` 回答「奖励弹窗在不在、标题在哪」，
 `read_cards` 回答「画面里有几张卡、每张卡的计数带在哪」。卡片里是什么物品、数量
 语义（×N 解析）、值不值得记——全是领域知识，留在未来各消费者自己的层里。
-首个使用者是 motorcade 收菜模块的弹窗清场与「弹窗出现 N 卡」验收日志；物品识别
-未来在 `RewardCard` 载荷上搭建。
+**现状：生产未接线**。弹窗清场实际走节点与业务回执，没有调用本模块；唯一的消费者是
+`tests/test_core_reward_popup.py` 的三张真机金样，它们锁住标题阈值与卡片几何——版式
+漂移时只有这三条会红。物品识别未来在 `RewardCard` 载荷上搭建。
 
 **识别依据**（2026-11-29 三张无损弹窗截图标定，`tests/fixtures/` 金样锁定）：
   - 标题：`common_popup_reward_title.png`（紧字形「奖励」），搜索区取**中心带**
@@ -45,7 +46,8 @@ __all__ = [
 ]
 
 # 标题识别：模板与搜索区（中心带）。模板住 core/resources/image/（全局模板），
-# 与启动链 startup.popup.continue 节点同一份真源——改名晋升的共同消费者。
+# 与启动链规格节点 startup.spec.reward_title 同一份真源——模块侧控制环走不了图引用，
+# 只能直接按文件名取同一张图，改模板名时两处一起改。
 TITLE_TEMPLATE = "common_popup_reward_title.png"
 TITLE_SEARCH_BAND = (0.0, 0.0, 1.0, 0.58)  # [x0,y0,x1,y1] 归一化中心带（竖向上半）
 TITLE_THRESHOLD = 0.85
@@ -79,7 +81,7 @@ def find_title(frame_rgb: np.ndarray, *,
                threshold: float = TITLE_THRESHOLD) -> Box | None:
     """奖励弹窗在位判据：中心带内找「奖励」标题。返回标题框像素矩形，未命中 None。
 
-    阈值与启动链 `startup.popup.continue` 节点同口径（0.85）；三张金样实测
+    阈值与启动链 `startup.spec.reward_title` 规格同口径（0.85）；三张金样实测
     1.000 / 0.970 / 0.966，漂移报警由金样测试承担。
     """
     H, W = frame_rgb.shape[:2]

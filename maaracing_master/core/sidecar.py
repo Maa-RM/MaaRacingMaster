@@ -384,7 +384,8 @@ def _save_profile(partial: dict) -> bool:
 
     - **串行化**：所有写入走同一把锁，临时文件名再带线程号——并发写不再互相踩；
     - **重试**：杀软/索引服务偶发占用目标文件，短暂退避后重试几次；
-    - 写失败不抛异常（只记警告），避免干扰主流程。
+    - 写失败不抛异常（仅记 WARNING 并返回 False），不得弹「保存成功」类伪回执，
+      调用方须据此决定是否回滚内存态并报错。
     """
     path = _profile_path()
     tmp = None
@@ -498,13 +499,52 @@ def _normalize_module_config(module_id: str, config: dict) -> dict:
     return out if isinstance(out, dict) else config
 
 
+def _normalize_effective_config(module_id: str, config: dict) -> dict:
+    """完整键集上的有效配置；只对显式覆盖该接口的插件调用。
+
+    与 ``_normalize_module_config`` 的稀疏补丁归一分开：这里的入参已经包含默认
+    值与已存槽，模块可以据此施加「单键更新也要看组合」的约束。
+    """
+    cls = MODULE_REGISTRY.get(module_id)
+    fn = getattr(cls, "normalize_effective_config", None) if cls is not None else None
+    if not callable(fn):
+        return config
+    try:
+        out = fn(dict(config))
+    except Exception as exc:  # noqa: BLE001 —— 归一失败不阻断配置读取/写入
+        logger.log(f"[模块配置] {module_id} 有效配置归一失败，按原样继续: {exc!r}", "WARNING")
+        return config
+    return out if isinstance(out, dict) else config
+
+
+def _uses_effective_config(module_id: str) -> bool:
+    """模块是否显式接入合并态配置（覆盖了 ``normalize_effective_config``）。
+
+    未接入的插件保持原稀疏槽语义：单键补丁只带提交键，不做默认值合并。
+    不继承 ``ActivityModule`` 的测试夹具/旧式注册项按未接入处理。
+    """
+    cls = MODULE_REGISTRY.get(module_id)
+    if cls is None:
+        return False
+    try:
+        return overrides_classmethod(cls, "normalize_effective_config")
+    except AttributeError:
+        return False
+
+
 def _project_config(module_id: str, config: dict) -> dict:
     """有效配置投影：默认值 ∪ 归一结果 → 只保留该模块声明的键。
 
     摘要等派生信息只认这份数据（旧键已折算、未知键已剔除、默认值已补齐）。
+    合并态插件在「默认值 ∪ 已存值」上归一，保证摘要、能力预检与实例一致。
     """
     base = _module_config_defaults(module_id)
-    eff = _normalize_module_config(module_id, dict(config))
+    if _uses_effective_config(module_id):
+        merged = dict(base)
+        merged.update({k: v for k, v in config.items() if k in base})
+        eff = _normalize_effective_config(module_id, merged)
+    else:
+        eff = _normalize_module_config(module_id, dict(config))
     merged = dict(base)
     if isinstance(eff, dict):
         merged.update({k: eff[k] for k in base if k in eff})
@@ -983,7 +1023,15 @@ class SidecarService:
                 continue
             flat = _normalize_module_config(mid, flat)
             allowed = _module_config_defaults(mid)
-            kept = {k: flat[k] for k in allowed if k in flat}
+            if _uses_effective_config(mid):
+                merged = dict(allowed)
+                merged.update({k: flat[k] for k in allowed if k in flat})
+                eff = _normalize_effective_config(mid, merged)
+                # 旧存档同样只保留原有键：回填不补默认值，否则一次启动就会把
+                # 稀疏补丁膨胀成整份默认配置，再写盘时污染下一次升级的兼容判断。
+                kept = {k: eff[k] for k in allowed if k in flat and k in eff}
+            else:
+                kept = {k: flat[k] for k in allowed if k in flat}
             if kept:
                 slots[mid] = kept
         self._module_config_cache = slots
@@ -1447,6 +1495,10 @@ class SidecarService:
             rev = self._module_config_rev.get(module_id, 0)
         if cached:
             view.update(cached)
+        if _uses_effective_config(module_id):
+            # 合并态插件：表单与摘要读同一份有效配置。稀疏槽本身不展开联动键，
+            # 只在这里投影，持久化仍保持提交键集合。
+            view = _project_config(module_id, view)
         return self._attach_config_meta(module_id, view, rev=rev)
 
     def get_module_config(self, params):
@@ -1454,9 +1506,11 @@ class SidecarService:
         if not module_id:
             # 任务列表化之后没有「当前选中模块」可兜底：读谁的配置必须点名
             return (False, None, "缺少 module_id")
-        live = self._controller.active_module
-        if live is not None and getattr(live, "ID", None) == module_id:
+        live_id, live = self._controller.active_module_snapshot()
+        if live is not None and live_id == module_id:
             # 运行中：实例权威——同 id 的运行实例是唯一知道实况（_state）的地方。
+            # 身份取控制器的注册键（不是实例 ID）：历史/外置插件的类属性可能
+            # 缺失或与 manifest.ID 不一致，实时读取仍必须落回自己那个配置槽。
             # 修订号在读取实例前取好：之后若有配置写入，本次响应按旧版本被前端丢弃。
             with self._lock:
                 rev = self._module_config_rev.get(module_id, 0)
@@ -1489,10 +1543,22 @@ class SidecarService:
         # 只收该模块声明过的键（白名单 = DEFAULT_MODULE_CONFIG / 步骤 DEFAULT_CONFIG 的键集）
         config = _normalize_module_config(module_id, config)
         allowed = _module_config_defaults(module_id)
+        effective_mode = _uses_effective_config(module_id)
         try:
             with self._lock:
                 target = dict(self._module_config_cache.get(module_id) or {})
-                target.update({k: v for k, v in config.items() if k in allowed})
+                submitted = {k: v for k, v in config.items() if k in allowed}
+                target.update(submitted)
+                if effective_mode:
+                    # 合并态：默认值 ∪ 已存槽 ∪ 本次补丁一起归一，避免单键更新
+                    # 只按补丁自身判组合（直行档下打开录制、随后只切档位会复活录制）。
+                    merged = dict(allowed)
+                    merged.update(target)
+                    eff = _normalize_effective_config(module_id, merged)
+                    # 只持久化「原有键 / 本次提交键」的归一值：单键提交不应把
+                    # 无关的默认值写进存档（存档是稀疏补丁，不是有效配置快照）。
+                    keep = set(target) | set(submitted)
+                    target = {k: eff[k] for k in allowed if k in keep and k in eff}
                 self._module_config_cache[module_id] = target
                 self._module_config_rev[module_id] = self._module_config_rev.get(module_id, 0) + 1
                 snapshot = {mid: dict(cfg) for mid, cfg in self._module_config_cache.items() if cfg}
@@ -1901,7 +1967,11 @@ class SidecarService:
         )
 
     def install_asset_start(self, params):
-        """启动插件自有资产安装；URL、目标文件名与校验值全部来自插件/构建描述。"""
+        """启动插件自有资产安装；URL、目标文件名与校验值全部来自插件/构建描述。
+
+        资产必须落于 `paths.module_data_dir()`（`data/<manifest.ID>/`），禁下进程序根
+        （Velopack 升级整目录替换会抹掉），也不维护全局 `latest` 指针。
+        """
         with self._lock:
             if self._closed:
                 return (False, None, "正在关闭，无法安装资产")

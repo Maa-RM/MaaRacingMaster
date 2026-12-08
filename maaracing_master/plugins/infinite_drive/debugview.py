@@ -40,7 +40,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from maaracing_master.core.debug import _put_text
+from maaracing_master.core.debug import draw_debug_text
 
 from .session_layout import (
     SOURCE_CONTROL,
@@ -176,7 +176,7 @@ def _draw_lane_lines(img: np.ndarray, lane: dict) -> None:
             label += f" r{resid:+.2f}"
         if not accepted and ln.get("reject"):
             label += f" {ln['reject']}"
-        _put_text(img, label, (x, y), scale=0.36, color=col)
+        draw_debug_text(img, label, (x, y), scale=0.36, color=col)
 
 
 def _draw_horizon(img: np.ndarray, lane: dict) -> None:
@@ -188,7 +188,7 @@ def _draw_horizon(img: np.ndarray, lane: dict) -> None:
     y = int(_clamp(y_v * H / _DESIGN_H, 1, H - 2))
     for x in range(0, W, 16):
         cv2.line(img, (x, y), (min(x + 8, W), y), (150, 150, 150), 1)
-    _put_text(img, f"vanish {y_v:.0f}", (W - 96, max(12, y - 4)),
+    draw_debug_text(img, f"vanish {y_v:.0f}", (W - 96, max(12, y - 4)),
               scale=0.34, color=(170, 170, 170))
 
 
@@ -211,7 +211,7 @@ def _draw_cars(img: np.ndarray, lane: dict) -> None:
         tag = f"{conf:.2f}" if conf is not None else "car"
         if stale:
             tag += " stale"
-        _put_text(img, tag, (max(2, x1), max(12, y1 - 4)),
+        draw_debug_text(img, tag, (max(2, x1), max(12, y1 - 4)),
                   scale=0.36, color=col)
 
 
@@ -238,7 +238,7 @@ def _draw_lane_strip(img: np.ndarray, drive: dict) -> None:
     for i in range(-int(half), int(half) + 1):
         x = px(float(i))
         cv2.line(img, (x, y0 + 6), (x, H - 12), (92, 92, 92), 1)
-        _put_text(img, f"{i:+d}" if i else "0", (x - 6, H - 4),
+        draw_debug_text(img, f"{i:+d}" if i else "0", (x - 6, H - 4),
                   scale=0.32, color=(160, 160, 160))
 
     ego = _num(drive.get("ego_x"))
@@ -246,14 +246,14 @@ def _draw_lane_strip(img: np.ndarray, drive: dict) -> None:
         x = px(ego)
         cv2.drawMarker(img, (x, y0 + 10), _EGO_BGR,
                        cv2.MARKER_TRIANGLE_DOWN, 9, 2)
-        _put_text(img, f"ego {ego:+.2f}", (min(x + 4, W - 74), y0 + 14),
+        draw_debug_text(img, f"ego {ego:+.2f}", (min(x + 4, W - 74), y0 + 14),
                   scale=0.36, color=_EGO_BGR)
 
     target = _num(drive.get("target"))
     if target is not None and abs(target) <= half:
         x = px(target)
         cv2.line(img, (x, y0 + 4), (x, H - 14), _TARGET_BGR, 1)
-        _put_text(img, f"T {target:+.2f}", (min(x + 4, W - 74), y0 + 30),
+        draw_debug_text(img, f"T {target:+.2f}", (min(x + 4, W - 74), y0 + 30),
                   scale=0.36, color=_TARGET_BGR)
 
     states = drive.get("edge_states")
@@ -267,7 +267,7 @@ def _draw_lane_strip(img: np.ndarray, drive: dict) -> None:
     else:
         caption = _edge_caption(states, drive.get("edge_reason"))
         if caption:
-            _put_text(img, caption, (W - 205, y0 + 30),
+            draw_debug_text(img, caption, (W - 205, y0 + 30),
                       scale=0.34, color=(150, 150, 150))
 
     cars = []
@@ -286,7 +286,7 @@ def _draw_lane_strip(img: np.ndarray, drive: dict) -> None:
         col = _POINT_BLOCKED_BGR if z <= horizon else _CAR_STALE_BGR
         cv2.line(img, (x, y0 + 52), (x, y0 + 62), col, 2)
         if i < 3:
-            _put_text(img, f"{z:.0f}m", (min(max(x + 3, 2), W - 38),
+            draw_debug_text(img, f"{z:.0f}m", (min(max(x + 3, 2), W - 38),
                                           y0 + 56), scale=0.32, color=col)
 
 def _draw_readout(img: np.ndarray, snap: dict) -> None:
@@ -327,7 +327,7 @@ def _draw_readout(img: np.ndarray, snap: dict) -> None:
     cv2.addWeighted(overlay, 0.62, img, 0.38, 0, img)
     scale = 0.42 if W >= 1000 else 0.34
     for i, text in enumerate(lines):
-        _put_text(img, text, (8, 20 + i * 19), scale=scale, color=color)
+        draw_debug_text(img, text, (8, 20 + i * 19), scale=scale, color=color)
 
 
 def render_debug(frame_rgb: np.ndarray, snap: dict) -> np.ndarray:

@@ -1,18 +1,18 @@
 # 发版与提交纪律手册（RELEASE）
 
 > **本文是什么**：本项目的分支模型、PR 准入、commit 粒度与 amend 边界，以及完整的发版流程（清理 → 定版本号 → 主题 PR 合入 → release 收口 → 打 tag → 触发 CI/CD）。适用于任何会写远端历史的操作：push 分支、push 稳定线、打 tag、开 / 合 PR、发布。
-> **本文不是什么**：不是协作守则与知识路由（见 [AGENTS.md](../AGENTS.md)）；不是贡献者入门（见 [CONTRIBUTING.md](../CONTRIBUTING.md)）；不是分支模型的决策理由（见 [ADR-0028](adr/0028-arch-global-分支模型定为单主干与短命主题分支.md)）。
-> **信源等级**：L1 —— 可作「怎么提交、怎么发版」的直接依据；版本事实以 git tag 为准，本文不复制版本号。
+> **本文不是什么**：不是协作守则与知识路由（见 [AGENTS.md](../AGENTS.md)）；不是贡献者入门（见 [CONTRIBUTING.md](../CONTRIBUTING.md)）。
 > **真源路由**：版本号 = git tag（`git tag --sort=-v:refname`）；版本标记 = [latest_release.json](./latest_release.json)；玩家更新说明 = [update_log.md](./update_log.md)；发布流水线 = [.github/workflows/release.yml](../.github/workflows/release.yml)；打包脚本 = `scripts/release/assemble.ps1`。
-> **继承**：通用协作与信源规则见 [AGENTS.md](../AGENTS.md)；本文只补充本对象特有约束。
+> **继承**：通用协作规则见 [AGENTS.md](../AGENTS.md)；本文只补充本对象特有约束，版本事实以 git tag 为准、不复制版本号。
 
 当前发布模式：**单主干 + 短命主题分支**——一切工作从 `origin/master` 切出 `type/slug` 分支，一个主题收口即 squash 合入并删除该分支；`master` 历史保持线性，发版打 tag 触发 CI。
 
 ## 分支模型（单主干 + 短命主题分支）
 
-- **稳定线**（默认分支 `master`）是唯一的长期分支，**历史线性**：只收**沉淀**——一个主题收口（实现 + 回归 + 验收齐了）才经 PR 合入，合并时 CI 自动全量测试——稳定线上每个点都可运行、可发布。稳定线受 **GitHub 规则集（`stable-master-pr-only`）保护**：直接 push 一律被远端拒绝，只允许 **squash 压扁合并**（每个主题恰好一个 commit），**任何人（含仓库所有者）不可绕过**：规则集 `bypass_actors` 为空，`--admin` 也会被规则集拒绝。
+- **稳定线**（默认分支 `master`）是唯一的长期分支，**历史线性**：只收**沉淀**——一个主题收口（实现 + 回归 + 验收齐了）才经 PR 合入，合并时 CI 自动全量测试——稳定线上每个点都可运行、可发布。稳定线受 **GitHub 规则集（`stable-master-pr-only`）保护**：直接 push 一律被远端拒绝，只允许 **squash 压扁合并**（每个主题恰好一个 commit），**任何人（含仓库所有者）不可绕过**：规则集 `bypass_actors` 为空（`current_user_can_bypass` 为 `never`），传统分支保护 `enforce_admins=false` 的豁免不覆盖规则集，因此 `--admin` 也会被规则集拒绝。
+- **必需检查双登记迁移陷阱**：`stable-master-pr-only` 规则集与传统分支保护同时登记了必需检查（如 `单元测试 (pytest) (3.11)`），且「合入前分支须最新」由传统分支保护的 `strict=true` 承载（规则集侧为 `strict=false`）。后续若退役传统分支保护，必须先确认规则集侧已持有全部必需检查并同步开启严格最新要求，否则会静默丢失 CI 门禁与最新性校验。
 - **主题分支**：一切工作从 `origin/master` 切出，**一个主题一条，收口即合入、合入即删**（仓库开着 `delete_branch_on_merge`）。**分支是脚手架，不是档案**——跨周工作按**可交付里程碑**拆成多条分支，每条都能独立合入并保持 master 可运行。
-- **命名规范**（[Conventional Branch](https://conventional-branch.github.io/)，CI 硬拦，ADR-0028）：
+- **命名规范**（[Conventional Branch](https://conventional-branch.github.io/)，CI 硬拦）：
 
   | 类型 | 用途 | 示例 |
   | --- | --- | --- |
@@ -30,8 +30,8 @@
 ## PR 准入（开 PR 前自检）
 
 - **命名**：`type/slug`（见上表）。CI 硬拦不合规的头分支；`dependabot/**` 豁免。
-- **体积**：超软线（阈值与判定以 [`tools/pr_conventions.py`](../tools/pr_conventions.py) 为准）在 PR 描述里写清为何不能拆；它不阻断，也不要为凑数字拆成「看不见全貌」的碎 PR。
-- **门禁自伤**：同一个 PR 既改门禁定义（`.github/workflows/**` 含锁文件、`tools/pr_conventions.py`）、又在测试上做减法（删用例、加 skip、放宽断言）时，必须人工复核并写明理由。**「为变绿改门禁」不接受**。机检由 **base 上的检查器副本**执行、PR 快照只作 diff 输入——改检查器本身的 PR 由旧判据判定，另加「门禁定义改动」警告提示人工复核。
+- **体积**：只设软线、不做硬拦截——超软线（阈值与判定以 [`tools/pr_conventions.py`](../tools/pr_conventions.py) 为准）只在 PR 输出警告、要求在描述里写清为何不能拆，不阻断合入（硬门槛只会逼出碎 PR、夹带格式化或绕过门禁）。
+- **门禁自伤与信任边界**：同一个 PR 既改门禁定义（`.github/workflows/**` 含锁文件、`tools/pr_conventions.py`）、又在测试上做减法（删用例、加 skip、放宽断言）时，必须人工复核并写明理由。**「为变绿改门禁」不接受**。机检由 **base 上的检查器副本**执行、PR 快照只作 diff 输入——但工作流定义仍来自 PR 快照（可被替换为空跑或伪造同名检查）；当前仓库级 Actions 策略列表为空且未接入外部检查上报 App，因此机检对恶意 PR 只构成提示，**门禁定义改动的实际信任边界是人工逐行复核**。
 - **一个 PR 一个主题**：人判，无自动检查——主题是否单一由评审决定。混杂时拆 PR，不靠描述掩盖。
 
 ## commit 粒度
@@ -44,7 +44,7 @@
 
 ### 退役、改名、目录瘦身类提交
 
-提交前全仓 grep 旧名——模块名、节点前缀、章节号、目录名都算。旧名残留会以幽灵登记（日志站点、注册表条目、文档指针）的形式继续被机检当真，或让指向虚空的指针静默通过。grep 范围含生产代码、测试、工具与 L1~L3 文档；L4 历史记录（ADR、[update_log.md](./update_log.md)）按定义保留旧名。
+提交前全仓 grep 旧名——模块名、节点前缀、章节号、目录名都算。旧名残留会以幽灵登记（日志站点、注册表条目、文档指针）的形式继续被机检当真，或让指向虚空的指针静默通过。grep 范围含生产代码、测试、工具与现行文档；历史更新说明（[update_log.md](./update_log.md)）按定义保留当期旧名。
 
 ### amend 的边界
 
@@ -112,7 +112,7 @@
 
 ### ③ 主题改动先合入（前置）
 
-本轮待发的功能 / 修复 / 文档 / CI 改动按**一个主题一条 PR**分别合入 master，**不写版本日志、不写版本标记、不打 tag**——那三件事是 ④ ⑤ 的专属动作。这样每个主题 PR 的净增量就是该主题本身，release PR 的净增量就是「发版」这件事（[CONTRIBUTING](../CONTRIBUTING.md)「一个 PR 一个主题」、[ADR-0028](adr/0028-arch-global-分支模型定为单主干与短命主题分支.md)）。
+本轮待发的功能 / 修复 / 文档 / CI 改动按**一个主题一条 PR**分别合入 master，**不写版本日志、不写版本标记、不打 tag**——那三件事是 ④ ⑤ 的专属动作。这样每个主题 PR 的净增量就是该主题本身，release PR 的净增量就是「发版」这件事（[CONTRIBUTING](../CONTRIBUTING.md)「一个 PR 一个主题」）。
 
 1. 从 `origin/master` 切 `type/slug` 主题分支：`git switch -c <type>/<slug> origin/master`（并行工作时改用独立工作区）
 2. `git status --short` 查看未提交改动；提交按 pathspec 直提，避免把无关改动带进提交
@@ -189,6 +189,7 @@ powershell -File scripts\release\assemble.ps1 -Version <版本号> -RepoRoot <�
 - 自检：embedded Python import `maa/onnxruntime/cv2/numpy/rapidocr/windows_capture` + `maaracing_master` 打印 `__version__`
 - 注意 `-HostPython` 必须为 3.11（cp311）以匹配 embedded runtime；`-SkipPublish` 仅当 GUI 源指纹一致时复用缓存
 - 默认包不含深度/线观测权重，由可选模型包分发；要出离线全量包加 `-WithModels`
+- **模块资产落点与版本绑定边界**：Velopack 等整目录替换升级会整体替换程序内容目录，因此模块发起的下载资产（如模型权重）**严禁下进程序内容根**，一律落在用户数据根 `data/<manifest.ID>/`（经 `core/paths.py` 的 `module_data_dir()` 校验，禁止越界），已安装资产按内容摘要分目录跨程序版本复用。**禁止设置全局 `latest` 指针**（多版本程序共用用户目录会导致资产与程序版本不匹配）；文件清单、尺寸与 SHA256 归插件代码，发布 tag、资产文件名、包哈希与展开尺寸由构建生成的下载描述随主包分发（同 tag 资产不可变检查见 `.github/workflows/release.yml` 与 `tests/test_model_download_descriptor.py`）。
 - 本步需要 MSVC（编译 native Launcher）。没有本机 MSVC 时改用云端 `package-test.yml` 验证同一脚本（Windows runner + `mlocati/setup-msvc`），产物只上 artifact、不发布
 
 ### 不发版模式（不动程序代码 → 不 tag）

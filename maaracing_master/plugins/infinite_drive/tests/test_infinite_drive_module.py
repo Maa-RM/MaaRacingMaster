@@ -69,6 +69,58 @@ def test_straight_drive_clears_record_mode() -> None:
     assert InfiniteDriveModule.requires_exclusive_gamepad(depth_on) is False
 
 
+def test_invalid_drive_mode_falls_back_to_straight() -> None:
+    """非法字符串与非字符串档位回落默认档，不留给准入与实例各判一套。"""
+    normalize = InfiniteDriveModule.normalize_config
+    assert normalize({"drive_mode": "turbo"}) == {"drive_mode": "straight"}
+    assert normalize({"drive_mode": 3}) == {"drive_mode": "straight"}
+    assert normalize({"drive_mode": None}) == {"drive_mode": "straight"}
+    assert normalize({"drive_mode": "depth"}) == {"drive_mode": "depth"}
+
+
+def test_effective_config_applies_combination_rules() -> None:
+    """合并态：非法档 + 录制 → 直行且录制关；合法自动驾驶档保留开启。"""
+    eff = InfiniteDriveModule.normalize_effective_config
+    assert eff({"drive_mode": "unknown", "record_mode": True}) == {
+        "drive_mode": "straight", "record_mode": False, "round_total": 0}
+    assert eff({"drive_mode": "depth", "record_mode": True})["record_mode"] is True
+    assert eff({"drive_mode": "straight", "record_mode": True})["record_mode"] is False
+    assert eff({"drive_mode": "depth", "round_total": "垃圾"})["round_total"] == 0
+    assert eff({"drive_mode": "depth", "round_total": 999})["round_total"] == 99
+
+
+def test_single_key_record_toggle_does_not_resurrect_after_mode_switch() -> None:
+    """直行档下单键开录制被组合归一关掉；随后只切深度档，录制不复活。"""
+    m = _module()
+    out = m.set_module_config({"record_mode": True})
+    assert out["drive_mode"] == "straight" and out["record_mode"] is False
+    out = m.set_module_config({"drive_mode": "depth"})
+    assert out["record_mode"] is False
+    assert m.get_module_config()["record_mode"] is False
+
+
+def test_effective_config_drives_capabilities_and_summary() -> None:
+    """非法档 + 录制与直行档同判据：摘要、能力与独占口径一致。"""
+    cfg = {"drive_mode": "turbo", "record_mode": True}
+    assert InfiniteDriveModule.config_summary(cfg) == ["驾驶: 全程直行", "连刷不限"]
+    assert InfiniteDriveModule.required_capabilities(cfg) == InfiniteDriveModule.REQUIRES
+    assert InfiniteDriveModule.requires_exclusive_gamepad(cfg) is True
+
+
+def test_start_config_capabilities_match_instance_after_injection() -> None:
+    """同一份槽配置：准入口径与实例注入后的实际值一致，非法档位不再分叉。"""
+    slot = {"drive_mode": "turbo", "record_mode": True}
+    m = _module()
+    m.set_module_config(slot)
+    effective = m.get_module_config()
+    assert effective["drive_mode"] == "straight" and effective["record_mode"] is False
+    assert m.required_capabilities(slot) == InfiniteDriveModule.REQUIRES
+    assert m.requires_exclusive_gamepad(slot) is True
+    # 用注入后的实际值复算，能力与准入相同
+    assert m.required_capabilities(effective) == InfiniteDriveModule.REQUIRES
+    assert m.requires_exclusive_gamepad(effective) is True
+
+
 def test_set_module_config_ignores_non_dict_and_unknown_keys() -> None:
     m = _module()
     m.set_module_config("not-a-dict")  # type: ignore[arg-type]
@@ -173,6 +225,7 @@ def test_run_flow_stops_after_round_total(monkeypatch) -> None:
     """刷满设定轮数即正常收尾；0 = 不限维持连刷（停止信号仍优先）。"""
     m = _module()
     m._running = True
+    m.ctx = _StubCtx()
     m._graph = _AllOkGraph()
     m._round_total = 2
     seen: list[str] = []
@@ -187,6 +240,7 @@ def test_run_flow_stops_after_round_total(monkeypatch) -> None:
     # 不限档：不因轮数停（由停止信号收）；这里用桩在第 3 轮后给停止信号
     m2 = _module()
     m2._running = True
+    m2.ctx = _StubCtx()
     m2._graph = _AllOkGraph()
     m2._round_total = 0
     _stub_flow_steps(monkeypatch, m2)
@@ -424,10 +478,17 @@ class _EventPageGraph:
         if entry == m._EVENT_DISMISS:
             self.dismiss_clicks += 1
             return True
-        if entry == m._CARD_ANCHOR:
-            self.card_checks += 1
-            return self.dismiss_clicks > 0   # 关掉后选卡页才可见
         return False
+
+    def probe(self, node: str, **_kwargs):
+        from maaracing_master.core.nav_graph import ProbeOutcome
+        from maaracing_master.plugins.infinite_drive import module as m
+
+        if node == m._CARD_ANCHOR:
+            self.card_checks += 1
+            return (ProbeOutcome.HIT if self.dismiss_clicks > 0
+                    else ProbeOutcome.MISS)  # 关掉后选卡页才可见
+        return ProbeOutcome.MISS
 
 
 def test_wait_card_anchor_dismisses_event_page() -> None:
@@ -442,17 +503,23 @@ def test_wait_card_anchor_dismisses_event_page() -> None:
 
 def test_wait_card_anchor_skips_dismiss_when_page_absent() -> None:
     """事件页不在位（或已关）→ 不发任何空白点击，直接等选卡页。"""
-    from maaracing_master.plugins.infinite_drive import module as m
-
     class _NoEventGraph(_EventPageGraph):
         def run(self, entry: str, _reached: str | None = None, **kwargs) -> bool:
+            from maaracing_master.plugins.infinite_drive import module as m
+
             if entry == m._EVENT_ANCHOR:
                 self.event_checks += 1
                 return False
-            if entry == m._CARD_ANCHOR:
-                self.card_checks += 1
-                return True
             return False
+
+        def probe(self, node: str, **_kwargs):
+            from maaracing_master.core.nav_graph import ProbeOutcome
+            from maaracing_master.plugins.infinite_drive import module as m
+
+            if node == m._CARD_ANCHOR:
+                self.card_checks += 1
+                return ProbeOutcome.HIT
+            return ProbeOutcome.MISS
 
     graph = _NoEventGraph()
     ok = _step_module(graph)._wait_card_anchor(want_present=True)
@@ -486,15 +553,21 @@ class _ShopGraph:
         if entry.startswith("infinite_drive.选卡.r"):
             self.clicks += 1
             return True
-        if entry == self._m._CARD_ANCHOR:
+        return False
+
+    def probe(self, node: str, **_kwargs):
+        from maaracing_master.core.nav_graph import ProbeOutcome
+
+        if node == self._m._CARD_ANCHOR:
             self.anchor_checks += 1
             if self.clicks >= self.close_after:
-                return False  # 商店已自关
+                return ProbeOutcome.MISS  # 商店已自关（有效未命中）
             if self.blink and self.clicks >= 1:
                 self._blink_seen += 1
-                return self._blink_seen > 2  # 前两拍闪失，其后重现
-            return True
-        return False
+                return (ProbeOutcome.MISS if self._blink_seen <= 2
+                        else ProbeOutcome.HIT)  # 前两拍闪失，其后重现
+            return ProbeOutcome.HIT
+        return ProbeOutcome.MISS
 
 
 def _pick_module(graph, monkeypatch):
@@ -532,6 +605,77 @@ def test_pick_cards_budget_exhausted_fails_explicitly(monkeypatch) -> None:
 
     assert ok is False
     assert graph.clicks == 3  # card1 预算 = max_picks(1) + PICK_RESEND_BUDGET(2)
+
+
+def test_card_absence_unknown_never_confirms_closed(monkeypatch) -> None:
+    """选卡页查询一直未知：不能确认商店已关（不把未知当消失）。"""
+    from maaracing_master.core.nav_graph import ProbeOutcome
+    from maaracing_master.plugins.infinite_drive import module as m
+
+    class _UnknownGraph(_ShopGraph):
+        def probe(self, node: str, **_kwargs):
+            if node == self._m._CARD_ANCHOR:
+                self.anchor_checks += 1
+                return ProbeOutcome.NOT_READY
+            return super().probe(node)
+
+    monkeypatch.setattr(m, "STEP_POLL_S", 0.001)
+    graph = _UnknownGraph(close_after_clicks=1)
+    module = _step_module(graph)
+
+    assert module._wait_card_anchor(want_present=False, wait_s=0.05,
+                                    quiet_s=0.0) is False
+    assert graph.anchor_checks >= 1
+
+
+def test_card_absence_unknown_does_not_accumulate_silence(monkeypatch) -> None:
+    """MISS → NOT_READY → MISS 不能把中间的未知累计成「连续不在」。"""
+    from maaracing_master.core.nav_graph import ProbeOutcome
+    from maaracing_master.plugins.infinite_drive import module as m
+
+    class _BlinkGraph(_ShopGraph):
+        def probe(self, node: str, **_kwargs):
+            if node == self._m._CARD_ANCHOR:
+                self.anchor_checks += 1
+                seq = [ProbeOutcome.MISS, ProbeOutcome.NOT_READY, ProbeOutcome.MISS]
+                return seq[min(self.anchor_checks, len(seq)) - 1]
+            return super().probe(node)
+
+    monkeypatch.setattr(m, "STEP_POLL_S", 0.001)
+    graph = _BlinkGraph(close_after_clicks=1)
+    module = _step_module(graph)
+
+    assert module._wait_card_anchor(want_present=False, wait_s=0.3,
+                                    quiet_s=0.002) is True
+    # 第 2 拍未知必须重置静默起算点：错误实现会在第 2 拍就确认关闭
+    assert graph.anchor_checks >= 3
+
+
+def test_card_absence_does_not_confirm_from_single_miss_after_unknown(monkeypatch) -> None:
+    """未知之后隔了很久的单次 MISS 不能冒充「连续缺席」达门槛。"""
+    import time
+
+    from maaracing_master.core.nav_graph import ProbeOutcome
+    from maaracing_master.plugins.infinite_drive import module as m
+
+    class _SingleMissGraph(_ShopGraph):
+        def probe(self, node: str, **_kwargs):
+            if node == self._m._CARD_ANCHOR:
+                self.anchor_checks += 1
+                if self.anchor_checks == 1:
+                    return ProbeOutcome.NOT_READY
+                if self.anchor_checks == 2:
+                    time.sleep(0.04)  # 跨过静默门槛后再给唯一一次 MISS
+                    return ProbeOutcome.MISS
+                return ProbeOutcome.NOT_READY
+            return super().probe(node)
+
+    monkeypatch.setattr(m, "STEP_POLL_S", 0.001)
+    module = _step_module(_SingleMissGraph(close_after_clicks=1))
+
+    assert module._wait_card_anchor(want_present=False, wait_s=0.1,
+                                    quiet_s=0.03) is False
+    assert module._graph.anchor_checks >= 2
 
 
 # ---------- 卡面名优先级表（离线仿真） ----------
@@ -1197,6 +1341,26 @@ def test_hall_probe_skipped_in_entry_chain(monkeypatch) -> None:
     assert graph.probes == 1
 
 
+def test_hall_probe_cooldown_reuses_unknown_not_false(monkeypatch) -> None:
+    """限频窗口内复用最近结论：上次未知就不能把「没查」当有效确认不在。"""
+    from maaracing_master.core.nav_graph import ProbeOutcome
+    from maaracing_master.plugins.infinite_drive import module as m
+
+    class _UnknownHallGraph(_HallSeenGraph):
+        def probe(self, _node: str, **_kwargs):
+            self.probes += 1
+            return ProbeOutcome.NOT_READY
+
+    monkeypatch.setattr(m, "HALL_PROBE_INTERVAL_S", 100.0)
+    graph = _UnknownHallGraph()
+    mod = _step_module(graph)
+    mod._stage_index = m._SETTLE_STAGE_INDEX
+
+    assert mod._poll_hall() is None
+    assert mod._poll_hall() is None, "冷却窗口内必须复用未知，不能返回 False"
+    assert graph.probes == 1
+
+
 def test_step_stops_immediately_when_hall_detected(monkeypatch) -> None:
     """重发窗口里发现已回大厅：立刻收步，不再耗重发预算。"""
     from maaracing_master.plugins.infinite_drive import module as m
@@ -1392,6 +1556,7 @@ def _run_level_flow(levels, monkeypatch, *, target=1, round_total=1):
 
     mod = _module()
     mod._running = True
+    mod.ctx = _StubCtx()
     mod._graph = _AllOkGraph()
     mod._round_total = round_total
     monkeypatch.setattr(m, "_TARGET_LEVEL", target)
@@ -1506,6 +1671,7 @@ def test_settle_end_returns_to_activity_and_starts_new_round(monkeypatch) -> Non
     """终局结算（失败/本轮关卡跑满）不走放弃：回活动页后本轮结束，下一轮从关卡挑战重开。"""
     mod = _module()
     mod._running = True
+    mod.ctx = _StubCtx()
     mod._graph = _ModeLandedGraph()
     mod._round_total = 2
     seen: list[str] = []
@@ -1515,7 +1681,8 @@ def test_settle_end_returns_to_activity_and_starts_new_round(monkeypatch) -> Non
     monkeypatch.setattr(mod, "_drive", lambda phase: True)
     monkeypatch.setattr(mod, "_read_settlement", lambda: None)
     monkeypatch.setattr(mod, "_read_level", lambda: 1)
-    monkeypatch.setattr(mod, "_tlog", lambda msg, level="INFO": logs.append(msg))
+    monkeypatch.setattr(mod, "_tlog",
+                        lambda msg, level="INFO", layer="report": logs.append(msg))
 
     assert mod._run_flow(0) is True
     assert mod._round_no == 2
@@ -1523,14 +1690,39 @@ def test_settle_end_returns_to_activity_and_starts_new_round(monkeypatch) -> Non
     assert seen.count("准备·放弃") == 0      # 终局游戏已自动归零，不走放弃
     assert seen.count("关卡挑战") == 2       # 每轮都从活动页的关卡挑战重开
     assert mod._current_level == 0           # 关卡缓存随终局清空
-    assert any("终局" in line for line in logs)
+    assert any("已结算" in line for line in logs)
+
+
+def test_settle_end_unknown_aborts_instead_of_promoting(monkeypatch) -> None:
+    """终局落点重查耗尽仍然未知：本轮中止，不能按晋级再开一轮。"""
+    from maaracing_master.core.nav_graph import ProbeOutcome
+
+    class _ModeUnknownGraph(_AllOkGraph):
+        def probe(self, node: str, **_kwargs):
+            return ProbeOutcome.NOT_READY
+
+    mod = _module()
+    mod._running = True
+    mod.ctx = _StubCtx()
+    mod._graph = _ModeUnknownGraph()
+    mod._round_total = 2
+    logs: list[str] = []
+    _stub_flow_steps(monkeypatch, mod)
+    monkeypatch.setattr(mod, "_read_settlement", lambda: None)
+    monkeypatch.setattr(mod, "_tlog",
+                        lambda msg, level="INFO", layer="report": logs.append(msg))
+
+    assert mod._run_flow(0) is False
+    assert mod._round_no == 1, "落点未知时不得再开下一轮"
+    assert any("本轮中止" in line for line in logs)
 
 
 def test_settle_end_logs_failure_and_full_clear(monkeypatch) -> None:
     """终局日志按战绩记录区分失败与本轮跑满；活动页不在位不判终局。"""
     mod = _step_module(_ModeLandedGraph())
     logs: list[tuple[str, str]] = []
-    monkeypatch.setattr(mod, "_tlog", lambda msg, level="INFO": logs.append((msg, level)))
+    monkeypatch.setattr(mod, "_tlog",
+                        lambda msg, level="INFO", layer="report": logs.append((msg, level)))
 
     mod._current_level = 3
     mod.last_settlement = {"record": {"level": 3, "level_total": 5, "cleared": False}}
@@ -1541,7 +1733,7 @@ def test_settle_end_logs_failure_and_full_clear(monkeypatch) -> None:
     mod._current_level = 5
     mod.last_settlement = {"record": {"level": 5, "level_total": 5, "cleared": True}}
     assert mod._settle_ends_run() is True
-    assert "本轮关卡已跑满" in logs[-1][0] and logs[-1][1] == "INFO"
+    assert "通关" in logs[-1][0] and logs[-1][1] == "INFO"
 
     mod._graph = _AllOkGraph()
     mod._current_level = 2
@@ -1562,6 +1754,35 @@ def test_settle_land_confirm_covers_both_landings() -> None:
     assert node["recognition"]["type"] == "Or"
     assert set(node["recognition"]["param"]["any_of"]) == {
         "infinite_drive.__confirm.准备页", m._MODE_ANCHOR}
+
+
+def test_settlement_arrow_is_recognized_over_different_road_backgrounds() -> None:
+    import json
+    from pathlib import Path
+
+    from maaracing_master.core.image_io import read_rgb
+    from maaracing_master.core.template_match import find_any_cs
+    from maaracing_master.plugins.infinite_drive import IMAGE_DIR, PIPELINE_DIR
+
+    graph = json.loads((PIPELINE_DIR / "infinite_drive.json").read_text(encoding="utf-8"))
+    node = graph["infinite_drive.点下一关"]
+    recognition = node["recognition"]["param"]["custom_recognition_param"]
+    settle = node["action"]["param"]["custom_action_param"]["settle"]
+    fixtures = Path(__file__).with_name("fixtures")
+    for name, arrow_visible in (("lane_mark", True), ("plain_road", True), ("preparation", False)):
+        # 夹具为原始搜索区裁片，保留真机像素尺度，不含区外信息。
+        frame = read_rgb(fixtures / f"settlement_next_{name}.png")
+        assert frame is not None
+        for params in (recognition, settle):
+            box, score, _ = find_any_cs(
+                frame, params["templates"], [IMAGE_DIR],
+                colorspace=params["colorspace"], threshold=params["threshold"],
+            )
+            assert (box is not None) == arrow_visible, (name, score)
+            if box is not None:
+                x1, y1, x2, y2 = box
+                assert 29 <= (x1 + x2) / 2 <= 33
+                assert 30 <= (y1 + y2) / 2 <= 35
 
 
 def test_start_assembles_startup_bundle_for_hall_return(monkeypatch) -> None:
@@ -1597,3 +1818,74 @@ def test_start_assembles_startup_bundle_for_hall_return(monkeypatch) -> None:
                           lifecycle=SimpleNamespace(running=True))
     assert m.InfiniteDriveModule(ctx).start() is False
     assert any("startup" in pipeline for pipeline, _ in plugins), plugins
+
+
+def _pipeline_graph() -> dict:
+    import json
+
+    from maaracing_master.plugins.infinite_drive import PIPELINE_DIR
+
+    return json.loads((PIPELINE_DIR / "infinite_drive.json").read_text(encoding="utf-8"))
+
+
+def test_entry_chain_orders_deep_pages_before_left_tab() -> None:
+    """起跑汇聚按「深度页面优先」排序：已到娱乐玩法/模式页时，tab 点击不得抢在前。"""
+    graph = _pipeline_graph()
+    nxt = graph["infinite_drive.__boot.dwell"]["next"]
+    assert nxt.index("infinite_drive.点比赛") == 0
+    tab = nxt.index("infinite_drive.点娱乐玩法")
+    assert nxt.index("infinite_drive.点极速狂飙卡片") < tab
+    assert nxt.index("infinite_drive.点关卡挑战") < tab
+    assert nxt.index("infinite_drive.__boot.滑左列") > tab
+
+
+def test_entry_targets_are_ocr_not_text_templates() -> None:
+    """入口四个节点全部走文字判据；带字模板退役后不得再被 pipeline 引用。"""
+    graph = _pipeline_graph()
+    cases = {
+        "infinite_drive.点娱乐玩法": "娱乐玩法",
+        "infinite_drive.点极速狂飙卡片": "极速狂飙",
+        "infinite_drive.__confirm.比赛页": "观战",
+        "infinite_drive.__confirm.娱乐玩法页": "极速狂飙",
+    }
+    for node, word in cases.items():
+        reco = graph[node]["recognition"]
+        param = reco["param"]
+        assert reco["type"] == "Custom", node
+        assert param["custom_recognition"] == "MaaRM_Ocr", node
+        assert word in param["custom_recognition_param"]["expected"], node
+    for node in ("infinite_drive.点娱乐玩法", "infinite_drive.点极速狂飙卡片"):
+        action = graph[node]["action"]["param"]["custom_action_param"]
+        assert "settle" not in action, f"{node} 的 settle 只认模板，换了 OCR 必须删"
+
+
+def test_entry_slide_uses_drag_and_page_frame() -> None:
+    """左列滑动：比赛页框架（左下角常驻入口）命中才滑；拖拽走 MaaRM_Input。"""
+    from maaracing_master.plugins.infinite_drive import IMAGE_DIR
+
+    graph = _pipeline_graph()
+    node = graph["infinite_drive.__boot.滑左列"]
+    reco = node["recognition"]
+    assert reco["type"] == "Or"
+    assert reco["param"]["any_of"] == ["infinite_drive.__confirm.比赛页"]
+    action = node["action"]
+    assert action["type"] == "Custom"
+    param = action["param"]
+    assert param["custom_action"] == "MaaRM_Input"
+    drag = param["custom_action_param"]["drag"]
+    assert drag["from"][1] > drag["to"][1], "向上滑，把底部 tab 拉进视野"
+    assert drag["duration_ms"] >= 400
+    assert node["next"] == ["infinite_drive.__confirm.娱乐玩法页"], \
+        "滑动只做只读确认，不再自带点击"
+    assert "maxTimes" not in node, "节点 schema 不支持 maxTimes，写了也不会生效"
+    assert not (IMAGE_DIR / "inf_rank_fun_tab.png").exists()
+    assert not (IMAGE_DIR / "inf_fun_card.png").exists()
+
+
+def test_entry_tab_step_slides_before_retry() -> None:
+    """模块层按 FLOW 单节点执行入口步，不跑 __boot.dwell 的 next；
+    娱乐玩法 tab 未命中时必须在重试前先滑左列，否则滑动节点永远不会被执行。"""
+    from maaracing_master.plugins.infinite_drive import module as m
+
+    assert m._STEP_SLIDE_BEFORE_RETRY["入口·娱乐玩法"] == \
+        "infinite_drive.__boot.滑左列"

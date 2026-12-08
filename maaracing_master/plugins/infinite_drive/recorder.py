@@ -103,7 +103,7 @@ class DriveRecorder:
         self.out_dir = Path(out_dir)
         self.jpeg_quality = int(jpeg_quality)
         self.pad_poll_hz = float(pad_poll_hz)
-        # 派发时刻捕获的业务组号（驾驶阶段卡）；worker 不读线程局部当前组。
+        # 派发时刻捕获的业务组号（本轮轮次卡）；worker 不读线程局部当前组。
         self._group_id = group_id
         # None = 每次采样自动找第一个已连接手柄（适配用户插哪个槽都行）
         self._pad_sampler = PadSampler(slot=pad_slot, log=self._log)

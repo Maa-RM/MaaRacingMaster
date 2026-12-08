@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""内置步骤的执行态与资源所有权（ADR-0018）。
+"""内置步骤的执行态与资源所有权。
 
 锁四件事：
 1. `execution_active` 覆盖模块与步骤两种执行体，而 `_running` / `module_active`
@@ -164,6 +164,56 @@ def test_step_active_is_true_during_run_and_reset_after(wired):
     assert wired._running is False, "_running 的语义是「有模块在跑」，步骤不得置真"
 
 
+class _RecordingGrp:
+    """记录开合次数的组桩：验证「组恰开一次、收一次」。"""
+
+    def __init__(self):
+        self.id = "g-step"
+        self.logs: list[tuple[str, str]] = []
+        self.ends: list[str | None] = []
+
+    def log(self, msg, level="INFO"):
+        self.logs.append((level, msg))
+
+    def end(self, outcome=None):
+        self.ends.append(outcome)
+
+
+def test_step_constructor_failure_still_closes_group(wired, monkeypatch):
+    """步骤构造抛异常：组已开，必须收一次，不能悬挂。"""
+    rec = _RecordingGrp()
+    opened: list[str] = []
+    monkeypatch.setattr(ctl, "_run_group",
+                        lambda title, kind="session": opened.append(title) or rec)
+
+    class _Boom(_Step):
+        def __init__(self, app, grp=None):
+            raise RuntimeError("构造失败")
+
+    monkeypatch.setattr(bs, "BUILTIN_STEPS", {"fake": _Boom})
+    with pytest.raises(RuntimeError, match="构造失败"):
+        wired.run_builtin_step("fake", {})
+    assert opened == [_Step.NAME]
+    assert rec.ends == ["failure"]
+    assert wired._step_active is False
+
+
+def test_required_resources_failure_still_closes_group(wired, monkeypatch):
+    """资源声明求值抛异常：与构造同一异常边界，组同样只收一次。"""
+    rec = _RecordingGrp()
+    monkeypatch.setattr(ctl, "_run_group", lambda title, kind="session": rec)
+
+    class _BadRes(_Step):
+        def required_resources(self, cfg):
+            raise RuntimeError("资源声明失败")
+
+    monkeypatch.setattr(bs, "BUILTIN_STEPS", {"fake": _BadRes})
+    with pytest.raises(RuntimeError, match="资源声明失败"):
+        wired.run_builtin_step("fake", {})
+    assert rec.ends == ["failure"]
+    assert wired._step_active is False
+
+
 def test_step_active_resets_even_when_step_raises(wired, monkeypatch):
     class _Boom(_Step):
         def run(self, *a, **k):
@@ -274,7 +324,7 @@ def test_run_mute_retries_until_audio_appears(monkeypatch):
     assert c._run_muted is True
     assert c._mute_original == [0.35]
     assert len(attempts) >= 3
-    # 措辞即归属（ADR-0017）：静音行以裸行进「其他日志」，前缀标明整轮边界，
+    # 措辞即归属：静音行以裸行进「其他日志」，前缀标明整轮边界，
     # 不得与「运行收尾」等生命周期组卡头撞名
     assert any("本轮开始：静音游戏" in msg for _, msg in grp.lines)
 

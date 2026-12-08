@@ -228,20 +228,26 @@ def match_template_cs(frame: np.ndarray, tpl: np.ndarray, *, colorspace: str = "
 def find_any_cs(frame: np.ndarray, names: list[str], image_dirs: list[Path], *,
                 colorspace: str = "rgb", threshold: float = 0.7,
                 thresholds: dict[str, float] | None = None,
-                scales=DEFAULT_SCALES, roi: Box | None = None) -> tuple[Box | None, float, str]:
+                scales=DEFAULT_SCALES, roi: Box | None = None,
+                stats: dict | None = None) -> tuple[Box | None, float, str]:
     """v4 多候选匹配：逐模板独立阈值（arbitration.template_thresholds）+ colorspace。
 
     未命中时置信度仍是**真实最高分**（不是 0）：调用方靠它打「ROI 内最高分」，
     恒返回 0 会把「差一点命中」和「完全不沾边」抹成同一行日志。
+
+    stats：可选出参。写入本次参与计算的模板数与请求数；全候选不可读时
+    ``loaded == 0``，调用方据此区分「有效未命中」与「本次没有取得识别依据」。
     """
     thresholds = thresholds or {}
     best_box, best_hit_val, best_name = None, 0.0, ""
     best_scale: float | None = None
     best_miss_val = 0.0
+    loaded = 0
     for name in names:
         tpl = load_template(name, image_dirs)
         if tpl is None:
             continue
+        loaded += 1
         hit_scale: list[float] = []
         box, val = match_template_cs(frame, tpl, colorspace=colorspace,
                                      threshold=float(thresholds.get(name, threshold)),
@@ -252,6 +258,9 @@ def find_any_cs(frame: np.ndarray, names: list[str], image_dirs: list[Path], *,
                 best_scale = hit_scale[-1] if hit_scale else None
         elif val > best_miss_val:
             best_miss_val = val
+    if stats is not None:
+        stats["requested"] = len(names)
+        stats["loaded"] = loaded
     if best_box is not None:
         _note_scale(best_name, best_scale)
         return best_box, best_hit_val, best_name
@@ -270,9 +279,10 @@ def _note_scale(name: str, scale: float | None) -> None:
     if key in _SCALE_NOTED:
         return
     _SCALE_NOTED.add(key)
+    # 采集纪律的提醒只进文件：面板是玩家叙事，不承载模板重裁这类开发告警。
     logger.log(
         f"模板「{name}」在 {scale:g} 档命中（多尺度把非 1:1 的模板兜住了）——"
-        f"按采集纪律应重裁成 720p 1:1，尺度档只当兜底", "WARNING")
+        f"按采集纪律应重裁成 720p 1:1，尺度档只当兜底", "DEBUG")
 
 
 def color_assert_ok(frame: np.ndarray, box: Box, sub_rect_norm: list[float],

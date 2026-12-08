@@ -22,7 +22,7 @@
 
 <p align="center">
   <a href="https://github.com/Maa-RM/MaaRacingMaster/releases">下载</a> ·
-  <a href="docs/CODE_WIKI.md">文档</a> ·
+  <a href="docs/README.md">文档</a> ·
   <a href="https://github.com/Maa-RM/MaaRacingMaster/issues">反馈</a>
 </p>
 

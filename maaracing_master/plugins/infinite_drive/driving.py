@@ -116,7 +116,13 @@ def _hud_signals() -> tuple[DriveSignal, ...]:
 
 
 def drive_hud_visible(frame) -> bool:
-    """优先看深色底的计分条，倒计时等计分条尚未出现时用齿轮。"""
+    """优先看深色底的计分条，倒计时等计分条尚未出现时用齿轮。
+
+    此处用模板图不用 OCR 的唯一正当理由是高频时序性能约束：控制环每拍
+    （50ms 量级）不可走任务调度或整帧 OCR，只在本进程裁小图直接匹配，
+    属性能限制而非「没有文案」。「得分速度」标签等带字模板已进
+    ``TEXT_BTN_DEBT`` 台账，换文案或换肤即失效。
+    """
     height, width = frame.shape[:2]
     for name, (x1, y1, x2, y2), threshold in _hud_signals():
         template = load_template(name, [IMAGE_DIR])

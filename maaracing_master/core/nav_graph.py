@@ -27,6 +27,9 @@
     引用 `<module>.` 节点名，业务层的边由业务层自己声明。把通用知识放进 core 是
     抽象，把某个模块的入口链放进 core 是过早抽象（本项目曾因此让 core 抄了三份
     同一张"全页面清单"，2026-09-10 归位）。
+    检测侧（`DetectionPlan`）绝不并入共用锚点：运行时阶段检测只扫 policy.json
+    装配的模块自有锚点集，共用图节点不进每帧检测环——共用锚点无 `order`（默认
+    `stage_priority=1000`），一旦并入会在局内帧抢先短路、破坏逐帧等价回归。
     图节点经 MaaFW Resource 原生执行；数据面由各插件在 Python 侧自行装载（归档鉴宝仍用
     其插件内 `core/v4_source.load_nav_source`）。校验走 `tools/pipeline/truth.py`。
 
@@ -38,6 +41,7 @@
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import shutil
 import tempfile
@@ -82,8 +86,7 @@ CORE_RES_DIR = Path(__file__).resolve().parent / "resources"
 # **为什么不是固定值**：调用者里有**毫秒级完成**的图——speedrush 门控每 0.5s 复查一次
 # 驾驶页锚点（单节点模板匹配）。原先固定 `sleep(0.2)` 会在任务已经完成后仍空等满 200ms，
 # 使每次调用不低于 200ms；实测它给该域驾驶主循环每 0.5s 插进一次 130~250ms 的停顿，
-# 把主循环压到 15.3Hz、帧间隔 P95 达 200ms（见
-# `plugins/_archive/speedrush/CODE_WIKI.md` §2.2 的实测记录）。
+# 把主循环压到 15.3Hz、帧间隔 P95 达 200ms（历史驾驶域实测事实）。
 # 退避上限 20ms 兜住 CPU：多秒级的长图按 50 次/秒轮询状态，代价可忽略。
 RUN_POLL_MIN_S = 0.001
 RUN_POLL_MAX_S = 0.02
@@ -100,6 +103,7 @@ STOP_SETTLE_TIMEOUT_S = 10.0
 # 不变、帧龄持续增长——这不是采集坏了。只有 frame=None（采集器已停/未启动）
 # 才是基础设施故障；静止帧继续复用，由步骤总时限兜底。
 FRAME_STATIC_WARN_MS = 2000.0
+_CAPTURE_STALE_DIAGNOSTIC = "capture_stale"
 
 # ---- 桥识别器的缺省参数（**与原生同名键的默认值不同，这是有意为之**）----
 # 原生：TemplateMatch.threshold 0.7 / ColorMatch.method 4(RGB) / ColorMatch.connected false
@@ -172,8 +176,10 @@ ACTION_NAME = "MaaRM_Click"
 class ProbeOutcome(str, Enum):  # noqa: UP042 —— StrEnum 会改变 str()/format() 的输出形态，非等价整理，另案评估
     """只读页面识别的三态结果。
 
-    `NOT_READY` 必须与「未命中」分开：框架在停止收摊期间会**忽略**新任务，
-    把它当 miss 会让上层把「查不了」误读成「页面不在」，进而空耗步级重试次数。
+    `HIT` / `MISS` 只由**一次完成的识别**给出：命中，或有效未命中。
+    `NOT_READY` 表示本次没有取得可用结果——停止收摊、无回执、桥异常、
+    缺帧、模板不可读。把它当 miss 会让上层把「查不了」误读成「页面不在」，
+    进而空耗步级重试次数或触发错误退路。
     """
 
     HIT = "hit"
@@ -186,13 +192,15 @@ class _ProbeRecord:
 
     状态机只有三条边：pending → completed（桥提交）、pending → stale（超时失效）。
     `stale` 记录是墓碑：桥的迟到回写会因状态不符被丢弃，绝不重建、绝不覆盖。
+    `completed` 记录携带三态结论：`hit` 是有效命中、`miss` 是有效未命中，
+    `not_ready` 表示本次没有取得可用证据（无识别详情、桥异常、模板不可读）。
     """
 
-    __slots__ = ("status", "hit", "error")
+    __slots__ = ("status", "outcome", "error")
 
     def __init__(self) -> None:
         self.status = "pending"
-        self.hit = False
+        self.outcome: ProbeOutcome | None = None
         self.error = ""
 # 输入原语：固定坐标点击 / 手柄按键——识别框帮不上的两种场合（唤醒点、页面回退）。
 INPUT_ACTION_NAME = "MaaRM_Input"
@@ -205,6 +213,62 @@ def _parse(raw: str) -> dict:
     except (ValueError, TypeError):
         return {}
     return val if isinstance(val, dict) else {}
+
+
+def _no_readable_template(stats: dict) -> bool:
+    """本次匹配是否一个模板都没读到（`find_any_cs` 的 stats 出参）。
+
+    全候选不可读时不能把「没有识别依据」当作有效未命中：页面状态仍未知。
+    """
+    return bool(stats.get("requested")) and not stats.get("loaded")
+
+
+def _recognizer_error(detail) -> str:
+    """从框架识别详情里取识别器自报的数据错误（截图失败 / 无识别依据 / 模板不可读）。
+
+    真实 SDK 的层次：``RecognitionDetail.best_result`` 是
+    ``CustomRecognitionResult``，自定义识别返回的 dict 在它的 ``detail`` 上；
+    And/Or 的 ``best_result`` 是 ``OrRecognitionResult(sub_results=[...])``，
+    错误藏在子识别详情里。``RecognitionDetail`` 自身没有 ``detail`` 字段——单测里
+    的 MagicMock 会凭空提供任意属性，不能拿它当形状依据。``raw_detail`` 是兜底：
+    某些版本把自定义详情直接留在原始 JSON 上。
+    """
+    seen: set[int] = set()
+    stack: list = [detail]
+    while stack:
+        item = stack.pop()
+        if item is None or id(item) in seen:
+            continue
+        seen.add(id(item))
+        inner = getattr(item, "detail", None)
+        if isinstance(inner, dict):
+            err = inner.get("error")
+            if err:
+                return str(err)
+        if isinstance(item, dict):
+            stack.extend(item.values())
+            continue
+        if isinstance(item, (list, tuple)):
+            stack.extend(item)
+            continue
+        # 只遍历框架的结果对象：MagicMock 的任意属性会返回新的子 mock，
+        # 无形状也无限深；dataclass 是 SDK 结果类型的可靠边界。
+        if not dataclasses.is_dataclass(item):
+            continue
+        for attr in ("best_result", "all_results", "filtered_results", "sub_results"):
+            value = getattr(item, attr, None)
+            if isinstance(value, (list, tuple)):
+                stack.extend(value)
+            elif value is not None:
+                stack.append(value)
+        raw = getattr(item, "raw_detail", None)
+        if isinstance(raw, dict):
+            err = raw.get("error")
+            if err:
+                return str(err)
+        elif isinstance(raw, list):
+            stack.extend(raw)
+    return ""
 
 
 class TemplateRecognizer(CustomRecognition):
@@ -235,6 +299,8 @@ class TemplateRecognizer(CustomRecognition):
         # 逐帧打就是稳态重复（实测单个常驻锚点每帧一条，占运行日志大头）。
         # 只在「从未命中 → 未命中」那一刻记一次，命中后清位以便下次再记。
         self._miss_nodes: set[str] = set()
+        # 模板全不可读按节点边沿报：配置坏了每帧都会到这里，逐帧打就是稳态重复。
+        self._unreadable_nodes: set[str] = set()
 
     def analyze(self, context, argv):
         p = _parse(argv.custom_recognition_param)
@@ -262,12 +328,21 @@ class TemplateRecognizer(CustomRecognition):
         x1, y1, x2, y2 = s_rect
         roi = (int(x1 * W), int(y1 * H), int((x2 - x1) * W), int((y2 - y1) * H))
         arb = (p.get("arbitration") or {}).get("template_thresholds") or None
+        stats: dict = {}
         box, score, hit_name = find_any_cs(
             rgb, names, self._graph.image_dirs,
             colorspace=p.get("colorspace", "rgb"),
             threshold=float(p.get("threshold", DEFAULT_TEMPLATE_THRESHOLD)),
-            thresholds=arb, roi=roi)
+            thresholds=arb, roi=roi, stats=stats)
         if box is None:
+            if _no_readable_template(stats):
+                # 全候选都读不到：框架跑完了一次识别，但没有产生可用的负证据。
+                # 探针据此归 NOT_READY，不能把「模板缺失」当成「页面不在」。
+                if argv.node_name not in self._unreadable_nodes:
+                    self._unreadable_nodes.add(argv.node_name)
+                    self._graph._log(f"[v4] 「{argv.node_name}」模板全部不可读"
+                                     f"（{names}），本次未取得识别依据", "ERROR")
+                return self.AnalyzeResult(box=None, detail={"error": "模板不可读"})
             name = argv.node_name
             self._graph._publish_nav(name, phase="miss", score=float(score))
             if name not in self._miss_nodes:
@@ -278,6 +353,7 @@ class TemplateRecognizer(CustomRecognition):
                                  f"{score:.3f}，模板 {names}）", "DEBUG")
             return self.AnalyzeResult(box=None, detail={"score": round(score, 3)})
         self._miss_nodes.discard(argv.node_name)
+        self._unreadable_nodes.discard(argv.node_name)
 
         if guard.get("templates") and p.get("templates"):
             # template+guard：主命中后守卫必须同帧命中（保险丝）；point 的识别
@@ -564,18 +640,47 @@ class ProbeAction(CustomAction):
             self._graph._log("[只读识别] 桥参数缺失（probe_id/node），本次按无结果", "WARNING")
             return True
         if context is None:
-            self._graph._commit_probe(pid, error="context 缺失")
+            self._graph._commit_probe(pid, outcome=ProbeOutcome.NOT_READY,
+                                      error="context 缺失")
             return True
         try:
+            # CustomAction.RunArg 无 image 字段（不同于识别桥的 argv.image），
+            # 须由桥调 probe_frame() 从中心缓存自取一帧。
             frame = self._graph.probe_frame()
             if frame is None:
-                self._graph._commit_probe(pid, error="截图失败")
+                self._graph._commit_probe(pid, outcome=ProbeOutcome.NOT_READY,
+                                          error="截图失败")
                 return True
             detail = context.run_recognition(node, frame)
-            hit = bool(detail.hit) if detail is not None else False
-            self._graph._commit_probe(pid, hit=hit)
+            if detail is None:
+                # 框架没有返回识别详情：这次没有取得「页面在不在」的证据，
+                # 不能把 None 压成 hit=False 交给上层当未命中。
+                self._graph._commit_probe(pid, outcome=ProbeOutcome.NOT_READY,
+                                          error="无识别详情")
+                return True
+            hit = bool(getattr(detail, "hit", False))
+            if hit:
+                # 识别回调抛异常时，MaaFW 5.12.3 仍返回 hit=True 与零面积框。
+                # 零框不是页面证据：必须归入本次未取得结果，不能报 HIT。
+                box = _extract_reco_box(getattr(detail, "box", None))
+                if box is not None and (box[2] <= 0 or box[3] <= 0):
+                    self._graph._commit_probe(
+                        pid, outcome=ProbeOutcome.NOT_READY,
+                        error="识别框为空（识别链异常）")
+                    return True
+            if not hit:
+                err = _recognizer_error(detail)
+                if err:
+                    # 识别器自己报了数据错误（截图失败 / 无识别依据 / 模板不可读）：
+                    # 框架跑完了一次识别，但没有产生可用的负证据。
+                    self._graph._commit_probe(pid, outcome=ProbeOutcome.NOT_READY,
+                                              error=err)
+                    return True
+            self._graph._commit_probe(
+                pid, outcome=ProbeOutcome.HIT if hit else ProbeOutcome.MISS)
         except Exception as exc:  # noqa: BLE001 —— 桥异常只能自己记账，框架不传播
-            self._graph._commit_probe(pid, error=f"{type(exc).__name__}: {exc}")
+            self._graph._commit_probe(pid, outcome=ProbeOutcome.NOT_READY,
+                                      error=f"{type(exc).__name__}: {exc}")
         return True
 
 
@@ -631,6 +736,34 @@ def _dispatch_click(
     return ok
 
 
+def _dispatch_drag(
+    graph,
+    node_name: str,
+    fx: float,
+    fy: float,
+    tx: float,
+    ty: float,
+    duration_ms: int,
+    *,
+    frame_size: tuple[int, int] | None,
+) -> bool:
+    """统一发布拖拽意图、派发 Clicker 并归类失败原因（InputAction 的 drag 通路）。"""
+    if frame_size is not None:
+        w, h = frame_size
+        graph._publish_intent(node_name, fx * w, fy * h, "pending")
+    graph.last_click_sent = True
+    ok = graph.drag(fx, fy, tx, ty, duration_ms)
+    if frame_size is not None:
+        w, h = frame_size
+        graph._publish_intent(node_name, tx * w, ty * h, "ok" if ok else "failed")
+    if not ok:
+        reason = graph.last_click_error
+        graph._log(f"[跳转图] 节点「{node_name}」拖动未到位", "WARNING")
+        if reason:
+            graph._log(f"[跳转图] 节点「{node_name}」拖动失败原因: {reason}", "DEBUG")
+    return ok
+
+
 def _extract_reco_box(raw_box) -> tuple[float, float, float, float] | None:
     """从 MaaFW Rect / 4 元序列解出 (x, y, w, h)；测试未桩 box 时返回 None。"""
     try:
@@ -644,7 +777,7 @@ def _extract_reco_box(raw_box) -> tuple[float, float, float, float] | None:
 
 
 def _check_reco_box(
-    graph, argv, *, allow_inverse: bool = False,
+    graph, argv, *, allow_inverse: bool = False, action_word: str = "点击",
 ) -> tuple[bool, tuple[float, float, float, float] | None]:
     """校验识别命中框非空；回调异常时 MaaFW 会带着零面积框 (0,0,0,0) 进动作。
 
@@ -663,7 +796,7 @@ def _check_reco_box(
         # 错位或无依据的屏幕位置——拒绝执行，节点走 on_error，故障留在日志里。
         graph._log(
             f"[v4] 「{argv.node_name}」识别框为空 (rect=({rx},{ry},{rw},{rh}))，"
-            "拒绝点击——请排查识别链路", "ERROR")
+            f"拒绝{action_word}——请排查识别链路", "ERROR")
         return False, None
     return True, box
 
@@ -723,6 +856,8 @@ class ClickAction(CustomAction):
         固定 800ms 让动作节点在画面已切走后仍挂着，节点标注比画面晚 0.75~0.85s。
         这里只把「固定睡」换成**有上限**的条件等待，不改步级重试的窗口、轮询与
         重发上限；条件不满足（点了没反应、按钮还在）时行为与旧版完全一致。
+        为何不用节点级 `inverse` 探针表达「按钮已消失」：需要另建探针节点、由 Python
+        再驱动一次跑图，且受节点 `rate_limit` 节流，不如动作内部轻量轮询贴合需求。
 
         返回值 = 「源按钮是否已消失」这一点击生效信号，供步级机当 verdict：
         True=按钮消失（点击生效）；False=兜底时限内按钮仍在（点击被吞）；
@@ -806,19 +941,21 @@ GAMEPAD_BUTTONS = {
 
 
 class InputAction(CustomAction):
-    """输入原语动作：固定坐标点击、手柄按键——MaaRM_Click 覆盖不到的两种场合。
+    """输入原语动作：固定坐标点击、手柄按键、两点拖拽——MaaRM_Click 覆盖不到的三种场合。
 
     为什么必须自建而不用框架内置 action：v4 的 Tasker 绑的是 WgcapController，
     它的 click/click_key/key_down/… 全部 `return True` 占位（宪法 6：帧只从中心
     缓存来，输入也不经框架通道）。内置动作在这里会**假成功**——日志干净、屏幕上
     什么都不发生。真实输入只有这一条通路，与 MaaRM_Click 同一个出口。
 
-    节点参数（point / button 二选一，同给或都不给都算配置错误）：
+    节点参数（point / button / drag 三选一，多给或都不给都算配置错误）：
         point         [cx, cy]  归一化 0..1（与真源一切几何同族），走 graph.click
         button        "B"       GAMEPAD_BUTTONS 表里的名字
+        drag          {from:[x, y], to:[x, y], duration_ms}
+                                两点拖拽，坐标同口径；用于滑块、长按拖动这类动作
         timeout_s     20.0      point：手柄导航到位的等待上限
         duration      0.15      button：按住时长（秒）
-        wait_after_ms 800       输入后的停顿（页面动画），两种模式共用
+        wait_after_ms 800       输入后的停顿（页面动画），三种模式共用
     """
 
     def __init__(self, graph: NavGraph):
@@ -827,13 +964,16 @@ class InputAction(CustomAction):
 
     def run(self, context, argv):
         p = _parse(argv.custom_action_param)
-        point, button = p.get("point"), p.get("button")
-        if (point is None) == (button is None):
-            self._graph._log(f"[v4] 「{argv.node_name}」MaaRM_Input 参数非法：point 与 "
-                             f"button 必须且只能给一个（收到 {p!r}）", "ERROR")
+        point, button, drag = p.get("point"), p.get("button"), p.get("drag")
+        if sum(v is not None for v in (point, button, drag)) != 1:
+            self._graph._log(f"[v4] 「{argv.node_name}」MaaRM_Input 参数非法：point、"
+                             f"button、drag 必须且只能给一个（收到 {p!r}）", "ERROR")
             return False
-        return (self._run_point(argv, point, p) if point is not None
-                else self._run_button(argv, button, p))
+        if point is not None:
+            return self._run_point(argv, point, p)
+        if button is not None:
+            return self._run_button(argv, button, p)
+        return self._run_drag(argv, drag, p)
 
     def _sleep_after(self, p: dict) -> None:
         self._graph.ctx.lifecycle.sleep(float(p.get("wait_after_ms", 800)) / 1000.0)
@@ -880,6 +1020,36 @@ class InputAction(CustomAction):
         if not ok:
             self._graph._log(f"[v4] 「{argv.node_name}」按 {key} 未执行（手柄未绑定或仅 "
                              "gamepad 模式可用）", "WARNING")
+        self._sleep_after(p)
+        return ok
+
+    def _run_drag(self, argv, drag, p) -> bool:
+        if not isinstance(drag, dict):
+            self._graph._log(f"[v4] 「{argv.node_name}」drag 须为对象 "
+                             f"{{from:[x,y], to:[x,y], duration_ms:int}}，收到 {drag!r}", "ERROR")
+            return False
+        try:
+            fx, fy = float(drag["from"][0]), float(drag["from"][1])
+            tx, ty = float(drag["to"][0]), float(drag["to"][1])
+        except (KeyError, TypeError, ValueError, IndexError):
+            self._graph._log(f"[v4] 「{argv.node_name}」drag.from / drag.to 须为两个归一化数，"
+                             f"收到 {drag!r}", "ERROR")
+            return False
+        if not all(0.0 <= v <= 1.0 for v in (fx, fy, tx, ty)):
+            self._graph._log(f"[v4] 「{argv.node_name}」drag 坐标越界 {drag!r}（口径 0..1）",
+                             "ERROR")
+            return False
+        duration_ms = float(drag.get("duration_ms", 500))
+        duration_ms = min(3000.0, max(50.0, duration_ms))
+        ok_box, _box = _check_reco_box(self._graph, argv, action_word="拖动")
+        if not ok_box:
+            return False
+        self._graph._log(f"[v4] 「{argv.node_name}」拖拽 ({fx:.3f},{fy:.3f})→"
+                         f"({tx:.3f},{ty:.3f}) {duration_ms:.0f}ms", "DEBUG")
+        ok = _dispatch_drag(
+            self._graph, argv.node_name, fx, fy, tx, ty, int(duration_ms),
+            frame_size=_resolve_frame_size(self._graph),
+        )
         self._sleep_after(p)
         return ok
 
@@ -969,7 +1139,7 @@ def _post_pipeline_merged(resource: Resource, dirs: list[Path], tag: str,
     """
     def _lg(msg: str, level: str = "ERROR") -> None:
         if group_id is not None:
-            logger.log(msg, level, group_id=group_id)
+            logger.log(msg, level, group_id=group_id, fields={"layer": "detail"})
         else:
             logger.log(msg, level)
 
@@ -1037,11 +1207,13 @@ class NavGraph:
     """
 
     CLICK_POLL_S = 0.05   # 点击结果轮询间隔
+    CLICK_TIMEOUT_S = 20.0  # 拖动结果等待上限（submit 同步完成，仅防卡死）
     FOREGROUND_WARN_S = 5.0  # 前台校验告警节流（dwell 重试 600ms 一次，防空降）
 
     def __init__(self, ctx):
         self.ctx = ctx
         self._last_fg_warn = 0.0
+        self._last_drag_mode_warn = 0.0
         self.image_dirs = [CORE_RES_DIR / "image"]
         # core 侧跨模块内容按存在性纳入：共享默认值文件（default_pipeline.json）
         # 常驻；共用链节点目录尚无内容，目录不存在或无 json 时不该让 load() 对着
@@ -1077,7 +1249,7 @@ class NavGraph:
         self._loaded = False
         self._last_frame = None   # 最近一次识别帧（只为动作桥换算框中心提供尺寸）
         # 本图当前挂靠的业务组号：由插件在开组/收组时同步（派发时刻快照），
-        # core 不自己开组（ADR-0007 决策 2）；None = 无组可挂，日志按跨切面散行。
+        # 组边界由业务层声明，core 不自己开组；None = 无组可挂，日志按跨切面散行。
         self._log_gid: str | None = None
         # 基础设施故障通道：动作桥判定为「不是视觉没命中、而是执行环境坏了」时
         # 记在这里，轮询循环与收尾各查一次。MaaFW 的 on_error 会把动作失败与
@@ -1110,11 +1282,15 @@ class NavGraph:
         """同步本图日志挂靠的业务组号（插件在组开/关时调用，不跨线程读隐式当前组）。"""
         self._log_gid = group_id
 
-    def _log(self, msg: str, level: str = "INFO") -> None:
-        if self._log_gid is not None:
-            logger.log(msg, level, group_id=self._log_gid)
+    def _log(self, msg: str, level: str = "INFO", *, diagnostic: str | None = None) -> None:
+        group_id = self._log_gid
+        fields = {"layer": "detail"}
+        if diagnostic is not None:
+            fields["diagnostic"] = diagnostic
+        if group_id is not None:
+            logger.log(msg, level, group_id=group_id, fields=fields)
         else:
-            logger.log(msg, level)
+            logger.log(msg, level, fields=fields if diagnostic is not None else None)
 
     @property
     def last_outcome(self) -> str | None:
@@ -1174,7 +1350,7 @@ class NavGraph:
             if now - self._last_static_warn >= 10.0:
                 self._last_static_warn = now
                 self._log(f"[跳转图] 画面已 {age:.0f}ms 无更新（加载页/后台暂停），"
-                          "继续使用最后一帧等待", "WARNING")
+                          "继续使用最后一帧等待", "WARNING", diagnostic=_CAPTURE_STALE_DIAGNOSTIC)
 
     # ---------- 调试流：导航段的状态与指针快照 ----------
 
@@ -1332,8 +1508,9 @@ class NavGraph:
         import cv2
         return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
 
-    def _commit_probe(self, probe_id: str, *, hit: bool = False, error: str = "") -> bool:
-        """提交一次识别结果。**只接受仍为 pending 的记录**。
+    def _commit_probe(self, probe_id: str, *, outcome: ProbeOutcome,
+                      error: str = "") -> bool:
+        """提交一次识别结论。**只接受仍为 pending 的记录**。
 
         这是迟到回写的唯一闸门：超时把记录置 `stale` 后，在途回调再来提交会因
         状态不符被丢弃。只标记不检查等于没标记——A0 实测：无检查时迟到回写能把
@@ -1343,7 +1520,7 @@ class NavGraph:
             rec = self._probe_records.get(probe_id)
             if rec is None or rec.status != "pending":
                 return False
-            rec.hit = hit
+            rec.outcome = outcome
             rec.error = error
             rec.status = "completed"
             return True
@@ -1412,6 +1589,61 @@ class NavGraph:
         self._last_click_error = "navigate"
         return False
 
+    def drag(self, from_cx: float, from_cy: float, to_cx: float, to_cy: float,
+             duration_ms: int) -> bool:
+        """执行一次拖拽并等结果。模式与意图每次同步（设置页可热切）。
+
+        与 click 共用 Clicker 与失败原因槽；前台模式同样不抢前台。内置 Swipe 在
+        v4 控制器下全部占位（假成功），列表滚动只能走这条真实输入通道。
+        """
+        self._last_click_error = ""
+        if not self.ctx.lifecycle.running:
+            self._last_click_error = "stopped"
+            return False
+        if self.ctx.click_mode == "bg_winpos":
+            # bg_winpos 承诺「游戏动、鼠标不动」，连续拖动无法维持这个语义；
+            # 拒绝而不是偷偷移动光标，用户需要显式切到前台或 bg_cursor 模式。
+            self._last_click_error = "mode_unsupported"
+            now = time.monotonic()
+            if now - self._last_drag_mode_warn >= self.FOREGROUND_WARN_S:
+                self._last_drag_mode_warn = now
+                self._log("[v4] 后台移窗口模式不支持拖拽，请切换「前台」或"
+                          "「后台(鼠标动)」模式", "WARNING")
+            return False
+        clicker = self._ensure_clicker()
+        clicker.set_mode(self.ctx.click_mode)
+        clicker.set_intent(self.ctx.intent_mode)
+        if clicker.need_foreground and not is_foreground(self.ctx.hwnd):
+            self._last_click_error = "not_foreground"
+            now = time.monotonic()
+            if now - self._last_fg_warn >= self.FOREGROUND_WARN_S:
+                self._last_fg_warn = now
+                self._log("[v4] 游戏窗口非前台，取消本次拖动（安全策略：不抢前台；"
+                          "可切后台(消息)方式或把游戏带到前台）", "WARNING")
+            return False
+        if not clicker.submit_drag(
+            from_cx, from_cy, to_cx, to_cy, duration_ms=duration_ms,
+            # should_abort 的语义是「返回 True = 需要中止」；running=True 表示
+            # 继续运行，必须取反。传反会在按下后第一拍就抬键，退化成一次点击。
+            should_abort=lambda: not self.ctx.lifecycle.running,
+        ):
+            self._last_click_error = "submit"
+            return False
+        deadline = time.monotonic() + self.CLICK_TIMEOUT_S
+        while time.monotonic() < deadline:
+            if not self.ctx.lifecycle.running:
+                self._last_click_error = "stopped"
+                return False
+            res = clicker.consume_result()
+            if res is not None:
+                ok = bool(res.get("ok"))
+                if not ok:
+                    self._last_click_error = "navigate"
+                return ok
+            time.sleep(self.CLICK_POLL_S)
+        self._last_click_error = "navigate"
+        return False
+
     def _ensure_clicker(self) -> Clicker:
         if self._clicker is None:
             self._clicker = Clicker(self.ctx.hwnd, self.ctx.click_mode)
@@ -1436,8 +1668,9 @@ class NavGraph:
         `probe()` 表达「问一句页面在不在」。同一个真源节点两边都能跑，但只有
         `run()` 会进 `_debug_scope`（开 nav 段、按段策略落盘）。
 
-        三态返回见 `ProbeOutcome`。`NOT_READY` 与 `MISS` 必须分开处理——前者是
-        「框架还在收摊、这次没查成」，后者是「查了、页面不在」。
+        三态返回见 `ProbeOutcome`。只有完成的识别才给出 `HIT` / `MISS`；停止、
+        无回执、桥异常、缺帧和超时收摊都归 `NOT_READY`（本次未取得结果），
+        上层不得按「页面不在」去重试或续跑。
 
         串行前提：同一实例上 `run()` / `probe()` 不得重叠，由调用方保证（模块
         单线程驾驶流程）。这里不加串行锁，锁只保护结果记录的状态转换。
@@ -1497,12 +1730,13 @@ class NavGraph:
             with self._probe_lock:
                 rec = self._probe_records.pop(probe_id, None)
             if rec is None or rec.status != "completed":
-                # 桥没提交：任务失败、节点未命中到入口，或桥被框架丢弃
-                return ProbeOutcome.MISS
+                # 桥没提交：任务失败、节点没跑到入口，或桥被框架丢弃。
+                # 这次没有取得「页面在不在」的证据，不能按未命中驱动退路。
+                self._log(f"[只读识别] 任务结束但桥无回执（{node}），本次未取得结果", "DEBUG")
+                return ProbeOutcome.NOT_READY
             if rec.error:
-                self._log(f"[只读识别] 桥异常（{node}）：{rec.error}", "DEBUG")
-                return ProbeOutcome.MISS
-            return ProbeOutcome.HIT if rec.hit else ProbeOutcome.MISS
+                self._log(f"[只读识别] 未取得识别结果（{node}）：{rec.error}", "DEBUG")
+            return rec.outcome or ProbeOutcome.NOT_READY
 
         # 超时：先失效（让在途回调的提交作废），再收摊。顺序不可换。
         with self._probe_lock:
@@ -1514,7 +1748,9 @@ class NavGraph:
         if settled and not still_stopping:
             with self._probe_lock:
                 self._probe_records.pop(probe_id, None)
-            return ProbeOutcome.MISS
+            # 已收摊只说明框架空闲，页面状态仍未知：不是一次有效未命中。
+            self._log(f"[只读识别] 探测超时且已收摊（{node}），本次未取得结果", "DEBUG")
+            return ProbeOutcome.NOT_READY
         # 收摊没确认：墓碑保留（不删），等下一次确认空闲时清；上层按未就绪处理，
         # 不得当作 miss 去重试——重试只会被框架忽略。
         self._log(f"[只读识别] 框架未收摊（{node}），本次未取得结果", "WARNING")
@@ -1562,6 +1798,8 @@ class NavGraph:
 
         手柄租约只在跑图期间持有：跑图结束立刻归还，模块外层的
         reset_device()（销毁手柄复位）才不会被租约不变量挡住。
+
+        串行前提：同实例上 `run()` / `probe()` 互不重叠由调用方保证，core 不加串行锁。
         """
         self._outcome = None
         with self._fatal_lock:
@@ -1824,7 +2062,8 @@ class WgcapController(CustomController):
             if now - self._stale_warn_at >= 10.0:
                 self._stale_warn_at = now
                 logger.log(f"[跳转图] 画面已 {age:.0f}ms 无更新（加载页/后台暂停），"
-                           "继续使用最后一帧", "WARNING")
+                           "继续使用最后一帧", "WARNING",
+                           fields={"layer": "detail", "diagnostic": _CAPTURE_STALE_DIAGNOSTIC})
         self.last_frame_id = int(fid)
         return np.ascontiguousarray(frame[:, :, ::-1])  # RGB → BGR（框架契约）
 

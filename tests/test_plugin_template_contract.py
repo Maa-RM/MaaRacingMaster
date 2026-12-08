@@ -6,17 +6,23 @@
 """
 from __future__ import annotations
 
+import importlib
 import importlib.util
+import sys
 import types
 from pathlib import Path
 
 
 def _template():
-    path = Path(__file__).resolve().parents[1] / "templates" / "plugin" / "module.py"
-    spec = importlib.util.spec_from_file_location("plugin_template_module", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    """以包形态加载模板：module.py 的 ID 从同包 manifest.py 引入。"""
+    root = Path(__file__).resolve().parents[1] / "templates" / "plugin"
+    pkg_name = "_maarm_plugin_template"
+    spec = importlib.util.spec_from_file_location(
+        pkg_name, root / "__init__.py", submodule_search_locations=[str(root)])
+    pkg = importlib.util.module_from_spec(spec)
+    sys.modules[pkg_name] = pkg
+    spec.loader.exec_module(pkg)
+    return importlib.import_module(f"{pkg_name}.module")
 
 
 def test_template_cleanup_returns_true():

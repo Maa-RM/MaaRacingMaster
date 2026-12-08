@@ -329,7 +329,10 @@ SITES: list[LogSite] = [
     _s('core/registry.py', '_register_entry', '[registry] 插件 {}: {} 非 ActivityModule 子类，跳过', 'WARNING', 'state', 'cross', '状态跃迁/可恢复降级：WARNING 不静默；发生在组外线程，无归属可挂。'),
     _s('core/registry.py', '_discover_plugins', '[registry] 用户插件 {} 包初始化失败，跳过: {}', 'WARNING', 'state', 'cross', '状态跃迁/可恢复降级：WARNING 不静默；发生在组外线程，无归属可挂。'),
     _s('core/registry.py', '_register_entry', '[registry] 插件 {} 加载失败，跳过: {}', 'WARNING', 'state', 'cross', '状态跃迁/可恢复降级：WARNING 不静默；发生在组外线程，无归属可挂。'),
-    _s('core/registry.py', '_register_entry', '[registry] 用户插件 {} 与内置插件同 ID（{}），以内置版本为准，跳过', 'WARNING', 'state', 'cross', '双根同 ID 冲突的可见提示：用户根副本被视为过时残留，以内置为准；发生在组外线程，无归属可挂。'),
+    _s('core/registry.py', '_register_entry', '[registry] 插件 {} 与{}同 ID（{}），以先注册者为准，跳过', 'WARNING', 'state', 'cross', '双根同 ID 冲突的可见提示：点名先注册者（内置或另一份用户插件），后到副本跳过；发生在组外线程，无归属可挂。'),
+    _s('core/registry.py', '_register_entry', '[registry] 插件 {} 与内置步骤同 ID（{}），跳过', 'WARNING', 'state', 'cross', '插件与内置步骤共用任务 id 空间：注册期拒绝，避免配置归一和执行落到错误实现。'),
+    _s('core/registry.py', '_register_entry', '[registry] 插件 {}: 类 ID {} 与 manifest.ID {} 不一致，运行身份以 manifest.ID 为准', 'WARNING', 'state', 'cross', '历史插件诊断：类属性可保留旧值，但宿主身份统一取 manifest.ID。'),
+    _s('core/registry.py', '_register_entry', '[registry] 插件 {}: 声明了配置面 {} 但未实现 set_module_config，拒绝注册（配置无法注入）', 'WARNING', 'state', 'cross', '声明了配置面却没有注入入口：注册期拒绝，避免面板改动静默失效；发生在组外线程，无归属可挂。'),
 
     # ---- core/sidecar.py ----
     # set_run_queue 的任务列表回显已降为 DEBUG（面板降噪，见 test_panel_noise_lines_are_file_only）。
@@ -346,6 +349,7 @@ SITES: list[LogSite] = [
     _s('core/sidecar.py', 'SidecarService._restore_profile', '历史点击方式 gamepad 已下线，自动迁移为 bg_winpos', 'INFO', 'cross', 'cross', '启动期一次性迁移回显：旧「后台(手柄)」点击方式折成 bg_winpos，发生在偏好恢复阶段、无业务组。'),
     _s('core/sidecar.py', '_save_profile', '[sidecar] 偏好落盘失败: {}', 'WARNING', 'cross', 'cross', 'RPC 设置回显/派发异常：GUI 请求线程的跨切面事件，无业务组。'),
     _s('core/sidecar.py', '_normalize_module_config', '[模块配置] {} 配置归一失败，按原样继续: {}', 'WARNING', 'cross', 'cross', '配置面演进的降级回显：发生在启动回填/RPC 请求线程，无业务组。'),
+    _s('core/sidecar.py', '_normalize_effective_config', '[模块配置] {} 有效配置归一失败，按原样继续: {}', 'WARNING', 'cross', 'cross', '配置面演进的降级回显：发生在启动回填/RPC 请求线程，无业务组。'),
     _s('core/sidecar.py', 'SidecarService.set_start_from', '断点模式: {} 将从「{}」开始运行', 'INFO', 'cross', 'cross', 'RPC 设置回显/派发异常：GUI 请求线程的跨切面事件，无业务组。'),
     _s('core/sidecar.py', 'SidecarService.start', '断点模式: 从 {} 开始运行', 'INFO', 'cross', 'cross', 'RPC 设置回显/派发异常：GUI 请求线程的跨切面事件，无业务组。'),
     _s('core/sidecar.py', 'SidecarService._check_sampler_stall', '[perf] 采样器已 {}s 未更新（采样线程可能卡死），面板数字为陈旧值', 'WARNING', 'state', 'cross', '状态跃迁/可恢复降级：WARNING 不静默；发生在组外线程，无归属可挂。'),
@@ -369,7 +373,6 @@ SITES: list[LogSite] = [
 
     # ---- core/template_match.py ----
     _s('core/template_match.py', 'load_template', '模板不存在: {}.png/.jpg（搜索 {} 个目录）', 'WARNING', 'state', 'cross', '状态跃迁/可恢复降级：WARNING 不静默；发生在组外线程，无归属可挂。'),
-    _s('core/template_match.py', '_note_scale', '模板「{}」在 {} 档命中（多尺度把非 1:1 的模板兜住了）——按采集纪律应重裁成 720p 1:1，尺度档只当兜底', 'WARNING', 'state', 'cross', '采集纪律的可恢复降级：多尺度兜住了非 1:1 的模板，属需要人回去重裁的信号；匹配发生在组外线程。'),
 
     # ---- core/wgcap.py ----
     _s('core/wgcap.py', 'WgcCapture.start.on_closed', 'WGC 捕获窗口已关闭', 'WARNING', 'state', 'cross', '状态跃迁/可恢复降级：WARNING 不静默；发生在组外线程，无归属可挂。'),
@@ -391,7 +394,7 @@ SITES: list[LogSite] = [
     # ---- core/nav_graph.py ----
     _s('core/nav_graph.py', '_post_pipeline_merged._lg', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：启动段未接组时回落散行。'),
     _s('core/nav_graph.py', 'NavGraph._log', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：图未被插件接组时（测试/独立使用）回落散行。'),
-    _s('core/nav_graph.py', 'WgcapController.screencap', '[跳转图] 画面已 {}ms 无更新（加载页/后台暂停），继续使用最后一帧', 'WARNING', 'state', 'cross', '状态跃迁/可恢复降级：WARNING 不静默；WGC 静止画面不出新帧，发生在导航轮询线程，无业务组。'),
+    _s('core/nav_graph.py', 'WgcapController.screencap', '[跳转图] 画面已 {}ms 无更新（加载页/后台暂停），继续使用最后一帧', 'WARNING', 'state', 'cross', '框架截图回调无业务组号；复用缓存帧时以 capture_stale 标记可恢复告警，保留原始记录。'),
 
     # ---- core/yolo_detector.py ----
     # __init__ 的设备/缓存加载判定已降为 DEBUG（面板降噪，见 test_panel_noise_lines_are_file_only）。
@@ -416,11 +419,14 @@ SITES: list[LogSite] = [
     # 只留组外前提判定、录制旁路两类无归属站点与包装器回退。
     _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._tlog', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：测试桩/组外前提判定才走到这里，归属与内容由调用方决定。'),
     _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._open_grp', '<dynamic>', 'INFO', 'state', 'wrapper', 'logger 无 group()（测试桩）时的 legacy 单行回退：开组动作降级为普通日志，内容与归属由调用方决定。'),
-    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule.start', '[无限驾驶] 窗口连接失败，模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
-    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule.start', '[无限驾驶] 游戏窗口不是 16:9（模板与 ROI 按 720p 设计），模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
-    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._begin_recording', '[无限驾驶] 全程录制开启 → {}', 'INFO', 'state', 'cross', '录制旁路开启的回显：录制器不挂业务组，无归属可挂。'),
-    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._begin_recording', '[无限驾驶] 会话目录 {} 已存在，改写到 {}', 'WARNING', 'state', 'cross', '会话目录撞名改写的状态事件：录制旁路，无业务组可挂。'),
-    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._begin_recording', '[无限驾驶] 录制器启动失败（本轮不录制）: {}', 'WARNING', 'state', 'cross', '录制旁路启动失败的可恢复降级：不阻断流程，但本轮没有取证须让用户知道。'),
+    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._open_task_grp', '[极速狂飙] 任务', 'INFO', 'state', 'wrapper', 'logger 无 group()（测试桩）时的 legacy 单行回退：任务级开组动作降级为普通日志，内容与归属由调用方决定。'),
+    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule.start', '[极速狂飙] 窗口连接失败，模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
+    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule.start', '[极速狂飙] 游戏窗口不是 16:9（模板与 ROI 按 720p 设计），模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
+    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule.start', '[极速狂飙] 资源加载失败，模块终止', 'ERROR', 'cross', 'cross', '首轮前的启动故障：任务级卡虽已开，但故障原因按口径落「其他日志」自动展开，不进 L1 卡体；无归属可挂。'),
+    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule.start', '[极速狂飙] 自动驾驶启动失败，请检查模型包：{}', 'ERROR', 'cross', 'cross', '首轮前的启动故障：任务级卡虽已开，但故障原因按口径落「其他日志」自动展开，不进 L1 卡体；无归属可挂。'),
+    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._begin_recording', '[极速狂飙] 全程录制开启 → {}', 'INFO', 'state', 'cross', '录制旁路开启的回显：录制器不挂业务组，无归属可挂。'),
+    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._begin_recording', '[极速狂飙] 会话目录 {} 已存在，改写到 {}', 'WARNING', 'state', 'cross', '会话目录撞名改写的状态事件：录制旁路，无业务组可挂。'),
+    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._begin_recording', '[极速狂飙] 录制器启动失败（本轮不录制）: {}', 'WARNING', 'state', 'cross', '录制旁路启动失败的可恢复降级：不阻断流程，但本轮没有取证须让用户知道。'),
 
     # ---- plugins/infinite_drive/recorder.py ----
     _s('plugins/infinite_drive/recorder.py', 'DriveRecorder._write_meta', '[极速狂飙] 录制 meta 写入失败: {}', 'WARNING', 'cross', 'cross', '常驻 worker/回调线程的跨切面事件：无稳定业务组可挂。'),
@@ -469,6 +475,6 @@ SITES: list[LogSite] = [
 
 # 迁到玩法流水的站点：key（四元组）→ (流水模块, 判别字段, 所属阶段)。
 # 站点的日志行必须已移除；结构测试据此断言「每次发生都产生带判别字段的流水记录」。
-# 当前审计未发现仍需从日志迁往流水的 INFO+ 站点（逐帧读数已由 ADR-0010 的
-# trace/hud/frames 流水承载），故表为空；新增迁移必须连同站点一起登记。
+# 当前审计未发现仍需从日志迁往流水的 INFO+ 站点（逐帧读数已由 trace/hud/frames
+# 流水承载），故表为空；新增迁移必须连同站点一起登记。
 TRACE_MIGRATIONS: dict[tuple, tuple[str, str, str]] = {}

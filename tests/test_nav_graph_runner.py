@@ -19,6 +19,8 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
+from maaracing_master.core.logger import Logger
+
 # nav_graph 顶层 import maa，CI 轻依赖环境（只装 pytest+numpy+opencv-headless）下
 # 收集期即 ERROR 并中断整个 pytest 会话；按仓内既有口径整文件优雅跳过。
 try:
@@ -56,14 +58,38 @@ def test_screencap_injects_rgb_as_bgr(pure_maa):
     assert ctrl.last_frame_id == 7
 
 
-def test_stale_frame_is_reused(pure_maa):
+def test_stale_frame_is_reused(pure_maa, tmp_path, monkeypatch):
     """WGC 对静止画面不出新帧：帧龄超限只告警，继续复用最后一帧。"""
     cap = _FakeCapture()
+    logger = Logger(tmp_path)
+    monkeypatch.setattr(ng, "logger", logger)
     ctrl = ng.WgcapController(cap, stale_ms=100.0)
     cap.age = 100.1
     assert ctrl.screencap() is not None
     cap.age = 99.9
     assert ctrl.screencap() is not None  # 阈值内正常
+    events, *_ = logger.get_events_since(0)
+    assert len(events) == 1
+    assert events[0]["level"] == "WARNING" and events[0]["group_id"] is None
+    assert events[0]["fields"] == {"layer": "detail", "diagnostic": "capture_stale"}
+
+
+def test_nav_frame_warning_is_detail_in_its_group(pure_maa, tmp_path, monkeypatch):
+    logger = Logger(tmp_path)
+    monkeypatch.setattr(ng, "logger", logger)
+    group = logger.group("测试")
+    cap = _FakeCapture()
+    graph = ng.NavGraph(SimpleNamespace(capture=cap))
+    graph.set_log_group(group.id)
+
+    graph._check_frame_health()
+    cap.age = ng.FRAME_STATIC_WARN_MS + 1
+    graph._check_frame_health()
+
+    events, *_ = logger.get_events_since(0)
+    assert len(events) == 2
+    assert events[-1]["level"] == "WARNING" and events[-1]["group_id"] == group.id
+    assert events[-1]["fields"] == {"layer": "detail", "diagnostic": "capture_stale"}
 
 
 def test_missing_frame_raises(pure_maa):
@@ -231,6 +257,57 @@ def test_input_action_point_goes_through_click_with_no_box(pure_maa):
     assert graph.last_click_sent is True
 
 
+def test_input_action_drag_dispatches_to_graph_drag(pure_maa):
+    """drag 通路：归一化 from/to 与总时长直送 graph.drag，落点意图按起点发布。"""
+    graph = MagicMock()
+    graph.frame_size.return_value = (1280, 720)
+    graph.drag.return_value = True
+    act = ng.InputAction(graph)
+    argv = MagicMock()
+    argv.node_name = "infinite_drive.__boot.滑左列"
+    argv.custom_action_param = json.dumps({
+        "drag": {"from": [0.078, 0.86], "to": [0.078, 0.5], "duration_ms": 500},
+        "wait_after_ms": 0,
+    })
+    assert act.run(None, argv) is True
+    graph.drag.assert_called_once_with(0.078, 0.86, 0.078, 0.5, 500)
+    assert graph._publish_intent.call_args_list[0][0][-1] == "pending"
+    assert graph._publish_intent.call_args_list[1][0][-1] == "ok"
+
+
+def test_input_action_rejects_multiple_selectors(pure_maa):
+    """point / button / drag 同时给必须拒绝，不能靠字段顺序猜。"""
+    graph = MagicMock()
+    act = ng.InputAction(graph)
+    argv = MagicMock()
+    argv.node_name = "t"
+    argv.custom_action_param = json.dumps({
+        "point": [0.1, 0.1],
+        "drag": {"from": [0.0, 0.0], "to": [1.0, 1.0]},
+    })
+    assert act.run(None, argv) is False
+    graph.click.assert_not_called()
+    graph.drag.assert_not_called()
+
+
+def test_input_action_drag_rejects_zero_box(pure_maa):
+    """识别回调异常时框架带着零面积框进动作：拖拽与固定坐标点击一样拒发。"""
+    graph = MagicMock()
+    graph.frame_size.return_value = (1280, 720)
+    act = ng.InputAction(graph)
+    argv = MagicMock()
+    argv.node_name = "infinite_drive.__boot.滑左列"
+    argv.custom_action_param = json.dumps({
+        "drag": {"from": [0.078, 0.8], "to": [0.078, 0.52], "duration_ms": 500},
+        "wait_after_ms": 0,
+    })
+    argv.box = (0, 0, 0, 0)
+    argv.reco_detail = SimpleNamespace(hit=True)
+    assert act.run(None, argv) is False
+    graph.drag.assert_not_called()
+    assert any("识别框为空" in str(c) for c in graph._log.call_args_list)
+
+
 def test_input_action_point_publishes_intent_and_warns_on_failure(pure_maa):
     """固定坐标点击与框点击共用意图发布与失败日志：Studio 准星落在真实点位，失败不静默。"""
     graph = MagicMock()
@@ -296,6 +373,8 @@ def test_input_action_point_rejects_zero_box_unless_inverse(pure_maa):
 def test_reward_nodes_reject_click_when_template_callback_crashes():
     """真实 MaaFW 回归：模板识别回调抛异常时，两处奖励弹窗节点不得盲点底部。
 
+    两处节点的识别都按 Or 引用 `startup.spec.reward_title`，框架执行子项识别时
+    回调里的 node_name 是规格节点名——异常仍必须让消费者不点击、不判成功。
     独立子进程构造原生句柄，避免把 Maa C 句柄析构带进主 pytest 进程。
     """
     repo = Path(__file__).resolve().parents[1]
@@ -367,8 +446,8 @@ for img_path, entry, add_motorcade in (
         entry,
         pipeline_override={entry: {"next": [], "on_error": []}},
     ).wait()
-    assert crash_calls and all(n == entry for n in crash_calls), (
-        f"{entry} 异常识别回调未实际执行: {crash_calls}"
+    assert crash_calls and all(n == "startup.spec.reward_title" for n in crash_calls), (
+        f"{entry} 异常识别回调未在奖励标题规格上执行: {crash_calls}"
     )
     assert clicks == [], f"{entry} 识别异常时仍触发了点击: {clicks}"
     assert any(lvl == "ERROR" and "识别框为空" in msg for lvl, msg in logs), (
@@ -385,6 +464,74 @@ for img_path, entry, add_motorcade in (
         encoding="utf-8",
         errors="replace",
         timeout=30,
+    )
+    assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+
+
+def test_probe_distinguishes_miss_from_missing_template_real_maafw():
+    """真实 MaaFW：有效未命中、命中、模板不可读必须给出三种不同结果。
+
+    历史（2026-12-05 复核）：探针读了 ``RecognitionDetail.detail``，而真实 SDK
+    把自定义识别的 detail 放在 ``best_result.detail``；``Or`` 还多包一层子识别。
+    结果模板缺失也被当成 ``MISS``，上层会据此判断「页面不在」并推进流程。
+    单测的 MagicMock 恰好提供了 ``.detail``，把这条路径掩盖了。
+
+    独立子进程构造原生句柄，避免把 Maa C 句柄析构带进主 pytest 进程。
+    """
+    repo = Path(__file__).resolve().parents[1]
+    script = """
+from pathlib import Path
+from unittest.mock import MagicMock
+import cv2
+from maaracing_master.core import nav_graph as ng
+
+bgr = cv2.imread("tests/fixtures/claim_popup_0609.png")
+rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+blank = rgb * 0
+
+ctx = MagicMock()
+ctx.lifecycle.running = True
+ctx.lifecycle.sleep.return_value = True
+ctx.click_mode = "real"
+ctx.intent_mode = False
+ctx.debug = None
+ctx.capture.frame_with_age.return_value = (blank, 1, 0.0, 0.0)
+ctx.capture.screenshot.return_value = bgr
+ctx.bind_tasker = lambda tasker, resource: tasker.bind(resource, ng.WgcapController(ctx.capture))
+
+g = ng.NavGraph(ctx)
+g.add_plugin(
+    Path("maaracing_master/core/resources/startup/pipeline.json"),
+    Path("maaracing_master/core/resources/startup/image"),
+)
+assert g.load()
+
+entries = ("startup.spec.reward_title", "startup.popup.continue")
+
+# 空白画面：模板可读、识别完成、未命中 → MISS
+for entry in entries:
+    assert g.probe(entry) is ng.ProbeOutcome.MISS, (entry, "blank")
+
+# 真实弹窗帧：命中 → HIT
+ctx.capture.frame_with_age.return_value = (rgb, 2, 0.0, 0.0)
+for entry in entries:
+    assert g.probe(entry) is ng.ProbeOutcome.HIT, (entry, "popup")
+
+# 模板全部不可读：本次没有识别依据 → NOT_READY（不能当页面不在）
+g.image_dirs = []
+for entry in entries:
+    assert g.probe(entry) is ng.ProbeOutcome.NOT_READY, (entry, "missing template")
+
+assert g.shutdown() is True
+"""
+    proc = subprocess.run(
+        [sys.executable, "-X", "utf8", "-c", script],
+        cwd=str(repo),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
     )
     assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
 
@@ -444,7 +591,7 @@ def test_input_action_rejects_unknown_button_names(pure_maa):
 # 为什么单独立锁：`run()` 是**所有插件共用**的阻塞跑图入口，调用者里有**毫秒级完成**的
 # 图（speedrush 门控每 0.5s 复查一次驾驶页锚点，单节点模板匹配）。原先完成轮询写死
 # `time.sleep(0.2)`——任务早已完成却仍空等满 200ms，实测给该域驾驶主循环每 0.5s 插进
-# 一次 130~250ms 停顿（主循环被压到 15.3Hz、帧间隔 P95=200ms，见该域 CODE_WIKI §2.1）。
+# 一次 130~250ms 停顿（主循环被压到 15.3Hz、帧间隔 P95=200ms）。
 # 改成自适应短间隔后，**这两个用例必须同时通过**：快图不等、慢图仍正常收尾。
 
 

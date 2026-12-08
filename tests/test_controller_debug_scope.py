@@ -146,3 +146,48 @@ def test_builtin_scope_closes_before_session(monkeypatch, tmp_path):
         assert c.debug.status()["depth"] == 0
     finally:
         c.debug.end_run()
+
+
+def test_invalid_debug_save_falls_back_to_on(monkeypatch, tmp_path):
+    """DEBUG_SAVE 写了域外取值：按 on 处理，并留一条 WARNING——不静默把错值传进存盘层。"""
+    order = []
+    c = _controller(monkeypatch, tmp_path, order)
+
+    class _Rec2(_Recorder):
+        def group(self, title, kind="session", channel=None):
+            self._n += 1
+            gid = f"g-{self._n}"
+            outer = self
+
+            class _H:
+                id = gid
+
+                def log(self, msg, level="INFO", *, fields=None):
+                    outer.events.append(("log", gid, level, msg))
+
+                def end(self, outcome=None):
+                    pass
+
+            return _H()
+
+    rec2 = _Rec2()
+    monkeypatch.setattr(ctl, "logger", rec2)
+
+    class _BadModule(_FakeModule):
+        DEBUG_SAVE = "loud"
+
+    monkeypatch.setattr(ctl, "create_module", lambda mid, ctx: _BadModule())
+    seen = {}
+    orig_open = c.debug.open_scope
+
+    def _open(owner, label, **kw):
+        seen.update(kw)
+        return orig_open(owner, label, **kw)
+
+    monkeypatch.setattr(c.debug, "open_scope", _open)
+    try:
+        c.start_module("fake", None, {})
+        assert seen.get("save") == "on"
+        assert any(lv == "WARNING" and "DEBUG_SAVE" in m for _, _, lv, m in rec2.events)
+    finally:
+        c.debug.end_run()

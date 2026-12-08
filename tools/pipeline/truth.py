@@ -20,8 +20,10 @@ stage_face_checks / page_checks）保留给离线工具做历史数据核对，�
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -37,27 +39,142 @@ CORE_PIPELINE_DIR = PACK / "core" / "resources" / "pipeline"
 # 不是节点图——校验器跳过；套用由 core/nav_graph 的加载边界负责（maafw 5.12.3 无
 # 原生 DefaultPipelineMgr，实证 2026-11-21）。
 DEFAULT_PIPELINE_FILENAME = "default_pipeline.json"
-# 启动步骤自有的导航链（ADR-0018）：不并入所有模块的图，由启动步骤显式加载。
+# 启动步骤自有的导航链：不并入所有模块的图，由启动步骤显式加载。
 # 但它仍然是 core 侧真源，分层红线与引用闭合一样要机检。
 STARTUP_DIR = PACK / "core" / "resources" / "startup"
 PLUGINS_DIR = PACK / "plugins"
 
 
+# 与 core/paths.py 的模块数据目录同口径：身份必须是单段安全名称。
+_SAFE_ID = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]*$")
+
+
 def _module_dirs() -> list[Path]:
-    """plugins/ 下带 module.py 的插件目录（模块命名空间与校验范围的判据来源）。"""
+    """plugins/ 下含 manifest.py 的插件目录（身份与校验范围的判据来源）。
+
+    入口文件名由 manifest.MODULE_CLASS 声明，可以不是 module.py；目录只负责
+    定位文件，身份取 manifest.ID。
+    """
     if not PLUGINS_DIR.is_dir():
         return []
     return sorted(p for p in PLUGINS_DIR.iterdir()
-                  if p.is_dir() and (p / "module.py").is_file())
+                  if p.is_dir() and (p / "manifest.py").is_file())
 
 
-MODULE_NS = frozenset(p.name for p in _module_dirs())
+def _read_manifest_id(manifest: Path) -> str | None:
+    """读 manifest.py 顶层**唯一** ``ID = "..."`` 字面量。
+
+    多次赋值时 Python 取最后一次、静态扫描取第一次就会与运行期分叉；因此只要
+    出现重号或非字面量赋值，就返回 None 交门禁报出，不挑其中一个当真源。
+    注解赋值不在当前契约内，同样判为不可用。
+    """
+    try:
+        tree = ast.parse(manifest.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError):
+        return None
+    found: list[str] = []
+    for node in tree.body:
+        if isinstance(node, ast.AnnAssign) \
+                and isinstance(node.target, ast.Name) and node.target.id == "ID":
+            return None
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(isinstance(t, ast.Name) and t.id == "ID" for t in node.targets):
+            continue
+        if (len(node.targets) != 1
+                or not isinstance(node.value, ast.Constant)
+                or not isinstance(node.value.value, str)):
+            return None
+        found.append(node.value.value)
+    return found[0] if len(found) == 1 else None
+
+
+PLUGIN_IDS: dict[Path, str] = {}
+for _plugin_dir in _module_dirs():
+    _pid = _read_manifest_id(_plugin_dir / "manifest.py")
+    if _pid is not None:
+        PLUGIN_IDS[_plugin_dir] = _pid
+
+MODULE_NS = frozenset(PLUGIN_IDS.values())
 # 退役插件命名空间冻结名单：归档区不参与默认扫描，但其命名空间仍属「业务层」——
 # core 真源占用或点名这些前缀同样是分层红线违规。随插件退役/复活维护。
 RETIRED_MODULE_NS = frozenset({"treasure", "speedrush"})
 KNOWN_MODULE_NS = MODULE_NS | RETIRED_MODULE_NS
 PLUGIN_PIPELINE_DIRS = [d / "resources" / "pipeline" for d in _module_dirs()
                         if (d / "resources" / "pipeline").is_dir()]
+
+
+def _public_node_prefixes() -> frozenset[str]:
+    """core 真源现有的节点前缀（插件 ID 不得占用，否则节点命名空间重叠）。"""
+    prefixes: set[str] = set()
+    for d in (CORE_PIPELINE_DIR, STARTUP_DIR):
+        if not d.is_dir():
+            continue
+        for f in d.rglob("*.json"):
+            if f.name == DEFAULT_PIPELINE_FILENAME:
+                continue
+            try:
+                nodes = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(nodes, dict):
+                continue
+            for name in nodes:
+                if isinstance(name, str) and not name.startswith("$") and "." in name:
+                    prefixes.add(name.split(".", 1)[0])
+    return frozenset(prefixes)
+
+
+def _display(path: Path) -> str:
+    """诊断展示用路径：仓库内用相对路径，仓库外（测试临时目录）用绝对路径。"""
+    try:
+        return str(path.relative_to(REPO))
+    except ValueError:
+        return str(path)
+
+
+def manifest_id_checks() -> list[str]:
+    """插件身份校验：ID 必须存在、唯一、是合法单段名，且不占用公共节点前缀。"""
+    problems: list[str] = []
+    public = _public_node_prefixes()
+    seen: dict[str, Path] = {}
+    for d in _module_dirs():
+        manifest = d / "manifest.py"
+        rel = _display(manifest)
+        raw = _read_manifest_id(manifest)
+        if raw is None:
+            problems.append(f"{rel}: 缺唯一顶层字符串字面量 ID（重号/非字面量不可用作身份）")
+            continue
+        if not _SAFE_ID.fullmatch(raw):
+            problems.append(f"{rel}: ID {raw!r} 不是合法单段名称"
+                            "（字母/数字/下划线开头，只含字母数字下划线连字符）")
+            continue
+        if raw in public:
+            problems.append(f"{rel}: ID {raw!r} 与公共节点前缀冲突")
+            continue
+        if raw in seen:
+            problems.append(f"{rel}: ID {raw!r} 与 {_display(seen[raw])} 重复")
+            continue
+        seen[raw] = manifest
+    return problems
+
+
+def plugin_prefix_checks(graph: dict, origin: dict) -> list[str]:
+    """插件图节点必须以自己的 manifest.ID 作前缀；目录名或他人 ID 都不行。"""
+    problems: list[str] = []
+    owners = {d.resolve(): mid for d, mid in PLUGIN_IDS.items()}
+    for name, f in origin.items():
+        resolved = f.resolve()
+        owner = next((d for d in owners if d in resolved.parents), None)
+        if owner is None:
+            continue
+        want = owners[owner]
+        prefix, _, node_part = name.partition(".")
+        if prefix != want or not node_part:
+            problems.append(
+                f"{name}（{_display(f)}）: 节点名必须写成 <manifest.ID>.<节点>，"
+                f"前缀取 {want!r}（目录名与他人 ID 都不行）")
+    return problems
 
 
 def module_policy_path(module: str, plugins_dir: Path = PLUGINS_DIR) -> Path:
@@ -671,11 +788,15 @@ def _png_size(path: Path) -> tuple[int, int] | None:
 
 
 def _template_image_dirs(origin_file: Path | None) -> list[Path]:
-    """节点来源文件对应的模板目录：插件 resources/image（或启动链 startup/image）+ core 兜底。"""
-    dirs = [PACK / "core" / "resources" / "image"]
+    """节点来源文件对应的模板目录，按运行期搜索顺序：core 主目录 → 来源插件/启动链目录。
+
+    顺序必须与 `NavGraph.image_dirs` 一致（core 先，`add_plugin()` 依次追加）：
+    这里只回答引用能否解析、尺寸是否容得下，同名文件命中谁由运行期装配决定。
+    """
+    dirs: list[Path] = [PACK / "core" / "resources" / "image"]
     if origin_file is not None:
-        dirs.insert(0, origin_file.parent / "image")
-        dirs.insert(0, origin_file.parent.parent / "image")
+        dirs.append(origin_file.parent.parent / "image")
+        dirs.append(origin_file.parent / "image")
     seen: list[Path] = []
     for d in dirs:
         if d.is_dir() and d not in seen:
@@ -809,7 +930,7 @@ def page_checks(policy: dict) -> list[str]:
 
     口径：锚点与阶段的 `page` 是 ROI Studio 编辑器侧的**视觉页分组**真源
     （分组展示 + 新增锚点 E09 校验消费）；运行时的「阶段 → 信号/锚点」归属
-    唯一真源是 stages.definitions[*].active/ocr（ADR-0002 真源单一）。
+    唯一真源是 stages.definitions[*].active/ocr（真源单一）。
     两条语义轴允许交叉——同一视觉页可服务多个语义阶段（实证：中标结算与
     领取分红是同一张结算页的两个状态，共用 settle_* 信号族），所以本闸不要求
     「信号 page == 所在阶段 page」，只锁分组闭合三件事：
@@ -938,7 +1059,7 @@ def advance_blocklist_checks(graph: dict) -> list[str]:
 # 判据是三元组本身，不是「节点名登记过」——给已登记节点追加第三张图，或在它的内联
 # 子项里新塞一个模板，都会落到一条没登记的站点上，当场红。
 # 带字模板走独立台账 TEXT_BTN_DEBT：带字控件理论上该用文字判据，现状用图是欠账，台账
-# 只许删不许加（新增带字模板必须先在计划里排批次）。存量受 ADR-0029 冻结——已真机验证
+# 只许删不许加（新增带字模板必须先在计划里排批次）。存量文字控件用图已冻结——已真机验证
 # 的链不回头改造，台账保持不动即可，不构成「必须立刻迁移」的压力。
 # settle 用同一张图时由站点登记一并管，不重复计入台账（迁移时识别与等待成对处理）。
 # ---------------------------------------------------------------------------
@@ -974,12 +1095,10 @@ TEMPLATE_FILE_KINDS: dict[str, str] = {
     "inf_event_hint.png": "text_btn",
     "inf_exit_cancel_btn.png": "text_btn",
     "inf_exit_confirm_btn.png": "text_btn",
-    "inf_fun_card.png": "text_btn",
     "inf_giveup_continue_btn.png": "text_btn",
     "inf_giveup_round_btn.png": "text_btn",
     "inf_hall_race_btn.png": "icon",
     "inf_level_challenge_btn.png": "text_btn",
-    "inf_rank_fun_tab.png": "text_btn",
     "inf_result_next_btn.png": "structural",
     "inf_result_score_label.png": "text_btn",
     "inf_setting_exit_btn.png": "text_btn",
@@ -998,10 +1117,8 @@ TEMPLATE_SITES: dict[str, tuple[tuple[str, str], ...]] = {
     "infinite_drive.__confirm.准备页": (("inf_start_challenge_btn.png", "reco"),),
     "infinite_drive.__confirm.卡牌选择": (("inf_card_select_btn.png", "reco"),),
     "infinite_drive.__confirm.商店横幅": (("inf_store_banner.png", "reco"),),
-    "infinite_drive.__confirm.娱乐玩法页": (("inf_fun_card.png", "reco"),),
     "infinite_drive.__confirm.放弃确认框": (("inf_giveup_continue_btn.png", "reco"),),
     "infinite_drive.__confirm.模式页": (("inf_career_award.png", "reco"),),
-    "infinite_drive.__confirm.比赛页": (("inf_rank_fun_tab.png", "reco"),),
     "infinite_drive.__confirm.结算页": (("inf_result_score_label.png", "reco"),),
     "infinite_drive.__confirm.设置页": (("inf_setting_exit_btn.png", "reco"),),
     "infinite_drive.__confirm.退出确认框": (("inf_exit_confirm_btn.png", "reco"),),
@@ -1020,14 +1137,10 @@ TEMPLATE_SITES: dict[str, tuple[tuple[str, str], ...]] = {
                               ("inf_result_next_btn.png", "settle")),
     "infinite_drive.点关卡挑战": (("inf_level_challenge_btn.png", "reco"),
                               ("inf_level_challenge_btn.png", "settle")),
-    "infinite_drive.点娱乐玩法": (("inf_rank_fun_tab.png", "reco"),
-                              ("inf_rank_fun_tab.png", "settle")),
     "infinite_drive.点开始挑战": (("inf_start_challenge_btn.png", "reco"),
                               ("inf_start_challenge_btn.png", "settle")),
     "infinite_drive.点放弃本轮": (("inf_giveup_round_btn.png", "reco"),
                               ("inf_giveup_round_btn.png", "settle")),
-    "infinite_drive.点极速狂飙卡片": (("inf_fun_card.png", "reco"),
-                                  ("inf_fun_card.png", "settle")),
     "infinite_drive.点比赛": (("inf_hall_race_btn.png", "reco"),
                             ("inf_hall_race_btn.png", "settle")),
     "infinite_drive.点继续放弃": (("inf_giveup_continue_btn.png", "reco"),
@@ -1043,15 +1156,14 @@ TEMPLATE_SITES: dict[str, tuple[tuple[str, str], ...]] = {
                               ("inf_drive_score_rate.png", "module")),
     "motorcade.__confirm.经营主页": (("common_back.png", "reco"),),
     "motorcade.升级箭头门": (("motorcade_visit_upgrade_arrow.png", "reco"),),
-    "motorcade.奖励弹窗": (("common_popup_reward_title.png", "reco"),),
     "startup.anchor.hall_manager": (("startup_hall_manager_icon.png", "reco"),),
     "startup.login.engine_start": (("startup_login_engine_start.png", "reco"),),
-    "startup.popup.continue": (("common_popup_reward_title.png", "reco"),),
     "startup.spec.back": (("common_back.png", "reco"),),
     "startup.spec.close_x": (("common_close_dark.png", "reco"),
                              ("common_close_light.png", "reco")),
     "startup.spec.home": (("common_home.png", "reco"),),
     "startup.spec.race_btn": (("startup_hall_race_btn.png", "reco"),),
+    "startup.spec.reward_title": (("common_popup_reward_title.png", "reco"),),
 }
 
 # 带字模板存量台账（键 = 节点|文件）：只许删不许加。条目消失即说明该处已迁移，必须同步
@@ -1061,10 +1173,8 @@ TEXT_BTN_DEBT: frozenset[str] = frozenset({
     "infinite_drive.__confirm.准备页|inf_start_challenge_btn.png",
     "infinite_drive.__confirm.卡牌选择|inf_card_select_btn.png",
     "infinite_drive.__confirm.商店横幅|inf_store_banner.png",
-    "infinite_drive.__confirm.娱乐玩法页|inf_fun_card.png",
     "infinite_drive.__confirm.放弃确认框|inf_giveup_continue_btn.png",
     "infinite_drive.__confirm.模式页|inf_career_award.png",
-    "infinite_drive.__confirm.比赛页|inf_rank_fun_tab.png",
     "infinite_drive.__confirm.结算页|inf_result_score_label.png",
     "infinite_drive.__confirm.设置页|inf_setting_exit_btn.png",
     "infinite_drive.__confirm.退出确认框|inf_exit_confirm_btn.png",
@@ -1074,10 +1184,8 @@ TEXT_BTN_DEBT: frozenset[str] = frozenset({
     "infinite_drive.提前退出.点继续|inf_setting_resume_btn.png",
     "infinite_drive.提前退出.点退出|inf_setting_exit_btn.png",
     "infinite_drive.点关卡挑战|inf_level_challenge_btn.png",
-    "infinite_drive.点娱乐玩法|inf_rank_fun_tab.png",
     "infinite_drive.点开始挑战|inf_start_challenge_btn.png",
     "infinite_drive.点放弃本轮|inf_giveup_round_btn.png",
-    "infinite_drive.点极速狂飙卡片|inf_fun_card.png",
     "infinite_drive.点继续放弃|inf_giveup_continue_btn.png",
     "infinite_drive.选卡.r1|inf_card_select_btn.png",
     "infinite_drive.选卡.r2|inf_card_select_btn.png",
@@ -1085,9 +1193,8 @@ TEXT_BTN_DEBT: frozenset[str] = frozenset({
     "infinite_drive.选车.r1|inf_car_confirm_btn.png",
     "infinite_drive.选车.r2|inf_car_confirm_btn.png",
     "infinite_drive.driving|inf_drive_score_rate.png",
-    "motorcade.奖励弹窗|common_popup_reward_title.png",
     "startup.login.engine_start|startup_login_engine_start.png",
-    "startup.popup.continue|common_popup_reward_title.png",
+    "startup.spec.reward_title|common_popup_reward_title.png",
 })
 
 
@@ -1296,6 +1403,8 @@ def template_roi_area_checks(graph: dict) -> list[str]:
 def main() -> int:
     graph, origin = load_graph()
     errors, warns = validate_graph(graph)
+    errors += manifest_id_checks()                 # 插件身份：字面量 ID、唯一、合法
+    errors += plugin_prefix_checks(graph, origin)  # 插件节点前缀 = manifest.ID
     errors += action_checks(graph)
     errors += namespace_checks(graph, origin)
     errors += rect_checks(graph)    # 图侧几何全量（含无 policy 的模块）
