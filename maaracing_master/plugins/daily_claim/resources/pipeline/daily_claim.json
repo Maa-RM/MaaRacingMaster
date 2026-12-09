@@ -1,0 +1,391 @@
+{
+    "daily_claim.boot": {
+        "attach": {
+            "_entry": true,
+            "_boot": true,
+            "_label": "起跑汇聚：奖励弹窗优先，其次每日任务页/页签，最后大厅右上「任务」入口；全部 miss 即驻留等待"
+        },
+        "recognition": {
+            "type": "DirectHit",
+            "param": {}
+        },
+        "action": {
+            "type": "DoNothing",
+            "param": {}
+        },
+        "next": [
+            "daily_claim.奖励弹窗",
+            "daily_claim.每日任务页",
+            "daily_claim.每日任务页签",
+            "daily_claim.任务入口"
+        ],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": -1,
+        "rate_limit": 500
+    },
+    "daily_claim.奖励弹窗": {
+        "attach": {
+            "_label": "领取后的奖励聚合弹窗：点底部「点击屏幕继续」区，不点标题框"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["点击屏幕继续", "点击空白处继续"],
+                    "roi": [0.2, 0.82, 0.8, 0.96],
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Input",
+                "custom_action_param": {
+                    "point": [0.5, 0.94],
+                    "wait_after_ms": 1200
+                }
+            }
+        },
+        "next": ["daily_claim.boot"],
+        "on_error": ["daily_claim.boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 3000,
+        "rate_limit": 0
+    },
+    "daily_claim.任务入口": {
+        "attach": {
+            "_label": "两个大厅共用的赛季合约入口：右上角「任务」。赛车大厅在 x≈0.90，经理大厅在 x≈0.79，宽 ROI 同时覆盖；不判断当前模式"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["任务"],
+                    "roi": [0.75, 0.13, 0.96, 0.21],
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {
+                    "wait_after_ms": 1200
+                }
+            }
+        },
+        "next": ["daily_claim.boot"],
+        "on_error": ["daily_claim.boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 3000,
+        "rate_limit": 0
+    },
+    "daily_claim.每日任务页": {
+        "attach": {
+            "_label": "每日任务页判据：顶部居中「每日任务」标题。命中后先找可领项；都没有则走 on_error 返回大厅"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["每日任务"],
+                    "roi": [0.45, 0.10, 0.68, 0.19],
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {
+            "type": "DoNothing",
+            "param": {}
+        },
+        "next": [
+            "daily_claim.一键领取",
+            "daily_claim.单条领取",
+            "daily_claim.宝箱",
+            "daily_claim.检查完成"
+        ],
+        "on_error": ["daily_claim.boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2500,
+        "rate_limit": 0
+    },
+    "daily_claim.每日任务页签": {
+        "attach": {
+            "_label": "兜底：主面板没有自动落在每日任务时，点左侧「每日任务」页签"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["每日任务"],
+                    "roi": [0.07, 0.35, 0.17, 0.47],
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {
+                    "wait_after_ms": 800
+                }
+            }
+        },
+        "next": ["daily_claim.boot"],
+        "on_error": ["daily_claim.boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2000,
+        "rate_limit": 0
+    },
+    "daily_claim.一键领取": {
+        "attach": {
+            "_label": "每日任务奖励批量领取：右下红按钮「一键领取」（可领任务 >1 时出现）。只有单个可领时按钮可能不出现，v1 以 210 宝箱为主"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["一键领取"],
+                    "roi": [0.78, 0.75, 0.93, 0.87],
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {
+                    "wait_after_ms": 1200
+                }
+            }
+        },
+        "next": ["daily_claim.boot"],
+        "on_error": ["daily_claim.boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2000,
+        "rate_limit": 0
+    },
+    "daily_claim.单条领取": {
+        "attach": {
+            "_label": "只有单个可领任务时「一键领取」不出现：点任务行末「领取」；一次领一个，回汇聚后继续"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["领取"],
+                    "roi": [0.90, 0.30, 0.95, 0.92],
+                    "min_score": 0.5,
+                    "on_tie": "biggest"
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {
+                    "wait_after_ms": 1000
+                }
+            }
+        },
+        "next": ["daily_claim.boot"],
+        "on_error": ["daily_claim.boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2000,
+        "rate_limit": 0
+    },
+    "daily_claim.spec.progress_full": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "每日任务进度满「6/6」规格：宝箱可领的前置判据，只判不点"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["6/6"],
+                    "roi": [0.68, 0.24, 0.77, 0.33],
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "daily_claim.spec.reward_210": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "210 钻奖励区规格（×210）：只判不点，落点由宝箱节点给固定坐标"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["210"],
+                    "roi": [0.82, 0.25, 0.93, 0.36],
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "daily_claim.宝箱": {
+        "attach": {
+            "_label": "210 钻宝箱：只在进度满 6/6 且右上奖励区读到 210 时点奖励卡中心；落点待录像确认，不能点主面板的 BtnOptionalChest"
+        },
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "daily_claim.spec.progress_full",
+                    "daily_claim.spec.reward_210"
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Input",
+                "custom_action_param": {
+                    "point": [0.86, 0.30],
+                    "wait_after_ms": 1200
+                }
+            }
+        },
+        "next": ["daily_claim.宝箱后等待"],
+        "on_error": ["daily_claim.检查完成"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2000,
+        "rate_limit": 0
+    },
+    "daily_claim.宝箱后等待": {
+        "attach": {
+            "_label": "宝箱点击后：等奖励弹窗；没有弹窗就转检查完成，避免同一页重复点宝箱"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["点击屏幕继续", "点击空白处继续"],
+                    "roi": [0.2, 0.82, 0.8, 0.96],
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Input",
+                "custom_action_param": {
+                    "point": [0.5, 0.94],
+                    "wait_after_ms": 1200
+                }
+            }
+        },
+        "next": ["daily_claim.boot"],
+        "on_error": ["daily_claim.检查完成"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2500,
+        "rate_limit": 0
+    },
+    "daily_claim.检查完成": {
+        "attach": {
+            "_label": "每日任务页没有更多可领项：短等待后返回大厅；给页面刷新留一拍"
+        },
+        "recognition": {
+            "type": "DirectHit",
+            "param": {}
+        },
+        "action": {
+            "type": "DoNothing",
+            "param": {}
+        },
+        "next": ["daily_claim.回大厅"],
+        "on_error": ["daily_claim.回大厅"],
+        "pre_delay": 0,
+        "post_delay": 1500,
+        "timeout": 2000,
+        "rate_limit": 0
+    },
+    "daily_claim.回大厅": {
+        "attach": {
+            "_label": "每日任务页没有更多可领项：点左上返回键关闭赛季合约面板，回大厅"
+        },
+        "recognition": {
+            "type": "DirectHit",
+            "param": {}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Input",
+                "custom_action_param": {
+                    "point": [0.04, 0.05],
+                    "wait_after_ms": 1200
+                }
+            }
+        },
+        "next": ["daily_claim.done"],
+        "on_error": ["daily_claim.done"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 1000,
+        "rate_limit": 0
+    },
+    "daily_claim.done": {
+        "attach": {
+            "_end": true,
+            "_label": "终点确认：回到大厅后右上「任务」再次可见；与入口同 ROI"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["任务"],
+                    "roi": [0.75, 0.13, 0.96, 0.21],
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {
+            "type": "DoNothing",
+            "param": {}
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2000,
+        "rate_limit": 0
+    }
+}
