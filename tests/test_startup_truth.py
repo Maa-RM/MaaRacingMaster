@@ -247,6 +247,30 @@ def test_reward_popup_continue_clicks_bottom_zone():
 
 
 @pytest.mark.skipif(not PIPELINE.is_file(), reason="启动链真源不存在")
+def test_manager_hall_normalization_branch():
+    """游戏记住上次在经理大厅时，启动链先归一化回赛车大厅，再走大厅确认。"""
+    graph, _ = _graph()
+    boot = graph["startup.boot"]["next"]
+    assert boot.index("startup.manager_hall.ask") < boot.index("startup.hall.confirm.1")
+    assert boot.index("startup.manager_hall.switch") < boot.index("startup.hall.confirm.1")
+
+    ask = graph["startup.manager_hall.ask"]
+    assert ask["recognition"]["type"] == "And"
+    assert ask["recognition"]["param"]["box_index"] == 1
+    assert ask["next"] == ["startup.boot"]
+
+    spec_ask = graph["startup.spec.switch_racer_ask"]["recognition"]["param"][
+        "custom_recognition_param"
+    ]
+    spec_yes = graph["startup.spec.switch_racer_yes"]["recognition"]["param"][
+        "custom_recognition_param"
+    ]
+    assert spec_ask["expected"] == ["是否要切换到赛车手模式呢"]
+    assert spec_yes["expected"] == ["切换赛车手模式"]
+    assert graph["startup.manager_hall.switch"]["action"]["param"]["custom_action"] == "MaaRM_Click"
+
+
+@pytest.mark.skipif(not PIPELINE.is_file(), reason="启动链真源不存在")
 def test_pipeline_is_valid_json_object():
     data = json.loads(PIPELINE.read_text(encoding="utf-8"))
     assert isinstance(data, dict) and data
