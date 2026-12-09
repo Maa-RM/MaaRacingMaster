@@ -25,6 +25,23 @@
         "timeout": -1,
         "rate_limit": 600
     },
+    "startup.hall.normalize": {
+        "attach": {
+            "_entry": true,
+            "_label": "业务模块入口归一（可复用）：任意大厅 → 赛车大厅。不启动游戏、不处理登录；已在赛车大厅约 2 秒内交付"
+        },
+        "recognition": {"type": "DirectHit", "param": {}},
+        "action": {"type": "DoNothing", "param": {}},
+        "next": [
+            "startup.manager_hall.ask",
+            "startup.manager_hall.switch",
+            "startup.hall.confirm.1"
+        ],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": -1,
+        "rate_limit": 500
+    },
     "startup.spec.race_btn": {
         "attach": {
             "_anchor_only": true,
@@ -110,10 +127,10 @@
         "timeout": 200,
         "rate_limit": 0
     },
-    "startup.anchor.hall_manager": {
+    "startup.anchor.hall_race_badge": {
         "attach": {
             "_anchor_only": true,
-            "_label": "大厅判据：左上「车队经理模式」图标（与比赛按钮成 Or，任一命中即可）"
+            "_label": "赛车大厅副证据：左上「车队经理模式」徽章图标（只出现在赛车大厅）。与比赛按钮+底栏成 Or，任一命中即可"
         },
         "recognition": {
             "type": "Custom",
@@ -121,7 +138,7 @@
                 "custom_recognition": "MaaRM_Template",
                 "custom_recognition_param": {
                     "rect": [0.2516, 0.0111, 0.3023, 0.0958],
-                    "templates": ["startup_hall_manager_icon.png"],
+                    "templates": ["startup_hall_race_manager_badge.png"],
                     "threshold": 0.9
                 }
             }
@@ -143,7 +160,7 @@
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
                     "expected": ["车手模式"],
-                    "roi": [0.06, 0.05, 0.20, 0.16],
+                    "roi": [0.12, 0.06, 0.24, 0.13],
                     "min_score": 0.5
                 }
             }
@@ -165,7 +182,7 @@
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
                     "expected": ["是否要切换到赛车手模式呢"],
-                    "roi": [0.30, 0.40, 0.95, 0.65],
+                    "roi": [0.50, 0.35, 0.85, 0.44],
                     "min_score": 0.5,
                     "on_tie": "abstain"
                 }
@@ -561,7 +578,7 @@
             "param": {
                 "any_of": [
                     "startup.anchor.hall_race",
-                    "startup.anchor.hall_manager"
+                    "startup.anchor.hall_race_badge"
                 ]
             }
         },
@@ -590,7 +607,7 @@
             "param": {
                 "any_of": [
                     "startup.anchor.hall_race",
-                    "startup.anchor.hall_manager"
+                    "startup.anchor.hall_race_badge"
                 ]
             }
         },
@@ -618,7 +635,7 @@
             "param": {
                 "any_of": [
                     "startup.anchor.hall_race",
-                    "startup.anchor.hall_manager"
+                    "startup.anchor.hall_race_badge"
                 ]
             }
         },

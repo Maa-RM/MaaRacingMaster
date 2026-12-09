@@ -32,7 +32,7 @@ POPUPS = [
 ]
 LOGIN = "startup.login.engine_start"
 CONFIRMS = ["startup.hall.confirm.1", "startup.hall.confirm.2", "startup.hall.confirm.3"]
-ANCHORS = ["startup.spec.race_btn", "startup.anchor.hall_manager"]
+ANCHORS = ["startup.spec.race_btn", "startup.anchor.hall_race_badge"]
 
 
 def _graph() -> tuple[dict, dict]:

@@ -45,7 +45,7 @@ def _matches(node: str, screen: frozenset[str]) -> bool:
     if node in (DONE, BOOT):
         return True
     if node in CONFIRMS or node in ("startup.anchor.hall_race",
-                                    "startup.anchor.hall_manager"):
+                                    "startup.anchor.hall_race_badge"):
         return "hall" in screen
     if node == "startup.login.engine_start":
         return "login" in screen

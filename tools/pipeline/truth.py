@@ -1106,7 +1106,7 @@ TEMPLATE_FILE_KINDS: dict[str, str] = {
     "inf_start_challenge_btn.png": "text_btn",
     "inf_store_banner.png": "text_btn",
     "motorcade_visit_upgrade_arrow.png": "icon",
-    "startup_hall_manager_icon.png": "icon",
+    "startup_hall_race_manager_badge.png": "icon",
     "startup_hall_race_btn.png": "icon",
     "startup_login_engine_start.png": "text_btn",
 }
@@ -1156,7 +1156,7 @@ TEMPLATE_SITES: dict[str, tuple[tuple[str, str], ...]] = {
                               ("inf_drive_score_rate.png", "module")),
     "motorcade.__confirm.经营主页": (("common_back.png", "reco"),),
     "motorcade.升级箭头门": (("motorcade_visit_upgrade_arrow.png", "reco"),),
-    "startup.anchor.hall_manager": (("startup_hall_manager_icon.png", "reco"),),
+    "startup.anchor.hall_race_badge": (("startup_hall_race_manager_badge.png", "reco"),),
     "startup.login.engine_start": (("startup_login_engine_start.png", "reco"),),
     "startup.spec.back": (("common_back.png", "reco"),),
     "startup.spec.close_x": (("common_close_dark.png", "reco"),
