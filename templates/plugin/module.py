@@ -6,6 +6,8 @@
 
 本骨架演示的契约面：
 - 必填声明与启动约束（REQUIRES / REQUIRED_ASSETS / 断点解析）
+- 业务卡（L1，必做）：一次运行一张 `logger.group` 卡，终态由 `end(outcome)` 提交，
+  组内正文按 `layer` 分 report / detail
 - 配置面板（激活示范：复制后 GUI 即出现面板，字段键 loop_interval_s，按需删减）
 - 封面 / 调试存盘档位（激活声明）；性能行 / 数据看板 / 人工接管期（注释示例，按需启用）
 - 能力门面 ctx（capture / lifecycle / gamepad / debug_renderer / 窗口事实）
@@ -105,6 +107,41 @@ class SampleModule(ActivityModule):
         super().__init__(ctx)
         self._current_stage: str | None = None
         self._loop_interval_s: float = type(self).DEFAULT_MODULE_CONFIG["loop_interval_s"]
+        self._log_grp = None
+
+    # ------------------------------------------------------------------
+    #  业务卡（L1，必做）
+    # ------------------------------------------------------------------
+
+    def _tlog(self, msg: str, level: str = "INFO", *,
+              layer: str = "detail") -> None:
+        """阶段日志：开组期间归业务卡，无组时落散行（测试桩/开组前的前提判定）。
+
+        `layer="report"` 标玩家要看的汇报句（阶段开始/成果/降级/停止），
+        `layer="detail"` 标过程与诊断；前端按 layer 分层渲染。
+        """
+        fields: dict[str, str] = {"layer": layer}
+        g = self._log_grp
+        if g is not None:
+            g.log(msg, level, fields=fields)
+        else:
+            logger.log(msg, level)
+
+    def _open_grp(self, title: str) -> None:
+        """开业务卡；卡头取 fields.module_name，前端据此显示「开始任务：模块名」。"""
+        if getattr(logger, "group", None) is None:
+            logger.log(title)   # 测试桩无 group()：保留 legacy 单行行为
+            return
+        self._log_grp = logger.group(title, kind="session",
+                                     fields={"module_name": self.NAME})
+
+    def _end_grp(self, outcome: str | None = None) -> None:
+        """收卡并提交终态（success / warning / incomplete / failure）。幂等。"""
+        g = self._log_grp
+        if g is None:
+            return
+        self._log_grp = None
+        g.end(outcome)
 
     # ------------------------------------------------------------------
     #  配置挂钩（GUI 写入与启动注入都走这里）
@@ -161,7 +198,6 @@ class SampleModule(ActivityModule):
             self._current_stage = self.STAGE_ORDER[0]
         elif start_from in self.STAGE_ORDER:
             self._current_stage = start_from
-            logger.log(f"[{self.NAME}] 从断点开始: 「{self._current_stage}」")
         else:
             raise ValueError(f"[{self.ID}] 未知断点「{start_from}」，合法值见 STAGE_ORDER")
 
@@ -177,21 +213,33 @@ class SampleModule(ActivityModule):
         #        self.ctx.debug_renderer.renderer(my_renderer))
         #    self._loop_interval_s                      # 配置已由宿主经 set_module_config 注入
 
-        # 4. 阶段驱动：主循环 + 阶段分发
-        logger.log(f"[{self.NAME}] 模块启动")
-        while self.ctx.lifecycle.running:
-            handler = self._stage_handlers().get(self._current_stage)
-            if handler is not None:
-                handler()
+        # 4. 业务卡 + 阶段驱动：一次运行开一张卡，退出时提交终态
+        #    没走完（用户停止 / 降级）时把 outcome 改成 incomplete / warning，
+        #    硬故障改 failure——终态由插件解释，前端只渲染
+        self._open_grp(f"[{self.NAME}]")
+        outcome = "success"
+        try:
+            self._tlog("模块启动", layer="report")
+            if start_from is not None:
+                self._tlog(f"从断点开始: 「{self._current_stage}」", layer="report")
+            while self.ctx.lifecycle.running:
+                handler = self._stage_handlers().get(self._current_stage)
+                if handler is not None:
+                    handler()
 
-            if self._advance_stage():
-                continue
+                if self._advance_stage():
+                    continue
 
-            # 睡眠必须走 lifecycle（可中断）；不要用 time.sleep
-            self.ctx.lifecycle.sleep(self._loop_interval_s)
+                # 睡眠必须走 lifecycle（可中断）；不要用 time.sleep
+                self.ctx.lifecycle.sleep(self._loop_interval_s)
 
-        logger.log(f"[{self.NAME}] 模块停止")
-        return True
+            self._tlog("模块停止", layer="report")
+            return True
+        except BaseException:
+            outcome = "failure"
+            raise
+        finally:
+            self._end_grp(outcome)
 
     def stop(self) -> None:
         """请求停止：置停止信号，主循环在下一个 100ms 检查点退出"""
@@ -226,7 +274,7 @@ class SampleModule(ActivityModule):
         if idx + 1 >= len(self.STAGE_ORDER):
             return False
         self._current_stage = self.STAGE_ORDER[idx + 1]
-        logger.log(f"[{self.NAME}] 阶段切换 → 「{self._current_stage}」")
+        self._tlog(f"阶段切换 → 「{self._current_stage}」", layer="report")
         return True
 
     # 各阶段示例实现：识别与点击按活动类型取用共享引擎（模板匹配 / OCR / YOLO /
@@ -234,14 +282,14 @@ class SampleModule(ActivityModule):
     def _stage_home(self) -> None:
         frame = self.ctx.capture.screenshot()
         if frame is None:
-            logger.log(f"[{self.NAME}] 截图失败，重试", "WARNING")
-        logger.log(f"[{self.NAME}] 归位：识别当前界面（示例占位）")
+            self._tlog("截图失败，重试", "WARNING")
+        self._tlog("归位：识别当前界面（示例占位）")
 
     def _stage_navigate(self) -> None:
-        logger.log(f"[{self.NAME}] 导航：点进活动入口（示例占位）")
+        self._tlog("导航：点进活动入口（示例占位）")
 
     def _stage_loop(self) -> None:
-        logger.log(f"[{self.NAME}] 主循环：活动核心玩法（示例占位）")
+        self._tlog("主循环：活动核心玩法（示例占位）")
 
     def _stage_settle(self) -> None:
-        logger.log(f"[{self.NAME}] 结算：领取奖励并回大厅（示例占位）")
+        self._tlog("结算：领取奖励并回大厅（示例占位）")
