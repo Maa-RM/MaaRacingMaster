@@ -652,6 +652,8 @@ def test_collection_failure_is_failure_with_error(log_env, monkeypatch):
 
     class _DeadlineGraph(_FakeGraph):
         def run(self, entry, reached=None, **kwargs):
+            if entry == m.STARTUP_HALL_NORMALIZE:
+                return True
             self.last_outcome = "deadline"
             return False
 

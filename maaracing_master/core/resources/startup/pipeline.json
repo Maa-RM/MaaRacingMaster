@@ -14,6 +14,8 @@
             "startup.popup.close_x",
             "startup.login.engine_start",
             "startup.restart.confirm",
+            "startup.manager_hall.ask",
+            "startup.manager_hall.switch",
             "startup.hall.confirm.1",
             "startup.hall.idle",
             "startup.advance.gate"
@@ -22,6 +24,23 @@
         "post_delay": 0,
         "timeout": -1,
         "rate_limit": 600
+    },
+    "startup.hall.normalize": {
+        "attach": {
+            "_entry": true,
+            "_label": "业务模块入口归一（可复用）：任意大厅 → 赛车大厅。不启动游戏、不处理登录；已在赛车大厅约 2 秒内交付"
+        },
+        "recognition": {"type": "DirectHit", "param": {}},
+        "action": {"type": "DoNothing", "param": {}},
+        "next": [
+            "startup.manager_hall.ask",
+            "startup.manager_hall.switch",
+            "startup.hall.confirm.1"
+        ],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": -1,
+        "rate_limit": 500
     },
     "startup.spec.race_btn": {
         "attach": {
@@ -108,10 +127,10 @@
         "timeout": 200,
         "rate_limit": 0
     },
-    "startup.anchor.hall_manager": {
+    "startup.anchor.hall_race_badge": {
         "attach": {
             "_anchor_only": true,
-            "_label": "大厅判据：左上「车队经理模式」图标（与比赛按钮成 Or，任一命中即可）"
+            "_label": "赛车大厅副证据：左上「车队经理模式」徽章图标（只出现在赛车大厅）。与比赛按钮+底栏成 Or，任一命中即可"
         },
         "recognition": {
             "type": "Custom",
@@ -119,7 +138,7 @@
                 "custom_recognition": "MaaRM_Template",
                 "custom_recognition_param": {
                     "rect": [0.2516, 0.0111, 0.3023, 0.0958],
-                    "templates": ["startup_hall_manager_icon.png"],
+                    "templates": ["startup_hall_race_manager_badge.png"],
                     "threshold": 0.9
                 }
             }
@@ -128,6 +147,130 @@
         "pre_delay": 0,
         "post_delay": 0,
         "timeout": 200,
+        "rate_limit": 0
+    },
+    "startup.spec.manager_hall": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "车队经理大厅正证据：左上「车手模式」（OCR）。与赛车大厅的「车队经理模式」文案不同，避免混判"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["车手模式"],
+                    "roi": [0.12, 0.06, 0.24, 0.13],
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "startup.spec.switch_racer_ask": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "经理大厅切回赛车手模式的确认框正文规格：只判不点"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["是否要切换到赛车手模式呢"],
+                    "roi": [0.50, 0.35, 0.85, 0.44],
+                    "min_score": 0.5,
+                    "on_tie": "abstain"
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "startup.spec.switch_racer_yes": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "经理大厅切回赛车手模式的确认按钮规格：只判不点"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["切换赛车手模式"],
+                    "roi": [0.70, 0.58, 0.98, 0.72],
+                    "min_score": 0.5,
+                    "on_tie": "abstain"
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "startup.manager_hall.switch": {
+        "attach": {
+            "_label": "启动归一化：游戏记住上次在车队经理大厅时，点左上「车手模式」发起切回赛车手模式（只发起，确认由下一节点做）"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["startup.spec.manager_hall"]
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {
+                    "wait_after_ms": 800
+                }
+            }
+        },
+        "next": ["startup.manager_hall.ask"],
+        "on_error": ["startup.boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2500,
+        "rate_limit": 0
+    },
+    "startup.manager_hall.ask": {
+        "attach": {
+            "_label": "启动归一化确认：同帧读到「是否要切换到赛车手模式呢」与「切换赛车手模式」才点确认；只处理已有赛车手模式的老账号，不处理新手二次引导"
+        },
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "startup.spec.switch_racer_ask",
+                    "startup.spec.switch_racer_yes"
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {
+                    "wait_after_ms": 1500
+                }
+            }
+        },
+        "next": ["startup.boot"],
+        "on_error": ["startup.boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2500,
         "rate_limit": 0
     },
     "startup.hall.idle": {
@@ -435,7 +578,7 @@
             "param": {
                 "any_of": [
                     "startup.anchor.hall_race",
-                    "startup.anchor.hall_manager"
+                    "startup.anchor.hall_race_badge"
                 ]
             }
         },
@@ -464,7 +607,7 @@
             "param": {
                 "any_of": [
                     "startup.anchor.hall_race",
-                    "startup.anchor.hall_manager"
+                    "startup.anchor.hall_race_badge"
                 ]
             }
         },
@@ -492,7 +635,7 @@
             "param": {
                 "any_of": [
                     "startup.anchor.hall_race",
-                    "startup.anchor.hall_manager"
+                    "startup.anchor.hall_race_badge"
                 ]
             }
         },
