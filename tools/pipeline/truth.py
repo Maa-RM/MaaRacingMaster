@@ -1087,6 +1087,9 @@ TEMPLATE_FILE_KINDS: dict[str, str] = {
     "common_close_light.png": "icon",
     "common_home.png": "icon",
     "common_popup_reward_title.png": "text_btn",
+    "daily_claim_chest_claimable.png": "icon",
+    "daily_claim_gift_claimable.png": "icon",
+    "daily_claim_task_claimed.png": "icon",
     "inf_car_confirm_btn.png": "text_btn",
     "inf_card_select_btn.png": "text_btn",
     "inf_career_award.png": "text_btn",
@@ -1106,13 +1109,16 @@ TEMPLATE_FILE_KINDS: dict[str, str] = {
     "inf_start_challenge_btn.png": "text_btn",
     "inf_store_banner.png": "text_btn",
     "motorcade_visit_upgrade_arrow.png": "icon",
-    "startup_hall_manager_icon.png": "icon",
+    "startup_hall_race_manager_badge.png": "icon",
     "startup_hall_race_btn.png": "icon",
     "startup_login_engine_start.png": "text_btn",
 }
 
 # 节点 → 使用点。一处一登记；同图同节点两种用途要写两条（漏写 settle 是最常见的静默漂移）。
 TEMPLATE_SITES: dict[str, tuple[tuple[str, str], ...]] = {
+    "daily_claim.spec.chest_claimable": (("daily_claim_chest_claimable.png", "reco"),),
+    "daily_claim.单条领取": (("daily_claim_gift_claimable.png", "reco"),),
+    "daily_claim.检查完成": (("daily_claim_task_claimed.png", "reco"),),
     "infinite_drive.__confirm.事件介绍": (("inf_event_hint.png", "reco"),),
     "infinite_drive.__confirm.准备页": (("inf_start_challenge_btn.png", "reco"),),
     "infinite_drive.__confirm.卡牌选择": (("inf_card_select_btn.png", "reco"),),
@@ -1156,7 +1162,7 @@ TEMPLATE_SITES: dict[str, tuple[tuple[str, str], ...]] = {
                               ("inf_drive_score_rate.png", "module")),
     "motorcade.__confirm.经营主页": (("common_back.png", "reco"),),
     "motorcade.升级箭头门": (("motorcade_visit_upgrade_arrow.png", "reco"),),
-    "startup.anchor.hall_manager": (("startup_hall_manager_icon.png", "reco"),),
+    "startup.anchor.hall_race_badge": (("startup_hall_race_manager_badge.png", "reco"),),
     "startup.login.engine_start": (("startup_login_engine_start.png", "reco"),),
     "startup.spec.back": (("common_back.png", "reco"),),
     "startup.spec.close_x": (("common_close_dark.png", "reco"),

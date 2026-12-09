@@ -57,7 +57,12 @@ from pathlib import Path
 from maaracing_master import SOURCE_MODE
 from maaracing_master.core.advance import normalize_text
 from maaracing_master.core.base import ActivityContext, ActivityModule
-from maaracing_master.core.builtin_steps import STARTUP_IMAGE_DIR, STARTUP_PIPELINE
+from maaracing_master.core.builtin_steps import (
+    STARTUP_HALL_NORMALIZE,
+    STARTUP_HALL_NORMALIZE_S,
+    STARTUP_IMAGE_DIR,
+    STARTUP_PIPELINE,
+)
 from maaracing_master.core.hall_return import return_to_hall
 from maaracing_master.core.logger import logger
 from maaracing_master.core.nav_graph import PROBE_BUDGET_S, NavGraph, ProbeOutcome
@@ -687,6 +692,15 @@ class InfiniteDriveModule(ActivityModule):
             if not graph.load():
                 self._task_failed = True
                 logger.log("[极速狂飙] 资源加载失败，模块终止", "ERROR")
+                self._graph = None
+                return False
+            # 模块自包含：上游可能停在经理大厅，先归一到赛车大厅再进玩法入口。
+            # 启动前已被停止时不再起跑归一，交给 _run_flow 按停止收口。
+            if self.ctx.lifecycle.running and not graph.run(
+                    STARTUP_HALL_NORMALIZE, reached="startup.done",
+                    deadline_s=STARTUP_HALL_NORMALIZE_S):
+                self._task_failed = True
+                self._tlog("未归一到赛车大厅，模块终止", "ERROR", layer="report")
                 self._graph = None
                 return False
             index = 0

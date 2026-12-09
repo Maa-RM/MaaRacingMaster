@@ -441,6 +441,19 @@ SITES: list[LogSite] = [
     _s('plugins/motorcade/module.py', 'MotorcadeModule.start', '[车队经营] 窗口连接失败，模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
     _s('plugins/motorcade/module.py', 'MotorcadeModule.start', '[车队经营] 游戏窗口不是 16:9（模板与 ROI 按 720p 设计），模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
 
+    # ---- plugins/manager_daily/module.py ----
+    # 正文全部走 _tlog 归业务卡；这里只剩开组前的启动前提判定与包装器回退。
+    _s('plugins/manager_daily/module.py', 'ManagerDailyModule._tlog', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：测试桩/组外前提判定才走到这里，归属与内容由调用方决定。'),
+    _s('plugins/manager_daily/module.py', 'ManagerDailyModule._open_grp', '<dynamic>', 'INFO', 'state', 'wrapper', 'logger 无 group()（测试桩）时的 legacy 单行回退：开组动作降级为普通日志，内容与归属由调用方决定。'),
+    _s('plugins/manager_daily/module.py', 'ManagerDailyModule.start', '[车队经理日常] 窗口连接失败，模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
+    _s('plugins/manager_daily/module.py', 'ManagerDailyModule.start', '[车队经理日常] 游戏窗口不是 16:9（模板与 ROI 按 720p 设计），模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
+
+    # ---- plugins/daily_claim/module.py ----
+    _s('plugins/daily_claim/module.py', 'DailyClaimModule._tlog', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：测试桩/组外前提判定才走到这里，归属与内容由调用方决定。'),
+    _s('plugins/daily_claim/module.py', 'DailyClaimModule._open_grp', '<dynamic>', 'INFO', 'state', 'wrapper', 'logger 无 group()（测试桩）时的 legacy 单行回退：开组动作降级为普通日志，内容与归属由调用方决定。'),
+    _s('plugins/daily_claim/module.py', 'DailyClaimModule.start', '[每日奖励领取] 窗口连接失败，模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
+    _s('plugins/daily_claim/module.py', 'DailyClaimModule.start', '[每日奖励领取] 游戏窗口不是 16:9（模板与 ROI 按 720p 设计），模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
+
     # ---- 成就机制（core/achievement.py · core/registry.py · core/sidecar.py） ----
     # 成就整体是旁路功能：不挂业务组、失败只降级（契约 I1），工作线程是 sidecar 启动期
     # 与 RPC 线程，稳定业务组不存在。

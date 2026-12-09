@@ -39,6 +39,9 @@ STARTUP_PIPELINE = _CORE_RES_DIR / "startup" / "pipeline.json"
 STARTUP_IMAGE_DIR = _CORE_RES_DIR / "startup" / "image"
 STARTUP_ENTRY = "startup.boot"
 STARTUP_DONE = "startup.done"
+# 可复用的「任意大厅 → 赛车大厅」归一入口：业务模块启动时先跑它，再进自己的图。
+STARTUP_HALL_NORMALIZE = "startup.hall.normalize"
+STARTUP_HALL_NORMALIZE_S = 60.0
 # 补丁日首启的「计划内重启」终点：认出提示并点「确认」的节点自己就是图的终点，
 # 由步骤接续重拉，不是「到大厅」的终点（图上标 _end，含义是「本图就这么正常结束」）。
 STARTUP_RESTART = "startup.restart.confirm"
