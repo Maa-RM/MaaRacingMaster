@@ -3,7 +3,7 @@
         "attach": {
             "_entry": true,
             "_boot": true,
-            "_label": "起跑汇聚：奖励弹窗 → 赛车大厅经理入口/确认 → 经理大厅比赛入口 → 主选择 → 高手竞技场 → 免费次数守卫 → 挑战/选对手/结算；一场完成即本段终点"
+            "_label": "起跑汇聚：奖励弹窗 → 赛车大厅经理入口/确认 → 经理大厅比赛入口 → 高手竞技场 → 免费次数守卫 → 挑战/选对手/结算；停到选对手弹窗即本段终点"
         },
         "recognition": {"type": "DirectHit", "param": {}},
         "action": {"type": "DoNothing", "param": {}},
@@ -12,13 +12,12 @@
             "manager_daily.入口",
             "manager_daily.切模式确认",
             "manager_daily.比赛入口",
-            "manager_daily.主选择",
             "manager_daily.竞技场入口",
             "manager_daily.付费次数用完",
             "manager_daily.结算下一步",
             "manager_daily.结算退出",
             "manager_daily.挑战",
-            "manager_daily.选对手底部"
+            "manager_daily.选对手就绪"
         ],
         "pre_delay": 0,
         "post_delay": 0,
@@ -34,7 +33,7 @@
             "param": {
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
-                    "expected": ["点击屏幕继续", "点击空白处继续"],
+                    "expected": ["点击屏幕继续", "点击空白处继续", "点击界面继续"],
                     "roi": [0.2, 0.82, 0.8, 0.96],
                     "min_score": 0.5
                 }
@@ -65,7 +64,7 @@
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
                     "expected": ["车手模式"],
-                    "roi": [0.06, 0.05, 0.20, 0.16],
+                    "roi": [0.12, 0.06, 0.24, 0.13],
                     "min_score": 0.5
                 }
             }
@@ -87,7 +86,7 @@
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
                     "expected": ["比赛"],
-                    "roi": [0.86, 0.76, 0.99, 0.90],
+                    "roi": [0.86, 0.58, 0.97, 0.70],
                     "min_score": 0.5
                 }
             }
@@ -177,7 +176,7 @@
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
                     "expected": ["今日免费挑战次数"],
-                    "roi": [0.70, 0.80, 0.98, 0.92],
+                    "roi": [0.70, 0.72, 0.90, 0.92],
                     "min_score": 0.5
                 }
             }
@@ -199,7 +198,7 @@
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
                     "expected": ["今日付费挑战次数"],
-                    "roi": [0.70, 0.80, 0.98, 0.92],
+                    "roi": [0.70, 0.72, 0.90, 0.92],
                     "min_score": 0.5
                 }
             }
@@ -221,7 +220,7 @@
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
                     "expected": ["今日免费挑战次数:0/6"],
-                    "roi": [0.70, 0.80, 0.98, 0.92],
+                    "roi": [0.70, 0.72, 0.90, 0.92],
                     "min_score": 0.5
                 }
             }
@@ -317,29 +316,6 @@
         "timeout": 2500,
         "rate_limit": 0
     },
-    "manager_daily.主选择": {
-        "attach": {
-            "_label": "车队经理比赛主选择页：左上标题「车队经理比赛」判据"
-        },
-        "recognition": {
-            "type": "Custom",
-            "param": {
-                "custom_recognition": "MaaRM_Ocr",
-                "custom_recognition_param": {
-                    "expected": ["车队经理比赛"],
-                    "roi": [0.02, 0.02, 0.22, 0.10],
-                    "min_score": 0.5
-                }
-            }
-        },
-        "action": {"type": "DoNothing", "param": {}},
-        "next": ["manager_daily.竞技场入口"],
-        "on_error": ["manager_daily.boot"],
-        "pre_delay": 0,
-        "post_delay": 0,
-        "timeout": 2000,
-        "rate_limit": 0
-    },
     "manager_daily.竞技场入口": {
         "attach": {
             "_label": "比赛主选择 → 高手竞技场：点右一卡片「高手竞技场」"
@@ -411,7 +387,7 @@
                 "custom_action_param": {"wait_after_ms": 1000}
             }
         },
-        "next": ["manager_daily.boot"],
+        "next": ["manager_daily.race_boot"],
         "on_error": ["manager_daily.boot"],
         "pre_delay": 0,
         "post_delay": 0,
@@ -465,7 +441,7 @@
             "type": "Custom",
             "param": {
                 "custom_action": "MaaRM_Input",
-                "custom_action_param": {"point": [0.80, 0.80], "wait_after_ms": 1200}
+                "custom_action_param": {"point": [0.813, 0.811], "wait_after_ms": 1200}
             }
         },
         "next": ["manager_daily.boot"],
@@ -475,17 +451,103 @@
         "timeout": 2500,
         "rate_limit": 0
     },
-    "manager_daily.选对手底部": {
+    "manager_daily.spec.opponent_list": {
         "attach": {
-            "_label": "选对手弹窗：点最下面一行的「挑战」（录像坐标 0.806,0.624，一般最弱）"
+            "_anchor_only": true,
+            "_label": "选对手弹窗正证据：右侧面板标题「对手列表」（OCR）。只判不点"
         },
         "recognition": {
             "type": "Custom",
             "param": {
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
-                    "expected": ["挑战"],
-                    "roi": [0.77, 0.58, 0.86, 0.68],
+                    "expected": ["对手列表"],
+                    "roi": [0.44, 0.26, 0.62, 0.35],
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "manager_daily.选对手就绪": {
+        "attach": {
+            "_end": true,
+            "_label": "选对手弹窗就绪：交给插件按「总战力」挑最低的一行点挑战，不按固定行"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": ["manager_daily.spec.opponent_list"]}
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2000,
+        "rate_limit": 0
+    },
+    "manager_daily.race_boot": {
+        "attach": {
+            "_entry": true,
+            "_boot": true,
+            "_label": "比赛段汇聚：奖励弹窗 → 开场跳过 → 加速到 3x → 结算下一步/退出；一场完成即终点"
+        },
+        "recognition": {"type": "DirectHit", "param": {}},
+        "action": {"type": "DoNothing", "param": {}},
+        "next": [
+            "manager_daily.race.奖励弹窗",
+            "manager_daily.比赛跳过",
+            "manager_daily.比赛加速",
+            "manager_daily.结算下一步",
+            "manager_daily.结算退出"
+        ],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": -1,
+        "rate_limit": 500
+    },
+    "manager_daily.race.奖励弹窗": {
+        "attach": {
+            "_label": "比赛段奖励/胜利横幅：点底部继续区，点完回比赛段汇聚"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["点击屏幕继续", "点击空白处继续", "点击界面继续"],
+                    "roi": [0.2, 0.82, 0.8, 0.96],
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Input",
+                "custom_action_param": {"point": [0.5, 0.94], "wait_after_ms": 1200}
+            }
+        },
+        "next": ["manager_daily.race_boot"],
+        "on_error": ["manager_daily.race_boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 3000,
+        "rate_limit": 0
+    },
+    "manager_daily.比赛跳过": {
+        "attach": {
+            "_label": "开场动画右上「跳过」：看到就点，省去开场几秒"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["跳过"],
+                    "roi": [0.89, 0.06, 0.97, 0.13],
                     "min_score": 0.5
                 }
             }
@@ -494,15 +556,44 @@
             "type": "Custom",
             "param": {
                 "custom_action": "MaaRM_Click",
-                "custom_action_param": {"wait_after_ms": 1200}
+                "custom_action_param": {"wait_after_ms": 800}
             }
         },
-        "next": ["manager_daily.boot"],
-        "on_error": ["manager_daily.boot"],
+        "next": ["manager_daily.race_boot"],
+        "on_error": ["manager_daily.race_boot"],
         "pre_delay": 0,
         "post_delay": 0,
-        "timeout": 2500,
-        "rate_limit": 0
+        "timeout": 1500,
+        "rate_limit": 500
+    },
+    "manager_daily.比赛加速": {
+        "attach": {
+            "_label": "比赛 HUD 右上倍速：只在读到 x1/x2 时点（读到 x3 不点，避免把倍速切回去）"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["x1", "x2"],
+                    "roi": [0.79, 0.01, 0.86, 0.07],
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {"wait_after_ms": 500}
+            }
+        },
+        "next": ["manager_daily.race_boot"],
+        "on_error": ["manager_daily.race_boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 1000,
+        "rate_limit": 500
     },
     "manager_daily.一场完成": {
         "attach": {
@@ -511,7 +602,7 @@
         },
         "recognition": {
             "type": "Or",
-            "param": {"any_of": ["manager_daily.spec.arena_main"]}
+            "param": {"any_of": ["manager_daily.spec.arena_main", "manager_daily.spec.opponent_list"]}
         },
         "action": {"type": "DoNothing", "param": {}},
         "pre_delay": 0,
@@ -530,6 +621,7 @@
         "next": [
             "manager_daily.经理大厅就绪",
             "manager_daily.return.奖励弹窗",
+            "manager_daily.return.关闭选对手",
             "manager_daily.返回"
         ],
         "pre_delay": 0,
@@ -546,7 +638,7 @@
             "param": {
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
-                    "expected": ["点击屏幕继续", "点击空白处继续"],
+                    "expected": ["点击屏幕继续", "点击空白处继续", "点击界面继续"],
                     "roi": [0.2, 0.82, 0.8, 0.96],
                     "min_score": 0.5
                 }
@@ -565,6 +657,28 @@
         "post_delay": 0,
         "timeout": 3000,
         "rate_limit": 0
+    },
+    "manager_daily.return.关闭选对手": {
+        "attach": {
+            "_label": "退场：选对手弹窗还开着时先点它右上角的关闭叉（0.826,0.165），此时左上返回键被弹窗挡住"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": ["manager_daily.spec.opponent_list"]}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Input",
+                "custom_action_param": {"point": [0.826, 0.165], "wait_after_ms": 800}
+            }
+        },
+        "next": ["manager_daily.return_boot"],
+        "on_error": ["manager_daily.return_boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 1500,
+        "rate_limit": 500
     },
     "manager_daily.返回": {
         "attach": {

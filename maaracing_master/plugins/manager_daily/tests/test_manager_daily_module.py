@@ -11,6 +11,7 @@ import types
 
 import pytest
 
+from maaracing_master.core.ocr import OcrBlock
 from maaracing_master.plugins.manager_daily import PLUGIN_DIR, tasks
 from maaracing_master.plugins.manager_daily import module as m
 
@@ -37,6 +38,71 @@ def test_task_table_contract() -> None:
     # v1 关注 6 个任务：登录 + 3 场 + 超限 + 策略 + 车手完赛 + 碰撞
     assert len(tasks.v1_task_keys()) == 6
     assert "manager_races_8" not in tasks.v1_task_keys()
+
+
+def test_pick_weakest_opponent_picks_lowest_power_row() -> None:
+    """末位可能是红色强敌：按总战力挑行，不按固定行号。"""
+    blocks = [
+        OcrBlock("总战力|37095", (0.55, 0.390, 0.63, 0.420)),
+        OcrBlock("挑战", (0.790, 0.376, 0.823, 0.411)),
+        OcrBlock("总战力|37919", (0.54, 0.510, 0.63, 0.540)),
+        OcrBlock("挑战", (0.790, 0.492, 0.823, 0.526)),
+        OcrBlock("总战力|60852", (0.54, 0.630, 0.63, 0.650)),
+        OcrBlock("挑战", (0.790, 0.606, 0.823, 0.643)),
+    ]
+    chosen = m.pick_weakest_opponent(blocks)
+    assert chosen is not None and chosen.rect == (0.790, 0.376, 0.823, 0.411)
+
+
+def test_pick_weakest_opponent_requires_power_rows() -> None:
+    assert m.pick_weakest_opponent([OcrBlock("挑战", (0.0, 0.0, 1.0, 1.0))]) is None
+
+
+def test_free_attempts_readout_parses_remaining_and_total() -> None:
+    blocks = [OcrBlock("今日免费挑战次数:2/6", (0.73, 0.73, 0.85, 0.77))]
+    assert m.free_attempts_readout(blocks) == (2, 6)
+    paid = [OcrBlock("今日付费挑战次数:4/4", (0.70, 0.72, 0.90, 0.92))]
+    assert m.free_attempts_readout(paid) is None
+
+
+def test_daily_target_completed_skips_races(env, monkeypatch):
+    """免费剩 2/6 表示今天已挑战 4 场，达到 4 场目标后不再点挑战。"""
+    rec, trace = env
+    free_text = OcrBlock("今日免费挑战次数:2/6", (0.73, 0.73, 0.85, 0.77))
+    monkeypatch.setattr(
+        m, "get_det_engine",
+        lambda: types.SimpleNamespace(
+            recognize_blocks_in=lambda *a, **k: [free_text]))
+    ctx = _ctx()
+    ctx.capture = types.SimpleNamespace(
+        frame_with_age=lambda: (object(), 0, 0, 0.0))
+    _Graph.plan = [(True, "reached"), (True, "reached")]   # 入口 + 回大厅
+    mod = m.ManagerDailyModule(ctx)
+    assert mod.start() is True
+    rows = [r for r in trace.rows if r["kind"] == "race"]
+    assert len(rows) == 1 and rows[0]["ok"] is False
+    assert rows[0]["outcome"] == "daily_done"
+    assert trace.rows[-1]["races_done"] == 0
+
+
+def test_daily_target_tops_up_from_used_attempts(env, monkeypatch):
+    """免费剩 5/6 表示今天已挑战 1 场，本次补 3 场到 4 场目标。"""
+    rec, trace = env
+    free_text = OcrBlock("今日免费挑战次数:5/6", (0.73, 0.73, 0.85, 0.77))
+    monkeypatch.setattr(
+        m, "get_det_engine",
+        lambda: types.SimpleNamespace(
+            recognize_blocks_in=lambda *a, **k: [free_text]))
+    ctx = _ctx()
+    ctx.capture = types.SimpleNamespace(
+        frame_with_age=lambda: (object(), 0, 0, 0.0))
+    _Graph.plan = [(True, "reached")] * 6 + [(True, "reached")]
+    mod = m.ManagerDailyModule(ctx)
+    assert mod.start() is True
+    rows = [r for r in trace.rows if r["kind"] == "race"]
+    assert [r["race_no"] for r in rows] == [1, 2, 3]
+    assert all(r["ok"] for r in rows)
+    assert trace.rows[-1]["races_done"] == 3
 
 
 # ---------------------------------------------------------------------------
@@ -96,7 +162,7 @@ class _Trace:
 
 
 class _Graph:
-    """按脚本返回 (ok, last_outcome)；最后一个结果给回大厅段。"""
+    """按脚本返回 (ok, last_outcome)；选对手点击恒成功。"""
 
     plan: list[tuple[bool, str]] = []
     last: _Graph | None = None
@@ -107,6 +173,7 @@ class _Graph:
         self.log_group = None
         self.syncs = []
         self.entries = []
+        self.clicks = []
         type(self).last = self
 
     def add_plugin(self, *args, **kwargs) -> None:
@@ -121,6 +188,10 @@ class _Graph:
         ok, self.last_outcome = self.results.pop(0)
         return ok
 
+    def click(self, cx, cy, box_norm, timeout_s) -> bool:
+        self.clicks.append((cx, cy, box_norm))
+        return True
+
     def request_stop(self) -> None:
         pass
 
@@ -133,6 +204,7 @@ def _ctx():
         connect=lambda: True,
         check_window_aspect=lambda: True,
         lifecycle=types.SimpleNamespace(running=True, request_stop=lambda: None),
+        capture=types.SimpleNamespace(frame_with_age=lambda: (None, 0, 0, 0.0)),
     )
 
 
@@ -146,9 +218,10 @@ def env(monkeypatch):
     return rec, trace
 
 
-def test_three_races_open_one_card_and_end_success(env):
+def test_four_races_open_one_card_and_end_success(env):
     rec, trace = env
-    _Graph.plan = [(True, "reached")] * 3 + [(True, "reached")]
+    # 每场两段跑图（进选对手页 + 比赛段），最后一段是回大厅
+    _Graph.plan = [(True, "reached")] * 8 + [(True, "reached")]
     mod = m.ManagerDailyModule(_ctx())
     assert mod.start() is True
 
@@ -163,11 +236,11 @@ def test_three_races_open_one_card_and_end_success(env):
     assert rec.lines == []
 
     race_rows = [r for r in trace.rows if r["kind"] == "race"]
-    assert len(race_rows) == 3
-    assert [r["race_no"] for r in race_rows] == [1, 2, 3]
+    assert len(race_rows) == 4
+    assert [r["race_no"] for r in race_rows] == [1, 2, 3, 4]
     assert all(r["ok"] is True and "elapsed_ms" in r for r in race_rows)
     assert trace.rows[-1]["kind"] == "run_summary"
-    assert trace.rows[-1]["races_done"] == 3
+    assert trace.rows[-1]["races_done"] == 4
     assert trace.stages[:2] == [("begin", "race-1"), ("end", "race-1")]
     assert trace.run_id, "每次运行要有自己的 run_id，便于按次对表"
 
@@ -186,7 +259,7 @@ def test_paid_exhausted_ends_warning_and_keeps_queue(env):
 
 def test_race_failure_ends_warning(env):
     rec, _trace = env
-    _Graph.plan = [(False, "no_progress"), (True, "reached")]
+    _Graph.plan = [(True, "reached"), (False, "no_progress"), (True, "reached")]
     mod = m.ManagerDailyModule(_ctx())
     assert mod.start() is True
     gid = rec.starts[0][0]
@@ -215,10 +288,10 @@ def test_graph_load_failure_ends_failure(env):
 
 def test_return_hall_unconfirmed_ends_warning(env):
     rec, _trace = env
-    _Graph.plan = [(True, "reached")] * 3 + [(False, "no_progress")]
+    _Graph.plan = [(True, "reached")] * 8 + [(False, "no_progress")]
     mod = m.ManagerDailyModule(_ctx())
     assert mod.start() is True
     gid = rec.starts[0][0]
     assert rec.ends == [(gid, "warning")]
     warnings = [row for row in rec.body if row[1] == "WARNING"]
-    assert warnings and "回经理大厅未确认" in warnings[0][2]
+    assert any("回经理大厅未确认" in row[2] for row in warnings)
