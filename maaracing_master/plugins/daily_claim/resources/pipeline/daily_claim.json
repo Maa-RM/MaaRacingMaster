@@ -33,7 +33,7 @@
             "param": {
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
-                    "expected": ["点击屏幕继续", "点击空白处继续"],
+                    "expected": ["点击屏幕继续", "点击空白处继续", "点击界面继续"],
                     "roi": [0.2, 0.82, 0.8, 0.96],
                     "min_score": 0.5
                 }
@@ -182,17 +182,16 @@
     },
     "daily_claim.单条领取": {
         "attach": {
-            "_label": "只有单个可领任务时「一键领取」不出现：点任务行末「领取」；一次领一个，回汇聚后继续"
+            "_label": "只有单个可领任务时「一键领取」不出现：点任务行右侧的可领取红礼盒（模板，不依赖「领取」文字 OCR）"
         },
         "recognition": {
             "type": "Custom",
             "param": {
-                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition": "MaaRM_Template",
                 "custom_recognition_param": {
-                    "expected": ["领取"],
-                    "roi": [0.90, 0.30, 0.95, 0.92],
-                    "min_score": 0.5,
-                    "on_tie": "biggest"
+                    "rect": [0.86, 0.31, 0.95, 0.90],
+                    "templates": ["daily_claim_gift_claimable.png"],
+                    "threshold": 0.85
                 }
             }
         },
@@ -223,7 +222,7 @@
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
                     "expected": ["6/6"],
-                    "roi": [0.68, 0.24, 0.77, 0.33],
+                    "roi": [0.67, 0.23, 0.78, 0.34],
                     "min_score": 0.5
                 }
             }
@@ -245,8 +244,31 @@
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
                     "expected": ["210"],
-                    "roi": [0.82, 0.25, 0.93, 0.36],
+                    "roi": [0.82, 0.25, 0.95, 0.36],
                     "min_score": 0.5
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "daily_claim.spec.chest_claimable": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "210 宝箱可领状态：奖励区亮黄色底（已领时变灰蓝并盖绿勾）。模板取黄色补丁并用色相断言兜底；只判不点"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Template",
+                "custom_recognition_param": {
+                    "rect": [0.78, 0.23, 0.99, 0.37],
+                    "templates": ["daily_claim_chest_claimable.png"],
+                    "threshold": 0.8,
+                    "color_assert": {"rect": [0.0, 0.0, 1.0, 1.0], "hue": [20, 35]}
                 }
             }
         },
@@ -258,14 +280,15 @@
     },
     "daily_claim.宝箱": {
         "attach": {
-            "_label": "210 钻宝箱：只在进度满 6/6 且右上奖励区读到 210 时点奖励卡中心；落点待录像确认，不能点主面板的 BtnOptionalChest"
+            "_label": "210 钻宝箱：进度满 6/6、右上奖励区读到 210、且奖励区仍是亮黄色（未领）时才点；已领灰蓝底不再点"
         },
         "recognition": {
             "type": "And",
             "param": {
                 "all_of": [
                     "daily_claim.spec.progress_full",
-                    "daily_claim.spec.reward_210"
+                    "daily_claim.spec.reward_210",
+                    "daily_claim.spec.chest_claimable"
                 ],
                 "box_index": 1
             }
@@ -296,7 +319,7 @@
             "param": {
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
-                    "expected": ["点击屏幕继续", "点击空白处继续"],
+                    "expected": ["点击屏幕继续", "点击空白处继续", "点击界面继续"],
                     "roi": [0.2, 0.82, 0.8, 0.96],
                     "min_score": 0.5
                 }
@@ -321,11 +344,18 @@
     },
     "daily_claim.检查完成": {
         "attach": {
-            "_label": "每日任务页没有更多可领项：短等待后返回大厅；给页面刷新留一拍"
+            "_label": "完成任务已显示绿勾（模板）：没有可领红礼盒、也没有 210 宝箱可点即收工；没有绿勾（当天无已完成任务）也按收工走 on_error"
         },
         "recognition": {
-            "type": "DirectHit",
-            "param": {}
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Template",
+                "custom_recognition_param": {
+                    "rect": [0.86, 0.31, 0.95, 0.90],
+                    "templates": ["daily_claim_task_claimed.png"],
+                    "threshold": 0.9
+                }
+            }
         },
         "action": {
             "type": "DoNothing",
