@@ -316,6 +316,9 @@ def test_start_lane_drive_failure_logs_without_group(tmp_path, monkeypatch):
         def load(self):
             return True
 
+        def run(self, *_args, **_kwargs):
+            return True
+
         def set_log_group(self, _gid):
             pass
 
@@ -400,6 +403,9 @@ def test_start_stopped_before_first_round_yields_zero_round_blocks(tmp_path, mon
             pass
 
         def load(self):
+            return True
+
+        def run(self, *_args, **_kwargs):
             return True
 
         def set_log_group(self, _gid):

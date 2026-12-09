@@ -12,7 +12,12 @@
 from __future__ import annotations
 
 from maaracing_master.core.base import ActivityContext, ActivityModule
-from maaracing_master.core.builtin_steps import STARTUP_IMAGE_DIR, STARTUP_PIPELINE
+from maaracing_master.core.builtin_steps import (
+    STARTUP_HALL_NORMALIZE,
+    STARTUP_HALL_NORMALIZE_S,
+    STARTUP_IMAGE_DIR,
+    STARTUP_PIPELINE,
+)
 from maaracing_master.core.hall_return import return_to_hall
 from maaracing_master.core.logger import logger
 from maaracing_master.core.nav_graph import NavGraph
@@ -235,6 +240,17 @@ class MotorcadeModule(ActivityModule):
             self._sync_log_group()   # 图对象晚于开组创建：补一次组号同步
             if not graph.load():
                 self._tlog("资源加载失败，未开始", "ERROR", layer="report")
+                return False
+            # 模块自包含：上游可能停在经理大厅，先归一到赛车大厅再收菜。
+            if not graph.run(STARTUP_HALL_NORMALIZE, reached="startup.done",
+                             deadline_s=STARTUP_HALL_NORMALIZE_S):
+                if not self._running() or graph.last_outcome == "stopped":
+                    self._tlog("已停止，收菜未完成", "INFO", layer="report")
+                    outcome = "incomplete"
+                else:
+                    self._tlog(f"收菜未完成（大厅归一失败：{graph.last_outcome}）",
+                               "ERROR", layer="report")
+                    outcome = "failure"
                 return False
             ok = graph.run("motorcade.boot", reached=_MAP_EXIT,
                            terminals={"startup.anchor.hall_race": "hall_fallback"},
