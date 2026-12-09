@@ -327,6 +327,7 @@ class ManagerDailyModule(ActivityModule):
 
     def _read_free_attempts(self) -> tuple[int, int] | None:
         """读当前页「今日免费挑战次数:X/N」的 (剩余, 总数)；取帧/读数不可用返回 None。"""
+        assert self.ctx is not None
         try:
             frame, _fid, _ts, _age = self.ctx.capture.frame_with_age()
         except Exception:  # noqa: BLE001 —— 取帧失败按读数不可用处理
@@ -342,6 +343,7 @@ class ManagerDailyModule(ActivityModule):
         读数不可用（取帧失败/OCR 空）时退回最下面一行；两者都失败返回 False，
         由调用方按「没做满」收尾。
         """
+        assert self.ctx is not None
         chosen: OcrBlock | None = None
         try:
             frame, _fid, _ts, _age = self.ctx.capture.frame_with_age()
