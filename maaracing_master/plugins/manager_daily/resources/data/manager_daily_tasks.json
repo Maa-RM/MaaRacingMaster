@@ -1,0 +1,61 @@
+{
+    "reset_hour": 5,
+    "chest_required_completed": 6,
+    "chest_reward": {
+        "currency": "Gem",
+        "amount": 210
+    },
+    "source_note": "手动维护的车队经理侧每日任务表；跨账号一致。3 场是策划设计目标，8 场任务与 3 场同计数器，宝箱只需 6 个完成任务，可跳过。",
+    "tasks": [
+        {
+            "key": "login",
+            "text": "登录游戏",
+            "target": 1,
+            "mode": "shared",
+            "required_for_v1": true
+        },
+        {
+            "key": "manager_races_3",
+            "text": "完成%d/%d次车队经理模式的比赛",
+            "target": 3,
+            "mode": "manager",
+            "required_for_v1": true
+        },
+        {
+            "key": "manager_races_8",
+            "text": "完成%d/%d次车队经理模式的比赛",
+            "target": 8,
+            "mode": "manager",
+            "required_for_v1": false,
+            "note": "与 3 场任务同计数器；宝箱只需 6 个完成任务，不追 8 场"
+        },
+        {
+            "key": "driver_ultimate",
+            "text": "旗下车手进入超限时刻2次",
+            "target": 2,
+            "mode": "manager",
+            "required_for_v1": true
+        },
+        {
+            "key": "manager_strategy",
+            "text": "使用2次经理人策略",
+            "target": 2,
+            "mode": "manager",
+            "required_for_v1": true
+        },
+        {
+            "key": "driver_finish",
+            "text": "旗下赛车手共完成比赛4次",
+            "target": 4,
+            "mode": "manager",
+            "required_for_v1": true
+        },
+        {
+            "key": "driver_collision",
+            "text": "旗下赛车手共碰撞10次",
+            "target": 10,
+            "mode": "manager",
+            "required_for_v1": true
+        }
+    ]
+}
