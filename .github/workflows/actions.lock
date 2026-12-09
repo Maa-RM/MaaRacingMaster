@@ -22,7 +22,7 @@ workflows:
         - 'actions/setup-dotnet@v6.1.0'
         - 'actions/setup-python@v7.1.0'
         - 'mlocati/setup-msvc@1.3.1'
-        - 'softprops/action-gh-release@v3.0.4'
+        - 'softprops/action-gh-release@v3.0.5'
     '.github/workflows/test.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
@@ -59,8 +59,8 @@ dependencies:
         commit: 'sha1-ade6aff3df872d66c12a63dcacdddf0041cb2693'
         owner_id: 928116
         repo_id: 1173731600
-    'softprops/action-gh-release@v3.0.4':
-        ref: 'v3.0.4'
-        commit: 'sha1-8a0cd651e5b2365bd640854a3fa5dfc70e4875f3'
+    'softprops/action-gh-release@v3.0.5':
+        ref: 'v3.0.5'
+        commit: 'sha1-88b783939ccdbabad21b9a37510aed7fad5f2e60'
         owner_id: 2242
         repo_id: 204253808
