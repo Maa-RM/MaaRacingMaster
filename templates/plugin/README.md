@@ -121,6 +121,22 @@ templates/plugin/
 **主循环铁律**：每帧检查 `ctx.lifecycle.running`；睡眠一律 `ctx.lifecycle.sleep()`，
 禁止 `time.sleep`（无法响应停止）；单帧异常自行兜底，不要让一帧失败杀死整个模块。
 
+**日志与取证（决定玩家看到什么）**：
+
+- **业务卡（L1，必做）**：`start()` 开一张
+  `logger.group(<标题>, kind="session", fields={"module_name": self.NAME})`，每个出口
+  （含异常）都用 `end(outcome)` 提交 `success` / `warning` / `incomplete` / `failure`。
+  组内正文用 `layer="report"` 标玩家要看的汇报句（阶段开始、成果、降级、停止），
+  `detail` 标过程与诊断。卡头、终态与 L2/L3 渲染见前端 README「运行日志卡片」，
+  活样例见 `plugins/motorcade/module.py`；机检 [`tests/test_plugin_business_card.py`](../../tests/test_plugin_business_card.py)
+  扫全部插件入口（开卡 + `module_name` + `end(`），不需要登记。
+- **玩法流水（按需）**：有多场次/逐局结构化事实的模块用 `get_trace_sink("<模块>")`，
+  `begin_stage` / `append` / `end_stage` 落 `trace/<模块>.jsonl`（随日志会话目录）；
+  一次性 UI 动作不必接。活样例见 `plugins/manager_daily/module.py`。
+- **调试存盘**：`DEBUG_SAVE` 默认 `on`——控制器按运行项开调试作用域，跑图内层段
+  继承档位，证据帧自动落盘、PEEP 预览自动带导航标注；只有「模块自带取证目录」才
+  改 `self`。未声明不等于「不存盘」，要选档位就显式写出来。
+
 ## 能力门面（`ctx`）
 
 模块与宿主的全部交互走 `ActivityContext` 窄接口，拿不到高权限宿主对象：
