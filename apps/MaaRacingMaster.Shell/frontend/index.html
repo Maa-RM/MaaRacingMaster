@@ -339,6 +339,29 @@
     </div>
   </section>
 
+  <!-- ===== 工具子页（模块选择 / 环境中心 / 调试数据占用） =====
+       与成就管理同一套整页层；页头与正文由 js/tool-sheet.js 装配，
+       三页内容分别由 run.js / env-center.js / settings.js 注册。 -->
+  <section class="maarm-ach-sheet" id="tool-sheet" hidden aria-hidden="true">
+    <div class="maarm-ach-head">
+      <button class="maarm-ach-back" id="tool-back" type="button" aria-label="返回">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <div class="maarm-ach-crumb">
+        <span class="maarm-ach-crumb__up" id="tool-crumb-up">设置</span>
+        <span class="maarm-ach-crumb__sep">/</span>
+        <span class="maarm-ach-crumb__cur" id="tool-crumb-cur"></span>
+      </div>
+      <div class="maarm-ach-seg" id="tool-seg" role="group"></div>
+    </div>
+    <div class="maarm-ach-body">
+      <div class="maarm-ach-inner">
+        <div class="maarm-ach-main" id="tool-main"></div>
+        <aside class="maarm-ach-aside" id="tool-aside"></aside>
+      </div>
+    </div>
+  </section>
+
   <script src="icons.js"></script>
   <script src="vendor.morphicons.js"></script>
   <script src="peep-consumer.js"></script>
@@ -350,6 +373,7 @@
   <!-- modal.js 必须先加载：about-update.js 在模块初始化时就取用 openModal，
        晚于它加载会让备份确认与启动汇报拿不到函数（TypeError）。 -->
   <script src="js/modal.js"></script>
+  <script src="js/tool-sheet.js"></script>
   <script src="js/about-update.js"></script>
   <script src="js/achievement-toast.js"></script>
   <script src="js/achievement.js"></script>
