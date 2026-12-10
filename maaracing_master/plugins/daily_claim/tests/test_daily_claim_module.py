@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import types
 
 import pytest
@@ -28,6 +29,50 @@ def test_offline_instance_has_no_stage() -> None:
 def test_required_assets_exist() -> None:
     for rel in m.DailyClaimModule.REQUIRED_ASSETS:
         assert (PLUGIN_DIR / rel).is_file(), f"缺少骨架资源: {rel}"
+
+
+def test_daily_task_page_anchors_match_real_layout() -> None:
+    """2026-12-10 真机：标题「每日任务」在 (0.63-0.70, 0.17-0.22)，左侧页签在 y≈0.65。
+
+    首版 ROI 分别只到 (0.68, 0.19) 与 y 0.47，整页认不出，点开赛季合约后停在任务页。
+    宝箱可领状态原用纯黄色补丁模板，真机最高分仅 0.63，改为同区 HSV 黄色计数。
+    """
+    graph = json.loads(
+        (PLUGIN_DIR / "resources/pipeline/daily_claim.json").read_text(encoding="utf-8"))
+    page = graph["daily_claim.每日任务页"]["recognition"]["param"]
+    page_param = page["custom_recognition_param"]
+    assert page_param["roi"][2] >= 0.70 and page_param["roi"][3] >= 0.21
+    tab = graph["daily_claim.每日任务页签"]["recognition"]["param"]
+    assert tab["custom_recognition_param"]["roi"][1] >= 0.60
+    chest = graph["daily_claim.spec.chest_claimable"]["recognition"]["param"]
+    assert chest["custom_recognition"] == "MaaRM_ColorMatch"
+    assert chest["custom_recognition_param"]["count"] >= 1000
+
+
+def test_unknown_page_advance_is_narrow_and_gated() -> None:
+    """未知页兜底只认「继续」：本模块不替玩家做进入/领取/确认类决定。
+
+    2026-12-10 真机：一键领取后弹出合约「等级提升」页，右下角是「继续」，中下方是
+    「前往购买」；模块当时没有任何兜底，整页停住。收窄到一个词 + core 默认黑名单
+    （「购买」在列）后，只会点继续。
+    """
+    graph = json.loads(
+        (PLUGIN_DIR / "resources/pipeline/daily_claim.json").read_text(encoding="utf-8"))
+    nxt = graph["daily_claim.boot"]["next"]
+    assert nxt[-1] == "daily_claim.advance.gate"
+    assert "daily_claim.advance" not in nxt, "未知页 OCR 不能直接挂在汇聚节点每轮候选里"
+    gate = graph["daily_claim.advance.gate"]
+    assert gate["next"] == ["daily_claim.advance", "daily_claim.boot"]
+    assert gate["on_error"] == ["daily_claim.boot"]
+    assert gate["post_delay"] >= 1000
+    assert gate["timeout"] >= 3000
+    adv = graph["daily_claim.advance"]["recognition"]["param"]
+    param = adv["custom_recognition_param"]
+    assert adv["custom_recognition"] == "MaaRM_Advance"
+    assert param["words"] == ["继续"]
+    for risky in ("领取", "进入", "确定", "确认", "下一步"):
+        assert risky not in param["words"]
+    assert param["zone"][1] >= 0.45
 
 
 # ---------------------------------------------------------------------------
