@@ -542,7 +542,7 @@
   }, { passive: true });
 
   document.addEventListener('pointerleave', () => { if (hot) leaveCard(hot); }, { passive: true });
-  const fxScrollHost = document.querySelector('.maarm-ach-body');
+  const fxScrollHost = document.querySelector('#ach-sheet .maarm-ach-main');
   if (fxScrollHost) fxScrollHost.addEventListener('scroll', () => { if (hot) leaveCard(hot); }, { passive: true });
 
   // ---------- 翻面：点一下卡看触发条件 ----------
@@ -607,7 +607,13 @@
     returnFocus = document.activeElement;
     sheet.hidden = false;
     sheet.setAttribute('aria-hidden', 'false');
-    requestAnimationFrame(() => sheet.classList.add('is-open'));
+    requestAnimationFrame(() => {
+      sheet.classList.add('is-open');
+      // 与工具子页同一套进场动效：两列卡片位移 + 淡入、左上优先
+      if (window.MaaRM.sheetMotion) {
+        window.MaaRM.sheetMotion.enter($('ach-groups'), sheet.querySelector('.maarm-ach-aside'));
+      }
+    });
     status('');
     refresh();
     // 整页层接管焦点：不把焦点请进来，Tab 会先穿过被它盖住的设置页
@@ -624,6 +630,7 @@
     clearFlip();                 // 下次进来从正面开始
     // 关闭前把焦点移出：否则 aria-hidden 会盖住仍在页内的焦点元素（读屏与浏览器都会告警）
     if (sheet.contains(document.activeElement)) document.activeElement.blur();
+    if (window.MaaRM.sheetMotion) window.MaaRM.sheetMotion.cancel();
     sheet.classList.remove('is-open');
     sheet.setAttribute('aria-hidden', 'true');
     if (returnFocus && typeof returnFocus.focus === 'function') returnFocus.focus();

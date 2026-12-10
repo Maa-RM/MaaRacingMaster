@@ -2574,7 +2574,8 @@ footer .spacer { flex: 1; }
    ----------------------------------------------------------------------------
    位置：标题栏之下、底栏之上（顶栏与底栏常驻，窗口按钮与拖动区照旧可用）。
    布局：左列按「核心 / 各模块」分组、随窗口拉伸；右列总览 / 提示开关 / 进度数据
-   固定宽度并随滚动钉住——与主控页、数据页同一条栏目习惯。
+   固定宽度。两列各自滚动（见文末「整页子页」段），右列内容超出时在自己的列内滚，
+   不带着左列走。
    卡片三态（已解锁 / 未解锁 / 隐藏遮蔽）；已解锁的卡带指针跟随的镜面反光，
    未解锁保持哑光。存档来自更高版本时进冻结态：顶部警示条 + 进度显示不可用 +
    导入/重置置灰。
@@ -2985,28 +2986,35 @@ footer .spacer { flex: 1; }
   .maarm-ach-card.is-unlocked .maarm-ach-card__face::after { transform: scale(1.14); }
 }
 
-/* ============ 工具子页（模块选择 / 环境中心 / 调试数据占用） ============ */
+/* ============ 整页子页（成就管理 / 工具子页） ============ */
 /* 两列各自滚动：右列可能超出屏幕，左列滚动时右列不跟着走。
-   滚动条全站隐藏，这里只分出滚动区域；列内卡片禁止 flex 压缩，避免高度不够时被裁。 */
-#tool-sheet .maarm-ach-body { display: flex; flex-direction: column; overflow: hidden; }
-#tool-sheet .maarm-ach-inner {
+   滚动条全站隐藏，这里只分出滚动区域；列内卡片禁止 flex 压缩，避免高度不够时被裁。
+   底部留白交给列自身：正文的下内边距会把可视区提前 12px 截断（内容在页脚上方就没了），
+   列内边距则只在滚到底时留白，视口一直开到页脚。 */
+.maarm-ach-sheet .maarm-ach-body {
+  display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0;
+}
+.maarm-ach-sheet .maarm-ach-inner {
   flex: 1 1 auto; min-height: 0; height: auto; width: 100%; align-items: stretch;
 }
-#tool-sheet .maarm-ach-main,
-#tool-sheet .maarm-ach-aside { min-height: 0; overflow-y: auto; overflow-x: hidden; }
-#tool-sheet .maarm-ach-aside { position: static; max-height: 100%; }
-#tool-sheet .maarm-ach-main > .card,
-#tool-sheet .maarm-ach-aside > .card { flex-shrink: 0; }
+.maarm-ach-sheet .maarm-ach-main,
+.maarm-ach-sheet .maarm-ach-aside {
+  min-height: 0; overflow-y: auto; overflow-x: hidden; padding-bottom: 12px;
+}
+.maarm-ach-sheet .maarm-ach-aside { position: static; max-height: 100%; }
+.maarm-ach-sheet .maarm-ach-main > .card,
+.maarm-ach-sheet .maarm-ach-aside > .card { flex-shrink: 0; }
 #tool-sheet .maarm-ach-main > .maarm-ach-group { scroll-margin-top: 12px; }
 #tool-sheet .maarm-ach-seg:empty { display: none; }
 
-/* 模块选择：选卡网格去掉弹窗时代的 2.5 行限高与底部淡出遮罩 */
+/* 模块选择：选卡网格去掉弹窗时代的 2.5 行限高与底部淡出遮罩；
+   最小列宽调小，窗口够宽时多排一列，单卡不再被拉到 300px 以上 */
 #tool-sheet .task-gallery-wrap {
   max-height: none; overflow: visible; padding: 0;
   -webkit-mask-image: none; mask-image: none;
 }
 #tool-sheet .task-gallery {
-  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
   grid-auto-rows: auto;
 }
 #tool-sheet .task-gallery-cell { aspect-ratio: 16 / 10; }
@@ -3019,6 +3027,12 @@ footer .spacer { flex: 1; }
   font-size: 12px; color: var(--maarm-foreground-secondary);
 }
 #tool-sheet .manage-queue li:last-child { border-bottom: 0; }
+/* 空态不是队列项：不要分隔线，也不要行高把提示顶到中间 */
+#tool-sheet .manage-queue li.manage-queue__empty { border-bottom: 0; padding: 4px 0; }
+#tool-sheet .manage-queue li.manage-queue__empty span { color: var(--maarm-foreground-muted); }
+#tool-sheet .manage-queue.is-empty + .maarm-ach-hint {
+  margin-top: 8px; padding-top: 0; border-top: 0;
+}
 #tool-sheet .manage-queue i {
   font-style: normal; font-family: var(--maarm-font-mono); font-size: 11px;
   color: var(--maarm-foreground-muted); font-variant-numeric: tabular-nums;

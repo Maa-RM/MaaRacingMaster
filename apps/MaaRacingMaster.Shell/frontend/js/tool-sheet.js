@@ -214,6 +214,9 @@
 
   $('tool-back').addEventListener('click', close);
 
+  // 整页层共用的进场动效：成就管理也走同一套（两列卡片位移 + 淡入、左上优先）
+  window.MaaRM.sheetMotion = { enter: animateEnter, cancel: cleanupEnter };
+
   window.MaaRM.toolSheet = {
     register,
     open,
