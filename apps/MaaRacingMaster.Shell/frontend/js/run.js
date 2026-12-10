@@ -498,40 +498,20 @@
       + '</button>';
   }
 
-  function renderGallery(grid) {
-    let cells = state.modules.map(galleryCellHtml).join('');
-    // 空槽位补齐 3×3（无交互、无特效），让网格连续、底部淡出有依托
-    for (let i = state.modules.length; i < 9; i++) {
-      cells += '<span class="task-gallery-cell task-gallery-cell--empty" aria-hidden="true">'
-        + '<span class="task-gallery-empty-plus">＋</span></span>';
-    }
-    grid.innerHTML = cells;
+  function renderGallery(grid, filter) {
+    const list = filter === 'in'
+      ? state.modules.filter((m) => state.queue.order.includes(m.id))
+      : filter === 'out'
+        ? state.modules.filter((m) => !state.queue.order.includes(m.id))
+        : state.modules;
+    grid.innerHTML = list.map(galleryCellHtml).join('');
     // 曲率连续的拐角与描边路径由几何模块按卡片实际像素生成（CSS 只给半径）
     if (window.MaaRMGalleryShape) MaaRMGalleryShape.paintAll(grid);
   }
 
-  function openManageModal() {
-    if (state.is_running) return null; // 运行中列表锁定（勾选/拖拽/增删同一把锁）
-    // 卡片尺寸随窗口变化：重算描边路径（新建的 path 直接落在当前选中态，不重播生长动画）。
-    // 观察器随弹窗关闭断开——不这么做每开一次弹窗就漏一个。
-    let ro = null;
-    const modal = openModal({
-      title: '管理模块',
-      maxWidth: 880,
-      bodyHtml:
-        '<div class="task-gallery-wrap"><div class="task-gallery" id="manage-grid"></div></div>'
-        + '<p class="maarm-modal-text--sub" style="margin:12px 0 0">点选卡片加入下方运行任务列表（排到末尾）；移除不影响该模块已保存的配置。</p>',
-      buttons: [{ text: '完成', primary: true, onClick: (m) => m.close() }],
-      onClose: () => { if (ro) { ro.disconnect(); ro = null; } },
-    });
-    const grid = modal.card.querySelector('#manage-grid');
-    renderGallery(grid);
-    if (typeof ResizeObserver === 'function' && window.MaaRMGalleryShape) {
-      ro = new ResizeObserver(() => MaaRMGalleryShape.paintAll(grid));
-      ro.observe(grid);
-    }
-    // 封面加载失败：先换通用默认封面，再失败就退到纯渐变底。
-    // error 不冒泡，所以挂捕获阶段；装饰件出问题不该留下一个空白块。
+  // 封面加载失败：先换通用默认封面，再失败就退到纯渐变底。
+  // error 不冒泡，所以挂捕获阶段；装饰件出问题不该留下一个空白块。
+  function bindGalleryFallback(grid) {
     grid.addEventListener('error', (ev) => {
       const img = ev.target;
       if (!img || !img.classList || !img.classList.contains('task-gallery-art')) return;
@@ -545,18 +525,85 @@
       img.remove();
       if (cell) cell.classList.add('task-gallery-cell--noart');
     }, true);
-    grid.addEventListener('click', async (e) => {
-      const cell = e.target.closest('[data-manage]');
-      if (!cell) return;
+  }
+
+  function queueAsideHtml() {
+    return '<div class="card">'
+      + '<div class="card-head"><h3>运行任务</h3>'
+      + '<span class="maarm-ach-meta" id="manage-q-count"></span></div>'
+      + '<div class="card-body">'
+      + '<ol class="manage-queue" id="manage-queue"></ol>'
+      + '<p class="maarm-ach-hint">点卡片加入或移出；队列按序号从上到下依次执行。'
+      + '移除不影响该模块已保存的配置。</p>'
+      + '</div></div>'
+      + '<div class="card"><div class="card-head"><h3>完成</h3></div>'
+      + '<div class="card-body maarm-ach-actions">'
+      + '<button class="maarm-btn maarm-btn--primary" id="manage-done" type="button">完成</button>'
+      + '</div></div>';
+  }
+
+  function renderManagePage(ctx) {
+    let filter = 'all';
+    let ro = null;
+    let alive = true;
+    ctx.main.innerHTML = '<section class="card maarm-ach-group">'
+      + '<div class="card-head"><h3>模块</h3><div class="maarm-ach-group__meta">'
+      + '<span class="maarm-ach-group__count" id="manage-count"></span>'
+      + '<span class="maarm-ach-group__bar"><i id="manage-bar"></i></span>'
+      + '</div></div>'
+      + '<div class="card-body"><div class="task-gallery-wrap">'
+      + '<div class="task-gallery" id="manage-grid"></div></div></div>'
+      + '</section>';
+    ctx.aside.innerHTML = queueAsideHtml();
+    ctx.seg.innerHTML = '<button class="maarm-ach-filter is-active" type="button" data-module-filter="all">全部</button>'
+      + '<button class="maarm-ach-filter" type="button" data-module-filter="in">已入列</button>'
+      + '<button class="maarm-ach-filter" type="button" data-module-filter="out">未入列</button>';
+
+    const grid = ctx.main.querySelector('#manage-grid');
+    const listEl = ctx.aside.querySelector('#manage-queue');
+    const qCount = ctx.aside.querySelector('#manage-q-count');
+    const countEl = ctx.main.querySelector('#manage-count');
+    const barEl = ctx.main.querySelector('#manage-bar');
+
+    function syncHeads() {
+      const total = state.modules.length;
+      const picked = state.queue.order.length;
+      if (countEl) countEl.textContent = picked + ' / ' + total + ' 已入列';
+      if (barEl) barEl.style.width = (total ? (picked / total) * 100 : 0) + '%';
+      if (qCount) qCount.textContent = picked + ' / ' + total;
+    }
+
+    function renderQueue() {
+      if (!listEl) return;
+      listEl.innerHTML = state.queue.order.length
+        ? state.queue.order.map((mid, i) => {
+          const m = modOf(mid);
+          return '<li><i>' + String(i + 1).padStart(2, '0') + '</i><span>'
+            + esc(m ? m.name : mid) + '</span></li>';
+        }).join('')
+        : '<li><span class="maarm-ach-hint" style="margin:0">还没有任务，点左侧卡片加入。</span></li>';
+    }
+
+    function paint() {
+      renderGallery(grid, filter);
+      syncHeads();
+      renderQueue();
+    }
+
+    async function toggleCell(cell) {
+      if (state.is_running) {
+        showError('运行中不能修改模块列表');
+        return;
+      }
       const mid = cell.dataset.manage;
       let order;
-      let enabled = Object.assign({}, state.queue.enabled);
+      const enabled = Object.assign({}, state.queue.enabled);
       let force = false;
       if (!state.queue.order.includes(mid)) {
         const m = modOf(mid);
         if (m && m.expired) {
           const ok = await confirmExpiredModule(mid);
-          if (!ok) return;
+          if (!ok || !alive) return;
           force = true;
         }
         order = state.queue.order.concat([mid]);
@@ -567,16 +614,61 @@
       }
       try {
         state.queue = await maarm.call('set_run_queue', { order, enabled, force });
+        if (!alive) return;
         renderTaskList();
-        // 就地切类（不重建网格）：重建会让节点一出生就是终态，色带涌起与头图推近的过渡就没了
-        const inList = state.queue.order.includes(mid);
-        cell.classList.toggle('task-gallery-cell--selected', inList);
-        cell.title = inList ? '点击移出列表' : '点击加入列表';
+        if (filter === 'all') {
+          // 就地切类（不重建网格）：重建会让节点一出生就是终态，色带涌起与头图推近的过渡就没了
+          const inList = state.queue.order.includes(mid);
+          cell.classList.toggle('task-gallery-cell--selected', inList);
+          cell.title = inList ? '点击移出列表' : '点击加入列表';
+        } else {
+          renderGallery(grid, filter);
+        }
+        syncHeads();
+        renderQueue();
       } catch (err) {
         showError(err.message);
       }
-    });
-    return modal;
+    }
+
+    const onSeg = (e) => {
+      const b = e.target.closest('[data-module-filter]');
+      if (!b) return;
+      filter = b.dataset.moduleFilter;
+      ctx.seg.querySelectorAll('[data-module-filter]').forEach((x) => {
+        x.classList.toggle('is-active', x === b);
+      });
+      renderGallery(grid, filter);
+    };
+    const onGrid = (e) => {
+      const cell = e.target.closest('[data-manage]');
+      if (cell) toggleCell(cell);
+    };
+    ctx.seg.addEventListener('click', onSeg);
+    grid.addEventListener('click', onGrid);
+    bindGalleryFallback(grid);
+    const done = ctx.aside.querySelector('#manage-done');
+    if (done) done.addEventListener('click', ctx.close);
+
+    if (typeof ResizeObserver === 'function' && window.MaaRMGalleryShape) {
+      ro = new ResizeObserver(() => { if (alive) MaaRMGalleryShape.paintAll(grid); });
+      ro.observe(grid);
+    }
+    paint();
+
+    return () => {
+      alive = false;
+      ctx.seg.removeEventListener('click', onSeg);
+      grid.removeEventListener('click', onGrid);
+      if (done) done.removeEventListener('click', ctx.close);
+      if (ro) { ro.disconnect(); ro = null; }
+    };
+  }
+
+  // 模块选择整页层：原「管理模块」弹窗的入口与预热都走这里
+  function openManageModal() {
+    if (state.is_running) return null; // 运行中列表锁定（勾选/拖拽/增删同一把锁）
+    return window.MaaRM.toolSheet.open('modules');
   }
 
   // ---------- 断点起点 ----------
@@ -914,7 +1006,15 @@
     }
   };
 
-  // 本模块拥有的预热面：模块管理弹窗。入口只按 order 跑，不关心弹窗内部结构。
+  if (window.MaaRM.toolSheet) {
+    window.MaaRM.toolSheet.register('modules', {
+      up: '主控',
+      title: '模块选择',
+      render: renderManagePage,
+    });
+  }
+
+  // 本模块拥有的预热面：模块选择子页。入口只按 order 跑，不关心页面内部结构。
   window.MaaRM.registerWarmup({
     label: '模块管理',
     order: 10,

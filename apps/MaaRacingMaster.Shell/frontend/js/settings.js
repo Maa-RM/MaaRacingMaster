@@ -8,12 +8,11 @@
   const {
     maarm, $, state, showError, reportError, postWindowAction, escHtml,
     waitFor, twoFrames,
-    openModal,
     setPreviewPlayState, enterPreviewFullscreen, exitPreviewFullscreen,
   } = window.MaaRM;
 
   // 调试文件夹（设置页入口）：先给用户数据目录的占用总览，再由面板按钮跳资源管理器。
-  // 统计在 sidecar 侧同步完成（本机 3.6 万文件约 0.08s），故不做加载态。
+  // 子页先开、回包到达后填明细；统计在 sidecar 侧同步完成（本机 3.6 万文件约 0.08s）。
   const USAGE_KEY_RE = /^[a-z][a-z0-9-]*$/; // 目录键要拼进 class 名，只收安全字符
 
   // 与资源管理器同口径：1024 进制、沿用 KB/MB/GB 字样；小数字数按量级收敛
@@ -26,73 +25,112 @@
     return v.toFixed(dec) + ' ' + units[i];
   }
 
-  async function openDataUsage(opts) {
-    // 预热调用（opts.forWarmup）：回包到达时遮罩可能已被总时限放行，此时再开窗
-    // 会在用户眼前闪一张自己会关的窗，直接放弃。
-    const warmupAborted = () => !!(opts && opts.forWarmup
-      && window.MaaRM.warmupReleased && window.MaaRM.warmupReleased());
-    let d;
-    try {
-      d = await maarm.call('get_data_usage');
-    } catch (e) {
-      if (warmupAborted()) return null;
-      showError('读取目录占用失败: ' + e.message);
-      return;
+  function usagePage(ctx) {
+    let alive = true;
+    ctx.main.innerHTML = '<section class="card maarm-ach-group">'
+      + '<div class="card-head"><h3>目录明细</h3>'
+      + '<span class="maarm-ach-meta" id="usage-total">正在读取…</span></div>'
+      + '<div class="card-body"><ul class="space-list" id="usage-list">'
+      + '<li class="space-row"><span class="space-main">'
+      + '<span class="maarm-ach-hint" style="margin:0">正在读取…</span></span></li>'
+      + '</ul></div></section>';
+    ctx.aside.innerHTML = '<div class="card">'
+      + '<div class="card-head"><h3>总览</h3>'
+      + '<span class="maarm-ach-meta" id="usage-count"></span></div>'
+      + '<div class="card-body">'
+      + '<div class="space-chart"><div class="space-donut" id="usage-donut"></div>'
+      + '<div class="space-donut-center"><b id="usage-donut-total">…</b><span>合计占用</span></div></div>'
+      + '<p class="space-root" id="usage-root"></p>'
+      + '<p class="maarm-ach-hint">调试数据只留在本机；反馈问题时可以直接打开目录打包。</p>'
+      + '</div></div>'
+      + '<div class="card"><div class="card-head"><h3>操作</h3></div>'
+      + '<div class="card-body maarm-ach-actions">'
+      + '<button class="maarm-btn maarm-btn--primary" id="usage-open" type="button">打开文件夹</button>'
+      + '</div></div>';
+
+    const listEl = ctx.main.querySelector('#usage-list');
+    const totalEl = ctx.main.querySelector('#usage-total');
+    const countEl = ctx.aside.querySelector('#usage-count');
+    const donutEl = ctx.aside.querySelector('#usage-donut');
+    const donutTotal = ctx.aside.querySelector('#usage-donut-total');
+    const rootEl = ctx.aside.querySelector('#usage-root');
+    const openBtn = ctx.aside.querySelector('#usage-open');
+
+    async function load() {
+      let d;
+      try {
+        d = await maarm.call('get_data_usage');
+      } catch (e) {
+        if (!alive) return;
+        listEl.innerHTML = '<li class="space-row"><span class="space-main">'
+          + '<span class="maarm-modal-error">读取目录占用失败: ' + escHtml(e.message) + '</span></span></li>';
+        totalEl.textContent = '读取失败';
+        openBtn.disabled = true;
+        return;
+      }
+      if (!alive) return;
+      const dirs = Array.isArray(d && d.dirs) ? d.dirs : [];
+      const total = Number(d && d.total) || 0;
+      // 扇区按累计字节切分：每段接上一段的终点，零字节目录自然没有扇区
+      let acc = 0;
+      const stops = [];
+      dirs.forEach((x) => {
+        const bytes = Number(x.bytes) || 0;
+        if (bytes <= 0 || total <= 0) return;
+        const from = (acc / total) * 360;
+        acc += bytes;
+        stops.push('var(--maarm-usage-' + x.key + ', var(--maarm-foreground-dim)) '
+          + from.toFixed(2) + 'deg ' + (acc / total * 360).toFixed(2) + 'deg');
+      });
+      listEl.innerHTML = dirs.map((x) => {
+        const key = USAGE_KEY_RE.test(String(x.key)) ? x.key : 'unknown';
+        return '<li class="space-row">'
+          + '<span class="space-dot space-dot--' + key + '"></span>'
+          + '<div class="space-main">'
+          + '<div class="space-name">' + escHtml(x.key) + '</div>'
+          + '<div class="space-desc">' + escHtml(x.label) + '</div>'
+          + '</div>'
+          + '<span class="space-size">' + fmtBytes(x.bytes) + '</span>'
+          + '</li>';
+      }).join('');
+      totalEl.textContent = fmtBytes(total);
+      countEl.textContent = dirs.length + ' 个目录';
+      donutEl.style.background = stops.length
+        ? 'conic-gradient(from -90deg, ' + stops.join(', ') + ')'
+        : 'var(--maarm-border)';
+      donutTotal.textContent = fmtBytes(total);
+      rootEl.textContent = (d && d.root) || '';
     }
-    if (warmupAborted()) return null;
-    const dirs = Array.isArray(d && d.dirs) ? d.dirs : [];
-    const total = Number(d && d.total) || 0;
-    // 扇区按累计字节切分：每段接上一段的终点，零字节目录自然没有扇区
-    let acc = 0;
-    const stops = [];
-    dirs.forEach((x) => {
-      const bytes = Number(x.bytes) || 0;
-      if (bytes <= 0 || total <= 0) return;
-      const from = (acc / total) * 360;
-      acc += bytes;
-      stops.push('var(--maarm-usage-' + x.key + ', var(--maarm-foreground-dim)) '
-        + from.toFixed(2) + 'deg ' + (acc / total * 360).toFixed(2) + 'deg');
-    });
-    const donut = stops.length
-      ? 'background: conic-gradient(from -90deg, ' + stops.join(', ') + ');'
-      : 'background: var(--maarm-border);';
-    const rows = dirs.map((x) => {
-      const key = USAGE_KEY_RE.test(String(x.key)) ? x.key : 'unknown';
-      return '<li class="space-row">'
-        + '<span class="space-dot space-dot--' + key + '"></span>'
-        + '<div class="space-main">'
-        + '<div class="space-name">' + escHtml(x.key) + '</div>'
-        + '<div class="space-desc">' + escHtml(x.label) + '</div>'
-        + '</div>'
-        + '<span class="space-size">' + fmtBytes(x.bytes) + '</span>'
-        + '</li>';
-    }).join('');
-    return openModal({
+
+    const onOpen = async () => {
+      try {
+        await maarm.call('open_user_data_folder', {});
+        ctx.close();
+      } catch (e) {
+        showError('打开文件夹失败: ' + e.message);
+      }
+    };
+    openBtn.addEventListener('click', onOpen);
+    load();
+
+    return () => {
+      alive = false;
+      openBtn.removeEventListener('click', onOpen);
+    };
+  }
+
+  // 预热调用（opts.forWarmup）：遮罩已被总时限放行时不再开页，
+  // 免得在用户眼前闪一张自己会关的子页。
+  function openDataUsage(opts) {
+    if (opts && opts.forWarmup && window.MaaRM.warmupReleased && window.MaaRM.warmupReleased()) return null;
+    return window.MaaRM.toolSheet.open('usage');
+  }
+
+  if (window.MaaRM.toolSheet) {
+    window.MaaRM.toolSheet.register('usage', {
+      up: '设置',
       title: '调试数据占用',
-      maxWidth: 580,
-      bodyHtml: '<p class="space-root">' + escHtml((d && d.root) || '') + '</p>'
-        + '<div class="space-body">'
-        + '<div class="space-chart">'
-        + '<div class="space-donut" style="' + donut + '"></div>'
-        + '<div class="space-donut-center"><b>' + fmtBytes(total) + '</b><span>合计占用</span></div>'
-        + '</div>'
-        + '<ul class="space-list">' + rows + '</ul>'
-        + '</div>',
-      buttons: [
-        {
-          text: '打开文件夹',
-          primary: true,
-          onClick: async (modal) => {
-            try {
-              await maarm.call('open_user_data_folder', {});
-              modal.close();
-            } catch (e) {
-              showError('打开文件夹失败: ' + e.message);
-            }
-          },
-        },
-        { text: '关闭', onClick: (modal) => modal.close() },
-      ],
+      render: usagePage,
     });
   }
 
@@ -694,7 +732,7 @@
     el.setAttribute('aria-checked', String(on));
   }
 
-  // 本模块拥有的预热面：数据占用面板（等回包才开窗，迟到的回包由 finally 收掉）。
+  // 本模块拥有的预热面：数据占用子页（打开后等回包把目录明细填好）。
   window.MaaRM.registerWarmup({
     label: '数据占用',
     order: 20,
@@ -702,7 +740,12 @@
       const modal = await openDataUsage({ forWarmup: true });
       if (!modal) return false;
       try {
-        const ready = await waitFor(() => modal.card.querySelector('.space-row'), 900);
+        const ready = await waitFor(() => {
+          const total = modal.card.querySelector('#usage-total');
+          if (!total) return false;
+          const t = total.textContent;
+          return t.indexOf('正在读取') < 0 && t.indexOf('读取失败') < 0;
+        }, 900);
         await twoFrames();
         return ready;
       } finally {

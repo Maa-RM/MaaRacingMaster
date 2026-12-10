@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""环境中心「运行环境」页签与 WebView2 更新的静态契约锁。
+"""环境中心「运行环境」分组与 WebView2 更新的静态契约锁。
 
 锁四件事（真实下载/安装依赖联网与管理员权限，不进单测）：
 
 1. 宿主分流的两个方法名同时出现在 AllowedMethods 与 HostMethods；
 2. 更新器只使用固定的微软官方跳转，不接受前端传入地址或路径；
 3. 执行安装器之前必须完成验签，且安装参数是静默安装；
-4. 前端第三个页签存在并调用状态/更新接口，且启动体检仍只覆盖注册表项。
+4. 前端运行环境分组存在并调用状态/更新接口，且启动体检仍只覆盖注册表项。
 """
 from __future__ import annotations
 
@@ -72,9 +72,10 @@ def test_update_is_single_flight():
     assert "Interlocked.Exchange" in src
 
 
-def test_runtime_tab_wired_and_startup_check_unchanged():
+def test_runtime_section_wired_and_startup_check_unchanged():
     src = ENV_CENTER.read_text(encoding="utf-8")
-    assert 'data-pane="pane-runtime"' in src
+    assert 'data-env-sec="runtime"' in src
+    assert 'id="runtime-center-list"' in src
     assert "maarm.call('webview2_status'" in src
     assert "maarm.call('webview2_update'" in src
     # 启动体检仍只读注册表优化项：运行环境不进启动弹窗

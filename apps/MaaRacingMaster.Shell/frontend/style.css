@@ -622,17 +622,6 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; position: 
   font-size: 10px; font-weight: 600; line-height: 16px; padding: 0 7px; border-radius: 5px;
   background: rgba(0, 0, 0, 0.55); color: var(--maarm-warning-strong);
 }
-/* 空槽位：幽灵虚线（不填色），让留白透气；只为让网格连续、底部淡出有依托。
-   形状跟着基础规则走（同一个类 → 同一个半径与 squircle）。虚线边框是原生 border，
-   corner-shape 会让它沿曲线走，不需要单独处理。 */
-.task-gallery-cell--empty {
-  background: transparent; border: 1px dashed var(--maarm-border); cursor: default;
-  pointer-events: none; display: flex; align-items: center; justify-content: center;
-  opacity: 0.5;
-}
-.task-gallery-cell--empty::after, .task-gallery-cell--empty::before { display: none; }
-.task-gallery-empty-plus { font-size: 16px; color: var(--maarm-foreground-muted); }
-
 /* 减弱动效偏好：过冲直接退化成瞬时切换，扫描带不播（同生产对其它动效的处理） */
 @media (prefers-reduced-motion: reduce) {
   .task-gallery-art,
@@ -2340,19 +2329,7 @@ footer .spacer { flex: 1; }
 .opt-btn--ghost:hover:not(:disabled) { background: var(--maarm-surface-hover); border-color: var(--maarm-border-strong); }
 .opt-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
-/* 环境中心 tab 条：视觉语言对齐顶部导航（文字 + 激活主色下划线），双 tab 切换 */
-.env-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--maarm-border-light); margin-bottom: 12px; }
-.env-tab {
-  appearance: none; background: none; border: none; cursor: pointer;
-  font-family: var(--maarm-font-sans); font-size: 13px; padding: 7px 12px 8px;
-  color: var(--maarm-foreground-secondary); border-bottom: 2px solid transparent; margin-bottom: -1px;
-}
-.env-tab:hover { color: var(--maarm-foreground); }
-.env-tab--on { color: var(--maarm-primary); font-weight: 600; border-bottom-color: var(--maarm-primary); }
-.env-pane { display: none; }
-.env-pane--on { display: block; }
-
-/* 可选依赖 tab 顶部说明条：收录原则的一句话用户版 */
+/* 可选依赖分组顶部说明条：收录原则的一句话用户版 */
 .dep-note {
   font-size: 11px; color: var(--maarm-foreground-muted); line-height: 1.6;
   padding: 8px 12px; margin-bottom: 12px; background: var(--maarm-sidebar);
@@ -3007,3 +2984,86 @@ footer .spacer { flex: 1; }
 @media (prefers-reduced-motion: reduce) {
   .maarm-ach-card.is-unlocked .maarm-ach-card__face::after { transform: scale(1.14); }
 }
+
+/* ============ 工具子页（模块选择 / 环境中心 / 调试数据占用） ============ */
+/* 两列各自滚动：右列可能超出屏幕，左列滚动时右列不跟着走。
+   滚动条全站隐藏，这里只分出滚动区域；列内卡片禁止 flex 压缩，避免高度不够时被裁。 */
+#tool-sheet .maarm-ach-body { display: flex; flex-direction: column; overflow: hidden; }
+#tool-sheet .maarm-ach-inner {
+  flex: 1 1 auto; min-height: 0; height: auto; width: 100%; align-items: stretch;
+}
+#tool-sheet .maarm-ach-main,
+#tool-sheet .maarm-ach-aside { min-height: 0; overflow-y: auto; overflow-x: hidden; }
+#tool-sheet .maarm-ach-aside { position: static; max-height: 100%; }
+#tool-sheet .maarm-ach-main > .card,
+#tool-sheet .maarm-ach-aside > .card { flex-shrink: 0; }
+#tool-sheet .maarm-ach-main > .maarm-ach-group { scroll-margin-top: 12px; }
+#tool-sheet .maarm-ach-seg:empty { display: none; }
+
+/* 模块选择：选卡网格去掉弹窗时代的 2.5 行限高与底部淡出遮罩 */
+#tool-sheet .task-gallery-wrap {
+  max-height: none; overflow: visible; padding: 0;
+  -webkit-mask-image: none; mask-image: none;
+}
+#tool-sheet .task-gallery {
+  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+  grid-auto-rows: auto;
+}
+#tool-sheet .task-gallery-cell { aspect-ratio: 16 / 10; }
+
+/* 模块选择：右栏运行队列 */
+#tool-sheet .manage-queue { list-style: none; margin: 0; padding: 0; }
+#tool-sheet .manage-queue li {
+  display: flex; align-items: center; gap: 10px; padding: 9px 0;
+  border-bottom: 1px solid var(--maarm-border-light);
+  font-size: 12px; color: var(--maarm-foreground-secondary);
+}
+#tool-sheet .manage-queue li:last-child { border-bottom: 0; }
+#tool-sheet .manage-queue i {
+  font-style: normal; font-family: var(--maarm-font-mono); font-size: 11px;
+  color: var(--maarm-foreground-muted); font-variant-numeric: tabular-nums;
+}
+#tool-sheet .manage-queue span {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* 环境中心：页面定位索引（编号 + 组名 + 计数），不用状态色点 */
+#tool-sheet .env-jump-list {
+  display: flex; flex-direction: column; gap: 2px;
+  margin-top: 14px; padding-top: 12px;
+  border-top: 1px solid var(--maarm-border-light);
+}
+#tool-sheet .env-jump-list__title { padding: 0 8px 4px; font-size: 11px; color: var(--maarm-foreground-muted); }
+#tool-sheet .env-jump {
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; margin: 0; padding: 7px 8px;
+  border: 0; border-radius: 6px; background: none;
+  font-family: inherit; font-size: 12px; color: var(--maarm-foreground-secondary);
+  text-align: left; cursor: pointer;
+}
+#tool-sheet .env-jump:hover { background: var(--maarm-surface-hover); color: var(--maarm-foreground); }
+#tool-sheet .env-jump.is-active {
+  background: var(--maarm-surface-hover); color: var(--maarm-foreground); font-weight: 600;
+}
+#tool-sheet .env-jump__idx {
+  font-style: normal; font-family: var(--maarm-font-mono); font-size: 11px;
+  color: var(--maarm-foreground-muted); font-variant-numeric: tabular-nums;
+}
+#tool-sheet .env-jump.is-active .env-jump__idx { color: var(--maarm-primary); }
+#tool-sheet .env-jump__count {
+  margin-left: auto; font-size: 11px; font-weight: 400;
+  color: var(--maarm-foreground-muted); font-variant-numeric: tabular-nums;
+}
+#tool-sheet .env-jump.is-active .env-jump__count { color: var(--maarm-foreground-secondary); }
+
+/* 数据占用：目录配色与饼图同源；页面里环形图放右栏居中 */
+#tool-sheet[data-page="usage"] {
+  --maarm-usage-debug: var(--maarm-primary);
+  --maarm-usage-data: var(--maarm-info);
+  --maarm-usage-framework: var(--maarm-warning);
+  --maarm-usage-logs: var(--maarm-success);
+  --maarm-usage-config: var(--maarm-foreground-dim);
+  --maarm-usage-webview2: #8B5CF6;
+}
+#tool-sheet .space-chart { margin: 0 auto; }
+#tool-sheet .space-donut-center b { font-size: 17px; }

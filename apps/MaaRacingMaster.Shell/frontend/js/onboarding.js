@@ -94,7 +94,7 @@
     return !!$('.task-gallery-cell[data-manage]');
   }
   function envOpen() {
-    return !!$('.env-tabs');
+    return !!document.querySelector('#tool-sheet:not([hidden]) #env-sec-perm');
   }
 
   // ---------- 声明门 ----------
@@ -427,12 +427,15 @@
       done: function () { return window.MaaRM.state.queue.order.indexOf('close_game') !== -1; }
     },
     {
-      target: '.maarm-modal-overlay .maarm-modal-btn--primary',
-      title: '确认后关掉这个窗口',
-      body: '列表从上往下依次执行；「完成」只是关闭窗口，不会开始运行。',
+      target: '#manage-done',
+      title: '确认后关掉这个页面',
+      body: '列表从上往下依次执行；「完成」只是关闭页面，不会开始运行。',
       prepare: async function () { activateTab('control'); if (!manageOpen()) { var b = $('#btn-manage'); if (b) b.click(); } },
       wait: 320,
-      done: function () { return !$('.maarm-modal-overlay'); }
+      done: function () {
+        var sheet = document.getElementById('tool-sheet');
+        return !sheet || sheet.hidden;
+      }
     },
     {
       target: '.maarm-tab[data-tab="settings"]',

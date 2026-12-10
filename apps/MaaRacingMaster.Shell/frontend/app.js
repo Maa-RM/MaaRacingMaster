@@ -104,16 +104,17 @@
     slider.style.left = (btn.offsetLeft + Math.round((btn.offsetWidth - w) / 2)) + 'px';
     slider.style.width = w + 'px';
   }
-  // 分块进场：新页的每个面板各自从 tab 方向滑入 + 对焦收清，起步时间按对角位置错开。
+  // 分块进场：新页的每个面板各自从 tab 方向滑入 + 淡入，起步时间按对角位置错开。
   // 前进（切到右边的 tab）从右滑入、从右列起；后退反之——和 tab 的左右顺序一致。
   // 位移走 rAF 逐帧写样式，不用 CSS animation：CSS 的 transform 动画会被合成器接管，
   // 运动期间按低分辨率位图平移、停下重新栅格，观感是「尾部突然变清」；主线程逐帧改样式
   // 则每帧都按设备像素重绘，全程锐利（实测同位移下 46% vs 101%）。
   // 页面本身不做变换：整页一变形，全屏文字会同时被降分辨率重绘。
+  // 不写 filter: blur：卡片在滚动容器里会被单独提层，模糊缓存层在滚动时与内容错位
+  // （渲染遮罩错位）；文字也只该走位移 + 透明度。
   const ENTER_DURATION_MS = 420;
   const ENTER_SPREAD_MS = 200;  // 对角首尾块的起步差
   const ENTER_SHIFT_PX = 28;    // 单块滑动距离
-  const ENTER_BLUR_PX = 4;      // 起始模糊：与参考组件同值，进场时明显对焦
   // cubic-bezier(0.22, 1, 0.36, 1)：先快后缓，收尾无回弹
   const ENTER_EASE = (() => {
     const [x1, y1, x2, y2] = [0.22, 1, 0.36, 1];
@@ -180,7 +181,6 @@
       const el = item.el;
       el.style.transform = 'translateX(' + (shift * (1 - p)).toFixed(2) + 'px)';
       el.style.opacity = p.toFixed(3);
-      el.style.filter = 'blur(' + (ENTER_BLUR_PX * (1 - p)).toFixed(2) + 'px)';
     };
     // 首帧先压到起始态，避免延迟块先以终态闪一下
     for (const item of items) apply(item, 0);
@@ -204,8 +204,9 @@
   }
   tabButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
-      // 成就管理是设置页的子页：切 tab 即退出它（再点当前 tab 等于返回设置）
+      // 成就管理与工具子页都挂在设置/主控之上：切 tab 即退出它们
       if (window.MaaRM.achievements) MaaRM.achievements.close();
+      if (window.MaaRM.toolSheet) MaaRM.toolSheet.close();
       switchTab(btn.dataset.tab);
     });
   });

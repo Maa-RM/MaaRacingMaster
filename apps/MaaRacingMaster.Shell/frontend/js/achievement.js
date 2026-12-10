@@ -603,6 +603,7 @@
   function open() {
     const sheet = $('ach-sheet');
     if (!sheet) return;
+    if (window.MaaRM.toolSheet) window.MaaRM.toolSheet.close();
     returnFocus = document.activeElement;
     sheet.hidden = false;
     sheet.setAttribute('aria-hidden', 'false');

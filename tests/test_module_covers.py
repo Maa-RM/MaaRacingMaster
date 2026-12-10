@@ -201,11 +201,12 @@ def test_gallery_renders_cover_with_three_level_fallback():
     assert "m.cover || state.coverDefault" in body, "封面取值应走 cover → coverDefault"
     assert 'class="task-gallery-art"' in body, "封面应是 img（background-image 无法感知加载失败）"
 
-    modal_start = src.index("function openManageModal(")
-    modal = src[modal_start:modal_start + 4000]
-    assert "classList.contains('task-gallery-art')" in modal, "缺少封面加载失败的兜底处理"
-    assert "task-gallery-cell--noart" in modal, "末级回退（纯渐变底）未接上"
-    assert "ro.disconnect()" in modal, "尺寸观察器必须随弹窗关闭断开（否则每开一次漏一个）"
+    fallback = src[src.index("function bindGalleryFallback("):src.index("function queueAsideHtml(")]
+    assert "classList.contains('task-gallery-art')" in fallback, "缺少封面加载失败的兜底处理"
+    assert "task-gallery-cell--noart" in fallback, "末级回退（纯渐变底）未接上"
+    page = src[src.index("function renderManagePage("):src.index("function openManageModal(")]
+    assert "bindGalleryFallback(grid)" in page, "子页没有接上封面失败兜底"
+    assert "ro.disconnect()" in page, "尺寸观察器必须随子页关闭断开（否则每开一次漏一个）"
 
 
 def test_gallery_shape_module_is_loaded_before_run_js():
