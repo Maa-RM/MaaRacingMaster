@@ -86,10 +86,11 @@ internal static class WindowLayout
     /// <list type="bullet">
     /// <item>最大化：尺寸与位置归系统按（新）工作区决定，不动；倍率只在换屏时刷新
     /// （最大化本身不改倍率——那只是多显示内容，元素不放大）。</item>
-    /// <item>尺寸达标且完整落在工作区内：不动——同屏把窗口拉大不放大元素，只多显示内容；
+    /// <item>尺寸达标且（在工作区内或未换屏）：不动——同屏把窗口拉大不放大元素，只多显示内容；
+    /// 同屏把窗口移到屏幕边缘（部分出界）保留用户落点，不重置回中心；
     /// 换屏后窗口尺寸已达标也要刷新倍率，否则小屏的倍率会被带到大屏。</item>
-    /// <item>尺寸不足或伸出工作区：按目标尺寸收回；被压缩（MINMAXINFO 抬高了请求值）
-    /// 或本来就在界外时按实际生效尺寸居中。</item>
+    /// <item>尺寸不足，或换屏/改分辨率后伸出新工作区：按目标尺寸收回；被压缩（MINMAXINFO 抬高了请求值）
+    /// 或换屏后在界外时按实际生效尺寸居中。</item>
     /// </list>
     /// </summary>
     public static Fit Decide(Sizing sizing, int windowWidthPx, int windowHeightPx,
@@ -98,8 +99,10 @@ internal static class WindowLayout
         if (maximized) return new Fit(false, false, screenChanged);
         var tooSmall = windowWidthPx < sizing.StartupWidthPx
                     || windowHeightPx < sizing.StartupHeightPx;
-        if (!tooSmall && !outsideWorkArea) return new Fit(false, false, screenChanged);
-        return new Fit(true, clamped || outsideWorkArea, true);
+        // 同屏下用户把窗口拖到屏幕边缘（部分超出工作区）是正常操作，只有换屏/改分辨率后越界才收回居中
+        var pullBack = outsideWorkArea && screenChanged;
+        if (!tooSmall && !pullBack) return new Fit(false, false, screenChanged);
+        return new Fit(true, clamped || pullBack, true);
     }
 
     /// <summary>取不到工作区时的回落：基线尺寸同时作启动与下限（即改动前的行为）。</summary>
