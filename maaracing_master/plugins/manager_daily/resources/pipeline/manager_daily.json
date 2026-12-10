@@ -13,11 +13,13 @@
             "manager_daily.切模式确认",
             "manager_daily.比赛入口",
             "manager_daily.竞技场入口",
+            "manager_daily.赛季切换推进",
             "manager_daily.付费次数用完",
             "manager_daily.结算下一步",
             "manager_daily.结算退出",
             "manager_daily.挑战",
-            "manager_daily.选对手就绪"
+            "manager_daily.选对手就绪",
+            "manager_daily.advance.gate"
         ],
         "pre_delay": 0,
         "post_delay": 0,
@@ -146,15 +148,15 @@
     "manager_daily.spec.arena_main": {
         "attach": {
             "_anchor_only": true,
-            "_label": "竞技场主界面判据：标题含「常规赛」。只判不点"
+            "_label": "竞技场主界面判据：右下功能栏「结算奖励 / 竞技场商店 / 战斗记录 / 编辑阵容」任一可读（2026-12-09 常规赛与 2026-12-10 冲刺赛两季真机均稳定；左上前缀「高手竞技场」可能随联赛改名，不能当锚点）。只判不点"
         },
         "recognition": {
             "type": "Custom",
             "param": {
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
-                    "expected": ["常规赛"],
-                    "roi": [0.12, 0.02, 0.48, 0.10],
+                    "expected": ["竞技场商店", "战斗记录", "编辑阵容", "结算奖励"],
+                    "roi": [0.44, 0.80, 0.76, 0.92],
                     "min_score": 0.5
                 }
             }
@@ -318,14 +320,14 @@
     },
     "manager_daily.竞技场入口": {
         "attach": {
-            "_label": "比赛主选择 → 高手竞技场：点右一卡片「高手竞技场」"
+            "_label": "比赛主选择 → 竞技场：点右一卡片。锚点取「竞技场」而不是「高手竞技场」——前缀可能随联赛改名（12-09 高手联赛3、12-10 高手联赛4 均为「高手竞技场」，其他联赛未采样）"
         },
         "recognition": {
             "type": "Custom",
             "param": {
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
-                    "expected": ["高手竞技场"],
+                    "expected": ["竞技场"],
                     "roi": [0.68, 0.55, 0.96, 0.90],
                     "min_score": 0.5
                 }
@@ -598,7 +600,7 @@
     "manager_daily.一场完成": {
         "attach": {
             "_end": true,
-            "_label": "一场完成：结算退出后回到竞技场主页（标题含「常规赛」）"
+            "_label": "一场完成：结算退出后回到竞技场主页（左上标题含「高手竞技场」，赛季模式名会变）"
         },
         "recognition": {
             "type": "Or",
@@ -712,6 +714,121 @@
         "pre_delay": 0,
         "post_delay": 0,
         "timeout": 2000,
+        "rate_limit": 0
+    },
+    "manager_daily.spec.season_settle_title": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "赛季结算页正证据：左上徽标「最终段位」或「段位继承」（OCR，2026-12-10 真机截帧验证可读）。只判不点——用它把赛季页的推进动作和普通未知页隔开"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["最终段位", "段位继承"],
+                    "roi": [0.0, 0.0, 0.40, 0.24],
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "manager_daily.spec.season_settle_cta": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "赛季结算页按钮规格：下半屏按推进文案找 CTA（继续 / 进入 / 前往 / 下一步），只在「赛季切换推进」的 And 里被引用，不单独进候选。词表刻意不含「领取」：本模块不领奖励，赛季页若同时挂奖励按钮，读不出 CTA 时宁可停住也不能点成领取。按钮叫「继续」还是「进入新版本」由词表覆盖，页面身份由左上徽标决定"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Advance",
+                "custom_recognition_param": {
+                    "words": ["继续", "进入", "前往", "下一步"],
+                    "zone": [0.0, 0.45, 1.0, 1.0]
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "manager_daily.赛季切换推进": {
+        "attach": {
+            "_label": "赛季结算页（最终段位 / 段位继承）：同帧读到左上赛季徽标与下半屏推进 CTA 才点 CTA。认页面不认按钮文案，避免每赛季改一次按钮就得扩白名单"
+        },
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "manager_daily.spec.season_settle_title",
+                    "manager_daily.spec.season_settle_cta"
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {"wait_after_ms": 1500}
+            }
+        },
+        "next": ["manager_daily.boot"],
+        "on_error": ["manager_daily.boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2500,
+        "rate_limit": 0
+    },
+    "manager_daily.advance.gate": {
+        "attach": {
+            "_label": "未知页兜底的节流门：先等 1.2 秒再跑一次文字检测；未命中立即回汇聚节点。赛季结算页已有专属节点，这里只兜其余没有专属节点的推进页"
+        },
+        "recognition": {"type": "DirectHit", "param": {}},
+        "action": {"type": "DoNothing", "param": {}},
+        "next": ["manager_daily.advance", "manager_daily.boot"],
+        "on_error": ["manager_daily.boot"],
+        "pre_delay": 0,
+        "post_delay": 1200,
+        "timeout": 5000,
+        "rate_limit": 0
+    },
+    "manager_daily.advance": {
+        "attach": {
+            "_label": "未知页推进：下半屏按文案找推进按钮并点它（继续 / 进入新赛季）。词表刻意不含「领取」等奖励类与「下一步」，前者越出本模块不领奖的边界，后者会抢结算节点的去向"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Advance",
+                "custom_recognition_param": {
+                    "words": ["继续", "进入新赛季"],
+                    "zone": [0.0, 0.45, 1.0, 1.0],
+                    "max_chars": 8,
+                    "min_area": 0.0008,
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {"wait_after_ms": 1500}
+            }
+        },
+        "next": ["manager_daily.boot"],
+        "on_error": ["manager_daily.boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2500,
         "rate_limit": 0
     }
 }

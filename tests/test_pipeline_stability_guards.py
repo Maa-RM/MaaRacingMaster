@@ -14,6 +14,8 @@ REPO = Path(__file__).resolve().parents[1]
 STARTUP = REPO / "maaracing_master" / "core" / "resources" / "startup" / "pipeline.json"
 INFINITE = (REPO / "maaracing_master" / "plugins" / "infinite_drive"
             / "resources" / "pipeline" / "infinite_drive.json")
+MANAGER_DAILY = (REPO / "maaracing_master" / "plugins" / "manager_daily"
+                 / "resources" / "pipeline" / "manager_daily.json")
 
 STEP_CONFIRMS = [
     "infinite_drive.__confirm.比赛页",
@@ -138,6 +140,70 @@ def test_startup_gate_waits_and_timeout_covers_ocr() -> None:
     # 1.2 秒间隔下 OCR 占空比约两成，仍远低于「每轮全速」那条烧 CPU 的线。
     assert gate["post_delay"] >= 1000, "节流窗口太短，OCR 会接近全速"
     assert gate["timeout"] >= 3000, "超时必须覆盖一次整帧/半屏 OCR 的耗时"
+
+
+def test_manager_daily_unknown_page_advance_is_gated_and_narrow() -> None:
+    """车队经理也要有未知页推进兜底，但词表必须收窄；赛季结算页另有页面锚点。
+
+    2026-12-10 真机：赛季切换把「新版本开启 → S1.4 最终段位 → S1.5 段位继承」压进
+    竞技场流程。最终段位页的按钮是右下角「继续」，段位继承页改叫「进入新版本」——
+    按钮文案每赛季都换，只按文案扩白名单就是打地鼠。这里锁两层：
+
+    1. 赛季结算页认「页面」：左上徽标「最终段位 / 段位继承」当正证据，按钮由 And
+       的第二个子识别交框，文案从推进词表来（含「进入」），换皮不影响；
+    2. 其余未知页才轮到通用兜底，且词表不含「领取」（本模块边界是不领任何奖励）
+       与「下一步」（结算页去向由专属节点决定）。
+    """
+    graph = _load(MANAGER_DAILY)
+    nxt = graph["manager_daily.boot"]["next"]
+    assert nxt[-1] == "manager_daily.advance.gate"
+    # 赛季浮层会盖在选对手页上：必须先于终点判定与「挑战」出手，否则页面后面的
+    # 元素一旦被读到就提前收段或误点。
+    assert nxt.index("manager_daily.赛季切换推进") < nxt.index("manager_daily.挑战")
+    assert nxt.index("manager_daily.赛季切换推进") < nxt.index("manager_daily.选对手就绪")
+    assert nxt.index("manager_daily.赛季切换推进") < nxt.index("manager_daily.advance.gate")
+    assert "manager_daily.advance" not in nxt, "未知页 OCR 不能直接挂在汇聚节点每轮候选里"
+
+    season = graph["manager_daily.赛季切换推进"]
+    assert season["recognition"]["type"] == "And"
+    assert season["recognition"]["param"]["all_of"] == [
+        "manager_daily.spec.season_settle_title",
+        "manager_daily.spec.season_settle_cta"]
+    assert season["recognition"]["param"]["box_index"] == 1
+    title = graph["manager_daily.spec.season_settle_title"]["recognition"]["param"]
+    assert title["custom_recognition"] == "MaaRM_Ocr"
+    assert title["custom_recognition_param"]["expected"] == ["最终段位", "段位继承"]
+    cta = graph["manager_daily.spec.season_settle_cta"]["recognition"]["param"]
+    assert cta["custom_recognition"] == "MaaRM_Advance"
+    assert cta["custom_recognition_param"]["zone"][1] >= 0.45
+    # 赛季页若同时挂「领取奖励」，CTA 文案读不出时绝不能退化成点领取。
+    assert "领取" not in cta["custom_recognition_param"]["words"]
+
+    # 竞技场页锚点不能押在「高手竞技场」上：前缀的「高手」疑似联赛名，12-09 与 12-10
+    # 只覆盖了高手联赛内部（3→4 级）和赛季模式改名（常规赛→冲刺赛）。改用右下功能栏
+    # 四个通用标签——两季真机都能读到，且赛季浮层出现时整栏被压暗、读不到，不会误判。
+    arena = graph["manager_daily.spec.arena_main"]["recognition"]["param"]
+    arena_expected = arena["custom_recognition_param"]["expected"]
+    assert "竞技场商店" in arena_expected and "战斗记录" in arena_expected
+    assert arena["custom_recognition_param"]["roi"][1] >= 0.75, "锚点应落在底部功能栏"
+    entry = graph["manager_daily.竞技场入口"]["recognition"]["param"]
+    assert entry["custom_recognition_param"]["expected"] == ["竞技场"], \
+        "入口卡片不能只认「高手竞技场」，前缀可能随联赛改名"
+
+    gate = graph["manager_daily.advance.gate"]
+    assert gate["next"] == ["manager_daily.advance", "manager_daily.boot"]
+    assert gate["on_error"] == ["manager_daily.boot"]
+    assert gate["post_delay"] >= 1000, "节流窗口太短，OCR 会接近全速"
+    assert gate["timeout"] >= 3000, "超时必须覆盖一次半屏 OCR 的耗时"
+
+    advance = graph["manager_daily.advance"]
+    assert advance["recognition"]["param"]["custom_recognition"] == "MaaRM_Advance"
+    param = advance["recognition"]["param"]["custom_recognition_param"]
+    assert param["words"] == ["继续", "进入新赛季"]
+    assert "领取" not in param["words"] and "下一步" not in param["words"]
+    assert param["zone"][1] >= 0.45, "推进搜索区必须留在下半屏，避开顶部 HUD"
+    assert advance["action"]["param"]["custom_action"] == "MaaRM_Click"
+    assert advance["next"] == ["manager_daily.boot"]
 
 
 def _freeze_ms(node: dict) -> int:
