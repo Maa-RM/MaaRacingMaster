@@ -1834,6 +1834,12 @@ class NavGraph:
             # 逐节点过程行只写文件、不上面板（面板降噪）：失败会转化成下方的
             # 终点确认 WARNING 或调用方的「步骤未到位」WARNING，面板不缺信号。
             self._log(f"[跳转图] 起跑「{entry}」", "DEBUG")
+            # 上一轮任务的节点记录会留在 Tasker 里，而终点判定走 get_latest_node(name)：
+            # 不清缓存，上一段跑图完成过的同名节点会被算进本轮。2026-12-10 车队经理
+            # 第二场就是这样卡死的——上一段 race_boot 完成过「一场完成」，下一段 boot
+            # 明明停在选对手页，却被判成残留结算，整轮空转重试。清掉后 latest node
+            # 只可能来自本轮任务，terminals/reached 的判定语义才与 docstring 一致。
+            self._tasker.clear_cache()
             job = self._tasker.post_task(entry)
             self._job = job  # stop()/shutdown() 要能等到它收摊，不能只留局部变量
             # 完成轮询用**自适应短间隔**（见 RUN_POLL_MIN_S 的注释）：毫秒级完成的图

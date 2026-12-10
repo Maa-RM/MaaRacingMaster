@@ -1087,7 +1087,6 @@ TEMPLATE_FILE_KINDS: dict[str, str] = {
     "common_close_light.png": "icon",
     "common_home.png": "icon",
     "common_popup_reward_title.png": "text_btn",
-    "daily_claim_chest_claimable.png": "icon",
     "daily_claim_gift_claimable.png": "icon",
     "daily_claim_task_claimed.png": "icon",
     "inf_car_confirm_btn.png": "text_btn",
@@ -1116,7 +1115,6 @@ TEMPLATE_FILE_KINDS: dict[str, str] = {
 
 # 节点 → 使用点。一处一登记；同图同节点两种用途要写两条（漏写 settle 是最常见的静默漂移）。
 TEMPLATE_SITES: dict[str, tuple[tuple[str, str], ...]] = {
-    "daily_claim.spec.chest_claimable": (("daily_claim_chest_claimable.png", "reco"),),
     "daily_claim.单条领取": (("daily_claim_gift_claimable.png", "reco"),),
     "daily_claim.检查完成": (("daily_claim_task_claimed.png", "reco"),),
     "infinite_drive.__confirm.事件介绍": (("inf_event_hint.png", "reco"),),

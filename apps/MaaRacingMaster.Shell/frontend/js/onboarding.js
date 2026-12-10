@@ -93,6 +93,12 @@
   function manageOpen() {
     return !!$('.task-gallery-cell[data-manage]');
   }
+  // 模块选择页里点卡只改草稿，完成才写回队列：引导看选中态，不再等 set_run_queue 回包
+  function managePicked(mid) {
+    if ((window.MaaRM.state.queue.order || []).indexOf(mid) !== -1) return true;
+    return !!document.querySelector('#tool-sheet:not([hidden])'
+      + ' .task-gallery-cell--selected[data-manage="' + mid + '"]');
+  }
   function envOpen() {
     return !!document.querySelector('#tool-sheet:not([hidden]) #env-sec-perm');
   }
@@ -413,9 +419,8 @@
       body: '它会打开游戏，等到进入大厅后，再交给下一个任务。',
       prepare: async function () { activateTab('control'); if (!manageOpen()) { var b = $('#btn-manage'); if (b) b.click(); } },
       wait: 320,
-      // 加任务要等 set_run_queue 回包并重绘，慢机器上可能超过 1.8 秒
       resultMs: 6000,
-      done: function () { return window.MaaRM.state.queue.order.indexOf('launch_game') !== -1; }
+      done: function () { return managePicked('launch_game'); }
     },
     {
       target: '.task-gallery-cell[data-manage="close_game"]',
@@ -424,12 +429,12 @@
       prepare: async function () { activateTab('control'); if (!manageOpen()) { var b = $('#btn-manage'); if (b) b.click(); } },
       wait: 320,
       resultMs: 6000,
-      done: function () { return window.MaaRM.state.queue.order.indexOf('close_game') !== -1; }
+      done: function () { return managePicked('close_game'); }
     },
     {
       target: '#manage-done',
-      title: '确认后关掉这个页面',
-      body: '列表从上往下依次执行；「完成」只是关闭页面，不会开始运行。',
+      title: '确认这次的选择',
+      body: '点「完成」保存并关掉这个页面；它不会开始运行。不想改就点「清空」取消全部选择。',
       prepare: async function () { activateTab('control'); if (!manageOpen()) { var b = $('#btn-manage'); if (b) b.click(); } },
       wait: 320,
       done: function () {

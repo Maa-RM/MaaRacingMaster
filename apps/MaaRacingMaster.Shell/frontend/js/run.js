@@ -20,6 +20,8 @@
   const MODULE_META = {
     infinite_drive: { icon: '🏎️' },
     motorcade: { icon: '🏪' },
+    manager_daily: { icon: '👔' },
+    daily_claim: { icon: '🎁' },
   };
   // 内置步骤（启动游戏 / 关闭游戏）与活动模块共用同一套卡片：只登记图标
   MODULE_META.launch_game = { icon: '🚀' };
@@ -479,8 +481,7 @@
   // 封面 URL 由核心下发（模块项的 cover / 初始状态的 cover_default）：前端不认识
   // plugins/<id>/resources/ 这类内部路径，换资源加载方式时这里不用动。
   // 三级回退：专属封面 → 通用默认封面 → 纯渐变底（--gal-fallback-art）。
-  function galleryCellHtml(m) {
-    const inList = state.queue.order.includes(m.id);
+  function galleryCellHtml(m, inList) {
     const meta = metaOf(m.id);
     const icon = meta ? meta.icon : esc(m.name.slice(0, 1));
     const cover = m.cover || state.coverDefault || '';
@@ -498,13 +499,14 @@
       + '</button>';
   }
 
-  function renderGallery(grid, filter) {
+  function renderGallery(grid, filter, has) {
+    const picked = has || ((id) => state.queue.order.includes(id));
     const list = filter === 'in'
-      ? state.modules.filter((m) => state.queue.order.includes(m.id))
+      ? state.modules.filter((m) => picked(m.id))
       : filter === 'out'
-        ? state.modules.filter((m) => !state.queue.order.includes(m.id))
+        ? state.modules.filter((m) => !picked(m.id))
         : state.modules;
-    grid.innerHTML = list.map(galleryCellHtml).join('');
+    grid.innerHTML = list.map((m) => galleryCellHtml(m, picked(m.id))).join('');
     // 曲率连续的拐角与描边路径由几何模块按卡片实际像素生成（CSS 只给半径）
     if (window.MaaRMGalleryShape) MaaRMGalleryShape.paintAll(grid);
   }
@@ -533,19 +535,28 @@
       + '<span class="maarm-ach-meta" id="manage-q-count"></span></div>'
       + '<div class="card-body">'
       + '<ol class="manage-queue" id="manage-queue"></ol>'
-      + '<p class="maarm-ach-hint">点卡片加入或移出；队列按序号从上到下依次执行。'
+      + '<p class="maarm-ach-hint">点卡片加入或移出，按「完成」后生效；队列按序号从上到下依次执行。'
       + '移除不影响该模块已保存的配置。</p>'
       + '</div></div>'
-      + '<div class="card"><div class="card-head"><h3>完成</h3></div>'
-      + '<div class="card-body maarm-ach-actions">'
+      // 点卡片只改草稿：完成才写回队列，返回即丢弃；清空取消全部选择
+      + '<div class="maarm-ach-actions">'
       + '<button class="maarm-btn maarm-btn--primary" id="manage-done" type="button">完成</button>'
-      + '</div></div>';
+      + '<button class="maarm-btn" id="manage-clear" type="button">清空</button>'
+      + '</div>';
   }
 
   function renderManagePage(ctx) {
     let filter = 'all';
     let ro = null;
     let alive = true;
+    // 草稿：进页面时复制一份当前队列。点卡片、清空都只改这份，点「完成」才一次写回；
+    // 返回 / Esc / 关闭即丢弃，避免「没确认也生效」。
+    const draft = {
+      order: state.queue.order.slice(),
+      enabled: Object.assign({}, state.queue.enabled),
+      force: false,
+    };
+    const has = (mid) => draft.order.indexOf(mid) !== -1;
     ctx.main.innerHTML = '<section class="card maarm-ach-group">'
       + '<div class="card-head"><h3>模块</h3><div class="maarm-ach-group__meta">'
       + '<span class="maarm-ach-group__count" id="manage-count"></span>'
@@ -564,28 +575,32 @@
     const qCount = ctx.aside.querySelector('#manage-q-count');
     const countEl = ctx.main.querySelector('#manage-count');
     const barEl = ctx.main.querySelector('#manage-bar');
+    const clearBtn = ctx.aside.querySelector('#manage-clear');
 
     function syncHeads() {
       const total = state.modules.length;
-      const picked = state.queue.order.length;
+      const picked = draft.order.length;
       if (countEl) countEl.textContent = picked + ' / ' + total + ' 已入列';
       if (barEl) barEl.style.width = (total ? (picked / total) * 100 : 0) + '%';
       if (qCount) qCount.textContent = picked + ' / ' + total;
+      if (clearBtn) clearBtn.disabled = picked === 0;
     }
 
     function renderQueue() {
       if (!listEl) return;
-      listEl.innerHTML = state.queue.order.length
-        ? state.queue.order.map((mid, i) => {
+      listEl.innerHTML = draft.order.length
+        ? draft.order.map((mid, i) => {
           const m = modOf(mid);
           return '<li><i>' + String(i + 1).padStart(2, '0') + '</i><span>'
             + esc(m ? m.name : mid) + '</span></li>';
         }).join('')
-        : '<li><span class="maarm-ach-hint" style="margin:0">还没有任务，点左侧卡片加入。</span></li>';
+        : '<li class="manage-queue__empty"><span>还没有任务，点左侧卡片加入。</span></li>';
+      // 空态下提示文案的顶部分隔线会变成一条凭空出现的横线，去掉
+      listEl.classList.toggle('is-empty', !draft.order.length);
     }
 
     function paint() {
-      renderGallery(grid, filter);
+      renderGallery(grid, filter, has);
       syncHeads();
       renderQueue();
     }
@@ -596,37 +611,61 @@
         return;
       }
       const mid = cell.dataset.manage;
-      let order;
-      const enabled = Object.assign({}, state.queue.enabled);
-      let force = false;
-      if (!state.queue.order.includes(mid)) {
+      if (!has(mid)) {
         const m = modOf(mid);
         if (m && m.expired) {
           const ok = await confirmExpiredModule(mid);
           if (!ok || !alive) return;
-          force = true;
+          draft.force = true;
         }
-        order = state.queue.order.concat([mid]);
-        enabled[mid] = true;
+        draft.order = draft.order.concat([mid]);
+        draft.enabled[mid] = true;
       } else {
-        order = state.queue.order.filter((x) => x !== mid);
-        delete enabled[mid];
+        draft.order = draft.order.filter((x) => x !== mid);
+        delete draft.enabled[mid];
       }
+      if (filter === 'all') {
+        // 就地切类（不重建网格）：重建会让节点一出生就是终态，色带涌起与头图推近的过渡就没了
+        const inList = has(mid);
+        cell.classList.toggle('task-gallery-cell--selected', inList);
+        cell.title = inList ? '点击移出列表' : '点击加入列表';
+      } else {
+        renderGallery(grid, filter, has);
+      }
+      syncHeads();
+      renderQueue();
+    }
+
+    function clearAll() {
+      draft.order = [];
+      draft.enabled = {};
+      draft.force = false;
+      if (filter === 'all') {
+        grid.querySelectorAll('.task-gallery-cell--selected').forEach((c) => {
+          c.classList.remove('task-gallery-cell--selected');
+          c.title = '点击加入列表';
+        });
+      } else {
+        renderGallery(grid, filter, has);
+      }
+      syncHeads();
+      renderQueue();
+    }
+
+    async function commit() {
+      const done = ctx.aside.querySelector('#manage-done');
+      if (done) done.disabled = true;
       try {
-        state.queue = await maarm.call('set_run_queue', { order, enabled, force });
-        if (!alive) return;
+        state.queue = await maarm.call('set_run_queue', {
+          order: draft.order,
+          enabled: draft.enabled,
+          force: draft.force,
+        });
         renderTaskList();
-        if (filter === 'all') {
-          // 就地切类（不重建网格）：重建会让节点一出生就是终态，色带涌起与头图推近的过渡就没了
-          const inList = state.queue.order.includes(mid);
-          cell.classList.toggle('task-gallery-cell--selected', inList);
-          cell.title = inList ? '点击移出列表' : '点击加入列表';
-        } else {
-          renderGallery(grid, filter);
-        }
-        syncHeads();
-        renderQueue();
+        if (!alive) return;
+        ctx.close();
       } catch (err) {
+        if (done) done.disabled = false;
         showError(err.message);
       }
     }
@@ -638,7 +677,7 @@
       ctx.seg.querySelectorAll('[data-module-filter]').forEach((x) => {
         x.classList.toggle('is-active', x === b);
       });
-      renderGallery(grid, filter);
+      renderGallery(grid, filter, has);
     };
     const onGrid = (e) => {
       const cell = e.target.closest('[data-manage]');
@@ -647,8 +686,9 @@
     ctx.seg.addEventListener('click', onSeg);
     grid.addEventListener('click', onGrid);
     bindGalleryFallback(grid);
-    const done = ctx.aside.querySelector('#manage-done');
-    if (done) done.addEventListener('click', ctx.close);
+    const doneBtn = ctx.aside.querySelector('#manage-done');
+    if (doneBtn) doneBtn.addEventListener('click', commit);
+    if (clearBtn) clearBtn.addEventListener('click', clearAll);
 
     if (typeof ResizeObserver === 'function' && window.MaaRMGalleryShape) {
       ro = new ResizeObserver(() => { if (alive) MaaRMGalleryShape.paintAll(grid); });
@@ -660,7 +700,8 @@
       alive = false;
       ctx.seg.removeEventListener('click', onSeg);
       grid.removeEventListener('click', onGrid);
-      if (done) done.removeEventListener('click', ctx.close);
+      if (doneBtn) doneBtn.removeEventListener('click', commit);
+      if (clearBtn) clearBtn.removeEventListener('click', clearAll);
       if (ro) { ro.disconnect(); ro = null; }
     };
   }

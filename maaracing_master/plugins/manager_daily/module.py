@@ -122,6 +122,9 @@ class ManagerDailyModule(ActivityModule):
     ID = _PLUGIN_ID
     NAME = "车队经理日常"
 
+    # 封面由核心解析成 URL 下发（core/covers.py），声明相对本插件 resources/ 的文件名。
+    COVER = "cover.jpg"
+
     # 启动前校验的能力集；capture 恒可用，声明是文档性的
     REQUIRES: frozenset[str] = frozenset({"capture"})
     REQUIRES_GAMEPAD_EXCLUSIVE = False

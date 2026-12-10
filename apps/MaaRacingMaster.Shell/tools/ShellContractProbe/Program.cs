@@ -988,10 +988,14 @@ internal static class Program
               WindowLayout.Decide(small, 1400, 900, false, false, false, false)
               == new WindowLayout.Fit(false, false, false),
               "同屏拉大被改回目标尺寸或刷新了倍率");
-        Check("越界（尺寸已达标）：收回并居中（大屏上不能只改尺寸不挪位置）",
+        Check("同屏越界（尺寸已达标）：不动尺寸也不居中（允许窗口停在屏幕边缘）",
               WindowLayout.Decide(big, big.StartupWidthPx, big.StartupHeightPx, true, false, false, false)
+              == new WindowLayout.Fit(false, false, false),
+              "同屏下把窗口移到屏幕边缘时被错误重置回中心");
+        Check("换屏后越界（尺寸已达标）：收回并居中（大屏上不能只改尺寸不挪位置）",
+              WindowLayout.Decide(big, big.StartupWidthPx, big.StartupHeightPx, true, false, true, false)
               == new WindowLayout.Fit(true, true, true),
-              "越界窗口没有挪回工作区");
+              "换屏后越界窗口没有挪回工作区");
         Check("尺寸不足：按目标尺寸收回，未被夹取时不居中（保留用户落点）",
               WindowLayout.Decide(big, 600, 400, false, false, false, false)
               == new WindowLayout.Fit(true, false, true),

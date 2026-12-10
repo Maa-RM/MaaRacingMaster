@@ -17,7 +17,8 @@
             "daily_claim.奖励弹窗",
             "daily_claim.每日任务页",
             "daily_claim.每日任务页签",
-            "daily_claim.任务入口"
+            "daily_claim.任务入口",
+            "daily_claim.advance.gate"
         ],
         "pre_delay": 0,
         "post_delay": 0,
@@ -33,7 +34,7 @@
             "param": {
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
-                    "expected": ["点击屏幕继续", "点击空白处继续", "点击界面继续"],
+                    "expected": ["点击屏幕继续", "点击空白处继续", "点击空白继续", "点击界面继续"],
                     "roi": [0.2, 0.82, 0.8, 0.96],
                     "min_score": 0.5
                 }
@@ -97,7 +98,7 @@
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
                     "expected": ["每日任务"],
-                    "roi": [0.45, 0.10, 0.68, 0.19],
+                    "roi": [0.55, 0.12, 0.78, 0.25],
                     "min_score": 0.5
                 }
             }
@@ -128,7 +129,7 @@
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
                     "expected": ["每日任务"],
-                    "roi": [0.07, 0.35, 0.17, 0.47],
+                    "roi": [0.04, 0.60, 0.16, 0.72],
                     "min_score": 0.5
                 }
             }
@@ -258,17 +259,18 @@
     "daily_claim.spec.chest_claimable": {
         "attach": {
             "_anchor_only": true,
-            "_label": "210 宝箱可领状态：奖励区亮黄色底（已领时变灰蓝并盖绿勾）。模板取黄色补丁并用色相断言兜底；只判不点"
+            "_label": "210 宝箱可领状态：奖励区亮黄色底（已领时变灰蓝并盖绿勾）。原模板是一块纯黄色补丁，真机帧最高分只到 0.63（平面色块做模板匹配不稳），改为同区 HSV 黄色计数：2026-12-10 真机可领帧该区黄色约 8900px，取 3000px 下限"
         },
         "recognition": {
             "type": "Custom",
             "param": {
-                "custom_recognition": "MaaRM_Template",
+                "custom_recognition": "MaaRM_ColorMatch",
                 "custom_recognition_param": {
                     "rect": [0.78, 0.23, 0.99, 0.37],
-                    "templates": ["daily_claim_chest_claimable.png"],
-                    "threshold": 0.8,
-                    "color_assert": {"rect": [0.0, 0.0, 1.0, 1.0], "hue": [20, 35]}
+                    "lower": [[18, 120, 150]],
+                    "upper": [[40, 255, 255]],
+                    "connected": false,
+                    "count": 3000
                 }
             }
         },
@@ -319,7 +321,7 @@
             "param": {
                 "custom_recognition": "MaaRM_Ocr",
                 "custom_recognition_param": {
-                    "expected": ["点击屏幕继续", "点击空白处继续", "点击界面继续"],
+                    "expected": ["点击屏幕继续", "点击空白处继续", "点击空白继续", "点击界面继续"],
                     "roi": [0.2, 0.82, 0.8, 0.96],
                     "min_score": 0.5
                 }
@@ -416,6 +418,50 @@
         "pre_delay": 0,
         "post_delay": 0,
         "timeout": 2000,
+        "rate_limit": 0
+    },
+    "daily_claim.advance.gate": {
+        "attach": {
+            "_label": "未知页兜底的节流门：先等 1.2 秒再跑一次文字检测；未命中立即回汇聚节点。合约升级「等级提升」页这类没有专属节点的推进页由此覆盖"
+        },
+        "recognition": {"type": "DirectHit", "param": {}},
+        "action": {"type": "DoNothing", "param": {}},
+        "next": ["daily_claim.advance", "daily_claim.boot"],
+        "on_error": ["daily_claim.boot"],
+        "pre_delay": 0,
+        "post_delay": 1200,
+        "timeout": 5000,
+        "rate_limit": 0
+    },
+    "daily_claim.advance": {
+        "attach": {
+            "_label": "未知页推进：下半屏只找「继续」，点它识别出的框。词表刻意收窄到这一个词——本模块只负责领奖，不替玩家做「进入/领取/确定/确认/下一步」这类决定；「前往购买」等付费文案由 core 默认黑名单拦下"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Advance",
+                "custom_recognition_param": {
+                    "words": ["继续"],
+                    "zone": [0.0, 0.45, 1.0, 1.0],
+                    "max_chars": 8,
+                    "min_area": 0.0008,
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {"wait_after_ms": 1500}
+            }
+        },
+        "next": ["daily_claim.boot"],
+        "on_error": ["daily_claim.boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2500,
         "rate_limit": 0
     }
 }

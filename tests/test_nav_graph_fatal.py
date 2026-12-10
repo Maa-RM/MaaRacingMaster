@@ -112,6 +112,22 @@ def test_reached_requires_terminal_node_completed(settled_maa):
     assert g2.last_outcome == "reached"
 
 
+def test_run_clears_tasker_cache_before_posting(settled_maa):
+    """每一段跑图前清掉上一轮的 latest node，否则终点判定会拿到旧任务记录。
+
+    2026-12-10 车队经理第二场：上一段 race_boot 完成过「一场完成」，下一段 boot
+    在选对手页正常到达，却因残留记录被判成 leftover_finished，整轮空转重试。
+    """
+    g = _graph(_Ctx(), _Job(done=True, succeeded=True))
+    order = []
+    job = g._tasker.post_task.return_value
+    g._tasker.clear_cache.side_effect = lambda: order.append("clear")
+    g._tasker.post_task.side_effect = lambda entry: order.append("post") or job
+
+    assert g.run("manager_daily.boot", reached="manager_daily.选对手就绪") is True
+    assert order == ["clear", "post"], "必须先清缓存再投递任务"
+
+
 def _node(completed: bool):
     return MagicMock(completed=completed)
 
