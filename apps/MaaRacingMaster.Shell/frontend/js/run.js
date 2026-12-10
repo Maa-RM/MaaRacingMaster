@@ -20,6 +20,8 @@
   const MODULE_META = {
     infinite_drive: { icon: '🏎️' },
     motorcade: { icon: '🏪' },
+    manager_daily: { icon: '👔' },
+    daily_claim: { icon: '🎁' },
   };
   // 内置步骤（启动游戏 / 关闭游戏）与活动模块共用同一套卡片：只登记图标
   MODULE_META.launch_game = { icon: '🚀' };

@@ -42,6 +42,9 @@ class DailyClaimModule(ActivityModule):
     ID = _PLUGIN_ID
     NAME = "每日奖励领取"
 
+    # 封面由核心解析成 URL 下发（core/covers.py），声明相对本插件 resources/ 的文件名。
+    COVER = "cover.jpg"
+
     REQUIRES: frozenset[str] = frozenset({"capture"})
     REQUIRES_GAMEPAD_EXCLUSIVE = False
 
