@@ -481,9 +481,27 @@
   // 封面 URL 由核心下发（模块项的 cover / 初始状态的 cover_default）：前端不认识
   // plugins/<id>/resources/ 这类内部路径，换资源加载方式时这里不用动。
   // 三级回退：专属封面 → 通用默认封面 → 纯渐变底（--gal-fallback-art）。
+  // 选中角标：圆圈 + 对勾，两者布尔隔开——圆的笔画被对勾用 mask 挖开，对勾末端落在圆外。
+  // 两者画在同一个 20×20 网格里，所以挖口宽度与笔画粗细永远一致；mask id 带上模块 id，
+  // 六张卡各一份，不会互相引用。
+  function galleryCheckHtml(mid) {
+    const cut = 'gal-check-cut-' + mid;
+    const d = 'M5 10.6 8.6 14.2 16.4 4.4';
+    return '<svg class="task-gallery-check" viewBox="0 0 20 20" aria-hidden="true">'
+      + '<defs><mask id="' + cut + '" maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20">'
+      + '<rect width="20" height="20" fill="#fff"></rect>'
+      + '<path d="' + d + '" fill="none" stroke="#000" stroke-width="5.6"'
+      + ' stroke-linecap="round" stroke-linejoin="round"></path>'
+      + '</mask></defs>'
+      + '<circle cx="10" cy="10" r="7.3" fill="none" stroke="currentColor" stroke-width="1.7"'
+      + ' mask="url(#' + cut + ')"></circle>'
+      + '<path d="' + d + '" fill="none" stroke="currentColor" stroke-width="1.7"'
+      + ' stroke-linecap="round" stroke-linejoin="round"></path>'
+      + '</svg>';
+  }
+
+  // 标签只有模块名：emoji 图标压成白剪影后形状认不出，只是噪点（图标仍留在任务卡的模块摘要里）。
   function galleryCellHtml(m, inList) {
-    const meta = metaOf(m.id);
-    const icon = meta ? meta.icon : esc(m.name.slice(0, 1));
     const cover = m.cover || state.coverDefault || '';
     return '<button type="button" class="task-gallery-cell' + (inList ? ' task-gallery-cell--selected' : '')
       + (cover ? '' : ' task-gallery-cell--noart')   // 连默认封面都拿不到：直接落到渐变底
@@ -492,11 +510,15 @@
       + '<i class="task-gallery-scan"></i>'
       + (m.expired ? '<span class="task-gallery-flag">已过期</span>' : '')
       + '<span class="task-gallery-banner">'
-      + '<span class="task-gallery-logo" aria-hidden="true">' + icon + '</span>'
       + '<span class="task-gallery-name">' + esc(m.name) + '</span>'
       + '</span>'
-      + '<svg class="task-gallery-stroke" aria-hidden="true"></svg>'
+      + galleryCheckHtml(m.id)
       + '</button>';
+  }
+
+  // 极光按选中类差量挂载；网格重画、点选、清空之后都要同步一次
+  function syncAurora(el) {
+    if (window.MaaRMAurora) window.MaaRMAurora.sync(el);
   }
 
   function renderGallery(grid, filter, has) {
@@ -507,8 +529,7 @@
         ? state.modules.filter((m) => !picked(m.id))
         : state.modules;
     grid.innerHTML = list.map((m) => galleryCellHtml(m, picked(m.id))).join('');
-    // 曲率连续的拐角与描边路径由几何模块按卡片实际像素生成（CSS 只给半径）
-    if (window.MaaRMGalleryShape) MaaRMGalleryShape.paintAll(grid);
+    syncAurora(grid);
   }
 
   // 封面加载失败：先换通用默认封面，再失败就退到纯渐变底。
@@ -529,14 +550,13 @@
     }, true);
   }
 
+  // 右栏只有队列本身：数量不重复报（左侧卡头已不再显示，队列长度自己说话），
+  // 说明文案也不占位置——卡片的选中态与「完成 / 清空」已经说明了怎么用。
   function queueAsideHtml() {
     return '<div class="card">'
-      + '<div class="card-head"><h3>运行任务</h3>'
-      + '<span class="maarm-ach-meta" id="manage-q-count"></span></div>'
+      + '<div class="card-head"><h3>运行任务队列</h3></div>'
       + '<div class="card-body">'
       + '<ol class="manage-queue" id="manage-queue"></ol>'
-      + '<p class="maarm-ach-hint">点卡片加入或移出，按「完成」后生效；队列按序号从上到下依次执行。'
-      + '移除不影响该模块已保存的配置。</p>'
       + '</div></div>'
       // 点卡片只改草稿：完成才写回队列，返回即丢弃；清空取消全部选择
       + '<div class="maarm-ach-actions">'
@@ -547,7 +567,6 @@
 
   function renderManagePage(ctx) {
     let filter = 'all';
-    let ro = null;
     let alive = true;
     // 草稿：进页面时复制一份当前队列。点卡片、清空都只改这份，点「完成」才一次写回；
     // 返回 / Esc / 关闭即丢弃，避免「没确认也生效」。
@@ -558,10 +577,7 @@
     };
     const has = (mid) => draft.order.indexOf(mid) !== -1;
     ctx.main.innerHTML = '<section class="card maarm-ach-group">'
-      + '<div class="card-head"><h3>模块</h3><div class="maarm-ach-group__meta">'
-      + '<span class="maarm-ach-group__count" id="manage-count"></span>'
-      + '<span class="maarm-ach-group__bar"><i id="manage-bar"></i></span>'
-      + '</div></div>'
+      + '<div class="card-head"><h3>模块列表</h3></div>'
       + '<div class="card-body"><div class="task-gallery-wrap">'
       + '<div class="task-gallery" id="manage-grid"></div></div></div>'
       + '</section>';
@@ -572,31 +588,89 @@
 
     const grid = ctx.main.querySelector('#manage-grid');
     const listEl = ctx.aside.querySelector('#manage-queue');
-    const qCount = ctx.aside.querySelector('#manage-q-count');
-    const countEl = ctx.main.querySelector('#manage-count');
-    const barEl = ctx.main.querySelector('#manage-bar');
     const clearBtn = ctx.aside.querySelector('#manage-clear');
 
+    // 两处数量（左卡头「3 / 6 已入列」+ 进度条、右卡头「3 / 6」)已去掉：同一个数在
+    // 一屏里说两遍，右边的进度条又窄到只能当滚动条。队列长度由列表自己说明。
     function syncHeads() {
-      const total = state.modules.length;
-      const picked = draft.order.length;
-      if (countEl) countEl.textContent = picked + ' / ' + total + ' 已入列';
-      if (barEl) barEl.style.width = (total ? (picked / total) * 100 : 0) + '%';
-      if (qCount) qCount.textContent = picked + ' / ' + total;
-      if (clearBtn) clearBtn.disabled = picked === 0;
+      if (clearBtn) clearBtn.disabled = draft.order.length === 0;
     }
+
+    // ---------- 右栏队列：按日志的方式出现 / 消失 ----------
+    // 不整体重排 innerHTML：节点一出生就是终态，动画就没得演了。改为按模块 id 差量——
+    // 新增的行先以 0 高挂上（下一帧再加 is-in，让 grid-template-rows 从 0fr 走起来），
+    // 移除的行先标 is-out 收拢，收完再从文档里摘掉。
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const rowHtml = () => '<div class="q-clip"><div class="q-line"><div class="q-in">'
+      + '<i></i><span></span></div></div></div>';
+
+    function liveRows() {
+      return Array.prototype.filter.call(listEl.children, (li) => (
+        li.classList.contains('manage-queue__row') && !li.classList.contains('is-out')));
+    }
+
+    function leaveRow(li) {
+      if (li.classList.contains('is-out')) return;
+      li.classList.remove('is-in');
+      li.classList.add('is-out');
+      setTimeout(() => { if (li.parentNode) li.parentNode.removeChild(li); }, 340);
+    }
+
+    let queueFirstPaint = true;
 
     function renderQueue() {
       if (!listEl) return;
-      listEl.innerHTML = draft.order.length
-        ? draft.order.map((mid, i) => {
+      const order = draft.order;
+
+      // 1) 退场：草稿里已经没有的行先收拢
+      liveRows().forEach((li) => {
+        if (order.indexOf(li.dataset.mid) === -1) leaveRow(li);
+      });
+
+      // 2) 空态：与队列行同一套进出（它是提示，不是队列项）
+      const emptyEl = listEl.querySelector('.manage-queue__empty');
+      if (order.length && emptyEl) {
+        leaveRow(emptyEl);
+      } else if (!order.length && !emptyEl) {
+        const li0 = document.createElement('li');
+        li0.className = 'manage-queue__empty';
+        li0.innerHTML = rowHtml();
+        li0.querySelector('span').textContent = '还没有任务，点左侧卡片加入。';
+        listEl.appendChild(li0);
+        requestAnimationFrame(() => li0.classList.add('is-in'));
+      }
+
+      // 3) 逐位对齐 + 新建
+      order.forEach((mid, i) => {
+        let li = liveRows().find((row) => row.dataset.mid === mid) || null;
+        const fresh = !li;
+        if (fresh) {
           const m = modOf(mid);
-          return '<li><i>' + String(i + 1).padStart(2, '0') + '</i><span>'
-            + esc(m ? m.name : mid) + '</span></li>';
-        }).join('')
-        : '<li class="manage-queue__empty"><span>还没有任务，点左侧卡片加入。</span></li>';
-      // 空态下提示文案的顶部分隔线会变成一条凭空出现的横线，去掉
-      listEl.classList.toggle('is-empty', !draft.order.length);
+          li = document.createElement('li');
+          li.className = 'manage-queue__row';
+          li.dataset.mid = mid;
+          li.innerHTML = rowHtml();
+          li.querySelector('span').textContent = m ? m.name : mid;
+        }
+        const rows = liveRows();
+        if (rows[i] !== li) listEl.insertBefore(li, rows[i] || null);
+        li.querySelector('i').textContent = pad2(i + 1);
+        if (fresh) {
+          // 首屏把六行错开一点，像日志逐行打出来；之后的单条增删立刻落位
+          const clip = li.querySelector('.q-clip');
+          const delay = queueFirstPaint ? Math.min(i, 5) * 55 : 0;
+          clip.style.transitionDelay = delay + 'ms';
+          requestAnimationFrame(() => li.classList.add('is-in'));
+          setTimeout(() => { clip.style.transitionDelay = ''; }, 700);
+        }
+      });
+
+      // 4) 最后一行不出分隔线（:last-child 会被退场中的行占住）
+      const rows = liveRows();
+      rows.forEach((r, i) => r.classList.toggle('is-last', i === rows.length - 1));
+
+      listEl.classList.toggle('is-empty', !order.length);
+      queueFirstPaint = false;
     }
 
     function paint() {
@@ -625,13 +699,14 @@
         delete draft.enabled[mid];
       }
       if (filter === 'all') {
-        // 就地切类（不重建网格）：重建会让节点一出生就是终态，色带涌起与头图推近的过渡就没了
+        // 就地切类（不重建网格）：重建会让节点一出生就是终态，头图推近与极光的过渡就没了
         const inList = has(mid);
         cell.classList.toggle('task-gallery-cell--selected', inList);
         cell.title = inList ? '点击移出列表' : '点击加入列表';
       } else {
         renderGallery(grid, filter, has);
       }
+      syncAurora(grid);
       syncHeads();
       renderQueue();
     }
@@ -645,6 +720,7 @@
           c.classList.remove('task-gallery-cell--selected');
           c.title = '点击加入列表';
         });
+        syncAurora(grid);
       } else {
         renderGallery(grid, filter, has);
       }
@@ -690,10 +766,6 @@
     if (doneBtn) doneBtn.addEventListener('click', commit);
     if (clearBtn) clearBtn.addEventListener('click', clearAll);
 
-    if (typeof ResizeObserver === 'function' && window.MaaRMGalleryShape) {
-      ro = new ResizeObserver(() => { if (alive) MaaRMGalleryShape.paintAll(grid); });
-      ro.observe(grid);
-    }
     paint();
 
     return () => {
@@ -702,7 +774,8 @@
       grid.removeEventListener('click', onGrid);
       if (doneBtn) doneBtn.removeEventListener('click', commit);
       if (clearBtn) clearBtn.removeEventListener('click', clearAll);
-      if (ro) { ro.disconnect(); ro = null; }
+      // 页收了就把极光的 WebGL 上下文一并放掉：画布还连着 DOM，不主动释放会一直空转
+      if (window.MaaRMAurora) MaaRMAurora.reset();
     };
   }
 

@@ -185,7 +185,7 @@ def _strip_js_comments(src: str) -> str:
 
 def test_frontend_never_hardcodes_plugin_paths():
     """前端不得出现 plugins/<id>/resources 这类内部路径——那是核心的解析职责。"""
-    for rel in ("js/run.js", "js/gallery-shape.js", "js/rpc.js", "js/config-panel.js",
+    for rel in ("js/run.js", "js/aurora.js", "js/rpc.js", "js/config-panel.js",
                 "js/config-panel-state.js", "app.js"):
         src = _strip_js_comments((FRONTEND / rel).read_text(encoding="utf-8"))
         assert "plugins/" not in src and "plugins\\\\" not in src, f"{rel} 里出现了插件目录路径"
@@ -206,12 +206,12 @@ def test_gallery_renders_cover_with_three_level_fallback():
     assert "task-gallery-cell--noart" in fallback, "末级回退（纯渐变底）未接上"
     page = src[src.index("function renderManagePage("):src.index("function openManageModal(")]
     assert "bindGalleryFallback(grid)" in page, "子页没有接上封面失败兜底"
-    assert "ro.disconnect()" in page, "尺寸观察器必须随子页关闭断开（否则每开一次漏一个）"
+    assert "MaaRMAurora.reset()" in page, "极光的 WebGL 上下文必须随子页关闭释放（否则每开一次漏一批）"
 
 
-def test_gallery_shape_module_is_loaded_before_run_js():
-    """几何模块必须先于 run.js 加载：run.js 在渲染时直接调用它。"""
+def test_gallery_aurora_module_is_loaded_before_run_js():
+    """极光模块必须先于 run.js 加载：run.js 在渲染选中卡时直接调用它。"""
     html = (FRONTEND / "index.html").read_text(encoding="utf-8")
-    shape = html.index('src="js/gallery-shape.js"')
+    aurora = html.index('src="js/aurora.js"')
     run = html.index('src="js/run.js"')
-    assert shape < run, "gallery-shape.js 必须在 run.js 之前加载"
+    assert aurora < run, "aurora.js 必须在 run.js 之前加载"

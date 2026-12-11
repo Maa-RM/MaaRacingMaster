@@ -12,9 +12,9 @@
    会让圆角看起来几乎成了方角——第一版就是这个毛病。
 3. **作用域只到「面」类**：卡片 / 关于页头卡 / 任务卡 / 日志卡 / 弹窗 / 选卡卡片。
    它们同屏出现，只改一处必然「各有各的样子」；但也不许扩到按钮、输入框或全站选择器。
-4. **选卡描边仍是自算路径**：形状交给 CSS，但「从底边中点长到顶边中点」的动画 CSS
-   做不到，仍由 ``js/gallery-shape.js`` 采样路径 + ``stroke-dashoffset`` 驱动。
-   同时锁住「JS 不再自己裁轮廓」——卡片轮廓必须来自 CSS，否则阴影/边框又会被裁掉。
+4. **选卡卡片的选中态不再自算路径**：描边（从底边中点爬到顶边中点）连同它的几何模块
+   一起退役，选中改由「角标 + 极光画布」表达。轮廓、照片裁切、边框仍必须来自 CSS
+   的 border-radius + corner-shape，JS 不许自己裁轮廓。
 
 局限：源码文本断言只能证明「写法没越界」，不证明观感。观感由
 ``apps/MaaRacingMaster.Shell/tools/measure_corner_shape.py`` 量（面积比、轮廓偏差），再由人开一次真机确认。
@@ -26,7 +26,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 STYLE = REPO / "apps" / "MaaRacingMaster.Shell" / "frontend" / "style.css"
-SHAPE_JS = REPO / "apps" / "MaaRacingMaster.Shell" / "frontend" / "js" / "gallery-shape.js"
+FRONTEND = REPO / "apps" / "MaaRacingMaster.Shell" / "frontend"
 
 PILOT_HEADER = "圆角形状试点"
 
@@ -94,31 +94,38 @@ def test_radius_is_compensated_inside_the_guard():
     assert "border-radius: 20px" in block, "弹窗没把半径补到 20（等效约 14px）"
 
 
-def test_gallery_radius_is_the_measured_equivalent():
-    """选卡卡片半径 20px 是与原 G2@10 等效的实测值，不是随手取的。
+def test_gallery_radius_is_one_notch_under_the_card_gap():
+    """选卡半径 12px 由版式定：它必须小于卡片间距，否则相邻两卡的圆角把缝挤成梭形。
 
-    面积解 20.3、45° 切深解 21.1、完整轮廓最优 20.5 —— 取整到 20，实测轮廓偏差
-    0.46px。改这个数就等于改观感，必须重跑 apps/MaaRacingMaster.Shell/tools/measure_corner_shape.py。
+    间距 20px + 半径 20px 时，缝的中段只剩 20px、两端被两个圆角撑到 20+80=100px 的
+    深口袋，网格看着像一窝药丸；半径压到 12 后缝的中段是完整直边。改这个数就等于
+    改版式观感，需与 style.css 里模块选择页的间距旋钮一起复核。
     """
     css = STYLE.read_text(encoding="utf-8")
-    assert "--gal-radius: 20px" in css, "选卡半径被改动，需重跑轮廓等效测量"
+    assert "--gal-radius: 12px" in css, "选卡半径被改动，需与卡片间距一起复核"
+    assert "#tool-sheet .task-gallery {" in css and "gap: 20px" in css, \
+        "卡片间距与半径是配套关系，间距被改动时半径要一起复核"
 
 
-def test_gallery_stroke_animation_still_drives_its_own_geometry():
-    """描边仍是 dashoffset 生长 + 自算路径；但轮廓裁切已交还 CSS。"""
+def test_selected_state_has_no_self_drawn_stroke():
+    """选中态不再有描边与它的生长动画；红的唯一出处是卡片里的极光画布。"""
     css = STYLE.read_text(encoding="utf-8")
-    assert "stroke-dashoffset: 1" in css and "stroke-dashoffset: 0" in css
-    assert ".task-gallery-cell--selected .task-gallery-stroke path" in css
-    js = SHAPE_JS.read_text(encoding="utf-8")
-    assert "offsetInward" in js and "pathLength" in js
-    # 轮廓不再由 JS 裁：设了 clip-path 就会把阴影/边框一起裁掉，native 的意义就没了
+    assert "stroke-dashoffset" not in css, "描边的 dashoffset 生长动画应已退役"
+    assert ".task-gallery-stroke" not in css, "描边样式应已退役"
+    assert ".task-gallery-cell::before" not in css, "铺在卡片上的第二层红光应已退役"
+    assert ".task-gallery-check" in css, "选中角标（圆圈 + 对勾）未接线"
+    assert ".task-gallery-aurora" in css, "极光画布未接线"
+    js = (FRONTEND / "js" / "aurora.js").read_text(encoding="utf-8")
+    # 轮廓仍不归 JS：设了 clip-path 会把阴影/边框一起裁掉
     assert "clipPath" not in js and "clip-path" not in js, \
-        "gallery-shape.js 又自己裁轮廓了——轮廓应交给 border-radius + corner-shape"
+        "aurora.js 又自己裁轮廓了——轮廓应交给 border-radius + corner-shape"
 
 
-def test_gallery_geometry_uses_exponent_four_with_circle_fallback():
-    """JS 的曲线必须与 CSS 实际画出的那条一致：squircle=指数 4，降级=指数 2。"""
-    js = SHAPE_JS.read_text(encoding="utf-8")
-    assert "CSS.supports('corner-shape', 'squircle')" in js, "没有探测 corner-shape 支持"
-    assert "SQUIRCLE ? 4 : 2" in js, "指数没有按支持情况切换（降级时会形状不自洽）"
-    assert "Math.pow(Math.cos(t), 2 / EXPONENT)" in js, "超椭圆参数化被改动，需重新验证"
+def test_gallery_geometry_module_is_gone():
+    """几何模块随描边一起退役：文件、加载标签、全局名都不得残留。"""
+    assert not (FRONTEND / "js" / "gallery-shape.js").exists(), "描边几何模块应已删除"
+    html = (FRONTEND / "index.html").read_text(encoding="utf-8")
+    assert "gallery-shape.js" not in html, "index.html 仍在加载已删除的几何模块"
+    for rel in ("js/run.js", "app.js"):
+        src = (FRONTEND / rel).read_text(encoding="utf-8")
+        assert "MaaRMGalleryShape" not in src, f"{rel} 仍在调用已删除的几何模块"
