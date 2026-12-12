@@ -9,6 +9,9 @@ opencv-python>=5.0.0.93,<6
 numpy>=2.4.6,<3
 windows-capture>=2.0.1,<3
 psutil>=5.9.0,<8
+# 直接 import、此前只靠 rapidocr 传递提供：代码里用 PIL / yaml，显式声明免得换识别器后被带走
+pillow>=13.0.0,<14
+PyYAML>=6.0.3,<7
 # 注意：
 # 1. ultralytics 已移出运行时依赖（仅 plugins/infinite_drive/tools/training/ 训练用，见 pyproject [project.optional-dependencies].train），
 #    避免在发布包中拉入 torch 等训练期依赖，大幅减小体积。

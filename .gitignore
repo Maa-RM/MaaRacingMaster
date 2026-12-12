@@ -44,6 +44,10 @@ debug.txt
 !/.ignore
 !/.zcodeignore
 !/.github/
+# .vscode 只放行团队共用的 settings.json（解释器/诊断口径），其余本机文件仍忽略
+!/.vscode/
+/.vscode/*
+!/.vscode/settings.json
 
 # AGENTS.local.md 是项目专属本机个性化规则（不上云，经 AGENTS.md 开头指针加载），
 # AGENTS.md 是项目守则（上云），分工见各自文件头
@@ -51,14 +55,11 @@ AGENTS.local.md
 # 隐私扫描本地词表（check_repo_hygiene R7 的补充正则；只留本机，不上云）
 tools/repo_privacy_terms.local.txt
 # 嵌套的本机状态目录（上面白名单只锚顶层，插件与子系统里落盘的按需显式列出；
-# .mimosa 账本会落在 apps/* 与 _archive 插件目录，现已存在三处）
+# .mimosa 账本会落在 apps/* 与 _archive 插件目录，现已存在五处）
 .mimosa/
 
 # AI 生成的 plan 文档（过程产物，不入库）
 docs/plan/
-
-# 本机 harness 配置说明（含本机路径，仅本地参考）
-docs/trae-dsh-config-share.md
 
 # 归档（被 sidecar + WinUI3 取代的旧 GUI、历史 spike）
 archive/
@@ -107,11 +108,6 @@ Thumbs.db
 
 # 本机启动快捷方式（指向机器相关构建产物路径，仅本地使用，不同步）
 *.lnk
-
-# cursor_refactor 光标训练/趋近工具：只入库脚本，忽略采集帧与模型产物（体积大）
-cursor_refactor/captures/
-cursor_refactor/models/
-cursor_refactor/__pycache__/
 
 # pipeline 工具的本机二进制（mpelb 等；不入库）
 tools/pipeline/dev/
