@@ -483,9 +483,15 @@ class ManagerDailyModule(ActivityModule):
         while True:
             time.sleep(_REFRESH_POLL_S)
             got = refresh_readout(self._opponent_snapshot()[1])
+            # 只认「读到、且余量比点之前更少」：读不到数（None）是「不知道」，
+            # 不是「变了」；OCR 读飘（3/6 读成 4/6）同样不算成功。
             if got is not None and got[0] < before[0]:
                 return True
             if time.monotonic() >= deadline:
+                self._tlog(
+                    f"免费刷新后 {_REFRESH_TIMEOUT_S:.1f}s 内没能确认次数变化"
+                    "（读不到数也按未生效），本次不计入刷新次数",
+                    "WARNING", layer="detail")
                 return False
 
     def _choose_opponent(self, graph: NavGraph) -> bool:

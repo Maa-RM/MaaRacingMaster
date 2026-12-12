@@ -104,12 +104,26 @@ public sealed class PythonSidecar : IDisposable
                 {
                     using var doc = JsonDocument.Parse(line);
                     var root = doc.RootElement;
-                    if (root.TryGetProperty("type", out var t) && t.GetString() == "response")
+                    if (root.TryGetProperty("type", out var t) &&
+                        t.ValueKind == JsonValueKind.String && t.GetString() == "response")
                     {
-                        var id = root.GetProperty("id").GetUInt64();
+                        // 单条坏记录只能哑掉它自己：缺 id / id 非数字时对应不到任何请求，
+                        // 记一行日志跳过。绝不能让这里抛出去——外层 finally 会把在途请求
+                        // 全判成「后端断连」，而后端其实好好的。
+                        if (!root.TryGetProperty("id", out var idEl) ||
+                            idEl.ValueKind != JsonValueKind.Number ||
+                            !idEl.TryGetUInt64(out var id))
+                        {
+                            Console.Error.WriteLine(
+                                "[sidecar] response 缺 id 或 id 非数字，整条忽略");
+                            continue;
+                        }
                         if (_pending.TryRemove(id, out var tcs))
                         {
-                            bool ok = root.GetProperty("ok").GetBoolean();
+                            // ok 必须是 JSON true：缺 ok / 类型不符按本请求失败收尾，
+                            // 既不让它悬空到超时，也不牵连其它在途请求。
+                            bool ok = root.TryGetProperty("ok", out var okEl) &&
+                                      okEl.ValueKind == JsonValueKind.True;
                             if (ok)
                             {
                                 // Clone()：JsonElement 深拷贝，脱离 JsonDocument 生命周期
@@ -143,9 +157,10 @@ public sealed class PythonSidecar : IDisposable
                         }
                     }
                 }
-                catch (JsonException ex)
+                catch (Exception ex) when (ex is JsonException or KeyNotFoundException
+                                              or InvalidOperationException or FormatException)
                 {
-                    // malformed stdout：记录并继续，不 crash
+                    // malformed stdout / 结构不合契约：记录并继续，不 crash、不带走读流
                     Console.Error.WriteLine($"[sidecar] malformed stdout line ignored: {ex.Message}");
                 }
             }

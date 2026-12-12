@@ -15,42 +15,43 @@
     const state = na ? 'na' : (it.optimized ? 'done' : 'todo');
     const pillText = na ? '无需处理' : (it.optimized ? '已优化' : '待优化');
     const optsText = it.options
-      ? Object.keys(it.options).map((k) => k + ' = ' + it.options[k]).join(' · ')
+      ? Object.keys(it.options)
+        .map((k) => escHtml(k) + ' = ' + escHtml(it.options[k])).join(' · ')
       : '';
     const currentTxt = (it.current === null || it.current === undefined)
       ? '未设置（系统默认）'
       : (it.options && it.options[String(it.current)]
-          ? it.options[String(it.current)] + '（值 ' + it.current + '）'
-          : String(it.current));
+          ? escHtml(it.options[String(it.current)]) + '（值 ' + escHtml(it.current) + '）'
+          : escHtml(it.current));
     // protocol_command 的动作落在子键 shell\open\command（+ NoOpenWith 标记），路径行按 kind 拼装
     const pathLines = (it.paths && it.paths.length ? it.paths : [it.path])
       .map((p) => it.kind === 'protocol_command'
-        ? it.hive + '\\' + p + '\\shell\\open\\command（默认值 = 空）<br>'
-          + it.hive + '\\' + p + '\\' + it.value_name + '（标记值）'
-        : it.hive + '\\' + p + '\\' + it.value_name)
+        ? escHtml(it.hive) + '\\' + escHtml(p) + '\\shell\\open\\command（默认值 = 空）<br>'
+          + escHtml(it.hive) + '\\' + escHtml(p) + '\\' + escHtml(it.value_name) + '（标记值）'
+        : escHtml(it.hive) + '\\' + escHtml(p) + '\\' + escHtml(it.value_name))
       .join('<br>');
     let actions = '';
     if (!na) {
       if (!it.optimized) {
-        actions += '<button class="opt-btn opt-btn--primary opt-apply" data-id="' + it.id + '">'
-          + (it.apply_label || '优化') + '</button>';
+        actions += '<button class="opt-btn opt-btn--primary opt-apply" data-id="' + escHtml(it.id) + '">'
+          + escHtml(it.apply_label || '优化') + '</button>';
       }
-      actions += '<button class="opt-btn opt-btn--ghost opt-restore" data-id="' + it.id + '">'
-        + (it.restore_label || '恢复默认') + '</button>';
+      actions += '<button class="opt-btn opt-btn--ghost opt-restore" data-id="' + escHtml(it.id) + '">'
+        + escHtml(it.restore_label || '恢复默认') + '</button>';
     }
     if (it.prompt_ignored) {
-      actions += '<button class="opt-btn opt-btn--ghost opt-unignore" data-id="' + it.id + '">恢复启动提醒</button>';
+      actions += '<button class="opt-btn opt-btn--ghost opt-unignore" data-id="' + escHtml(it.id) + '">恢复启动提醒</button>';
     }
     const note = (na && it.unavailable_note)
-      ? '<p class="opt-item-note">' + it.unavailable_note + '</p>' : '';
+      ? '<p class="opt-item-note">' + escHtml(it.unavailable_note) + '</p>' : '';
     return '<div class="opt-item opt-item--' + state + '">'
-      + '<div class="opt-item-title">' + it.name + '</div>'
-      + '<div class="opt-item-effect">' + it.effect + '</div>'
+      + '<div class="opt-item-title">' + escHtml(it.name) + '</div>'
+      + '<div class="opt-item-effect">' + escHtml(it.effect) + '</div>'
       + note
       + '<details class="opt-details"><summary>技术细节</summary><div class="opt-details-body">'
-      + '<p>值：<b>' + it.value_name + '</b>　可选值：' + optsText + '　当前：' + currentTxt + '</p>'
+      + '<p>值：<b>' + escHtml(it.value_name) + '</b>　可选值：' + optsText + '　当前：' + currentTxt + '</p>'
       + '<p class="opt-path">' + pathLines + '</p>'
-      + '<p>后果：' + it.detail + '</p>'
+      + '<p>后果：' + escHtml(it.detail) + '</p>'
       + '</div></details>'
       + '<div class="opt-item-foot"><span class="opt-pill opt-pill--' + state + '">' + pillText + '</span>'
       + '<span class="opt-actions">' + actions + '</span></div>'
@@ -105,15 +106,15 @@
     const ready = it.state === 'ready';
     const actions = ready
       ? '<span class="opt-item-note" style="margin-top:0">当前可用</span>'
-      : '<button type="button" class="opt-btn opt-btn--primary dep-guide" data-target="' + it.guide_target + '">'
-        + (it.guide_label || '打开官方页') + '</button>';
+      : '<button type="button" class="opt-btn opt-btn--primary dep-guide" data-target="' + escHtml(it.guide_target) + '">'
+        + escHtml(it.guide_label || '打开官方页') + '</button>';
     return '<div class="opt-item ' + (ready ? 'opt-item--done' : 'opt-item--todo') + '">'
-      + '<div class="opt-item-title">' + it.name + '</div>'
-      + '<div class="opt-item-effect">' + it.effect + '</div>'
+      + '<div class="opt-item-title">' + escHtml(it.name) + '</div>'
+      + '<div class="opt-item-effect">' + escHtml(it.effect) + '</div>'
       + '<details class="opt-details"><summary>技术细节</summary><div class="opt-details-body">'
-      + '<p>降级路径：' + it.degrade + '</p>'
-      + '<p class="opt-path">官方页：' + it.official + '</p>'
-      + '<p>后果：' + it.detail + '</p>'
+      + '<p>降级路径：' + escHtml(it.degrade) + '</p>'
+      + '<p class="opt-path">官方页：' + escHtml(it.official) + '</p>'
+      + '<p>后果：' + escHtml(it.detail) + '</p>'
       + '</div></details>'
       + '<div class="opt-item-foot"><span class="opt-pill opt-pill--' + (ready ? 'done' : 'todo') + '">'
       + (ready ? '已就绪' : '未检测到') + '</span>'
@@ -127,7 +128,7 @@
       const d = await maarm.call('get_optional_dependencies');
       items = d.items || [];
     } catch (e) {
-      depEl.innerHTML = '<p class="maarm-modal-error">读取可选依赖失败: ' + e.message + '</p>';
+      depEl.innerHTML = '<p class="maarm-modal-error">读取可选依赖失败: ' + escHtml(e.message) + '</p>';
       return null;
     }
     let fontReady = false;
@@ -334,7 +335,7 @@
         syncSummary();
       } catch (e) {
         if (!alive) return;
-        permEl.innerHTML = '<p class="maarm-modal-error">刷新失败: ' + e.message + '</p>';
+        permEl.innerHTML = '<p class="maarm-modal-error">刷新失败: ' + escHtml(e.message) + '</p>';
       }
     }
 
@@ -501,7 +502,7 @@
       titleColor: 'var(--maarm-warning,#f59e0b)',
       bodyHtml: pending.map((it) =>
         '<p class="maarm-modal-text">'
-        + '<b>' + it.name + '</b>：' + it.effect + '</p>').join('')
+        + '<b>' + escHtml(it.name) + '</b>：' + escHtml(it.effect) + '</p>').join('')
         + '<p class="maarm-modal-text--sub">'
         + '详情与手动调整见 设置 → 运行环境。</p>',
       buttons: [
@@ -566,4 +567,15 @@
   });
 
   Object.assign(window.MaaRM, { checkRegistryOptimizations, openOptimizerCenter });
+
+  // 测试缝：node --test 下 require 本文件即可直调渲染函数（浏览器里 module 不存在）。
+  // 只导出纯构造函数与读取入口，不新增对外接口。
+  const testApi = {
+    optimizerItemHtml,
+    depItemHtml,
+    fontDepItemHtml,
+    renderDepList,
+    checkRegistryOptimizations,
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = testApi;
 })();
