@@ -112,25 +112,11 @@ jobs:
         # 基线收紧用 `python tools/pyright_ratchet.py --update`，明细在失败时打印。
         run: python tools/pyright_ratchet.py
 
-      - name: 前端 HTML sink 检查（Semgrep CE：拼接/插值写进 DOM 即红）
-        # 规则在 tools/semgrep/frontend-html-sinks.yml（不引第三方 JS 生态）。
-        # 没装 Semgrep 时本步**必须红**：静默放行等于这条闸不存在。
-        # 若正好有基线提交（PR base / 推送前的提交），只报它之后的**新增**命中；
-        # 存量 52 处已人工复核为「静态骨架 / 已过 escHtml / 白名单查表」，
-        # 逐处标 nosemgrep 是另一件事（记在台账待办），不在此处一次性改。
-        # 前置：runner 必须装 Semgrep CE；装点（requirements-ci.txt 还是
-        # pyproject dev-lint）属待定取舍，未定前本步在远端首跑即红——别盲目推。
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
-        run: |
-          ARGS=""
-          if [ -n "$BASE_SHA" ] && git fetch --depth=1 origin "$BASE_SHA" 2>/dev/null; then
-            ARGS="--baseline $BASE_SHA"
-            echo "只报 $BASE_SHA 之后新增的 sink"
-          else
-            echo "没有可用基线（发布门禁 workflow_call 或取不到 base 提交）：全量扫"
-          fi
-          python tools/check_frontend_html_sinks.py $ARGS
+      # 前端 HTML sink 检查（Semgrep CE）**不进 CI**：它是本地可选检查，见
+      # tools/check_frontend_html_sinks.py 的文件头与 CONTRIBUTING 的「提交前跑什么」。
+      # 理由（2026-12-14 定）：Semgrep CE 不属仓库依赖，runner 上也没有；为它新增一份
+      # CI 依赖要连带决定存量 52 处站点的标注方式，会长期卡住所有 PR。存量站点仍以
+      # 人工复核结论为准，没有 CI 兜底——新增拼接由 review 与 tests/js 的转义用例拦。
 
       - name: 声明并校验前端验收依赖（node + 无头浏览器）
         # 这两层在缺工具时只会**跳过**（tests/js 的 node --test、页面装载验收的

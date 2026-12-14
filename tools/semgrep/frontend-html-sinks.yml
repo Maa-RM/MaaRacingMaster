@@ -1,5 +1,10 @@
 # 前端 HTML sink 规则（Semgrep CE，独立 CLI，不进 npm）。
 #
+# **本地可选检查，不进 CI**（2026-12-14 定）：Semgrep CE 不是仓库依赖、runner 上也没有，
+# 硬塞进 CI 会连带要求先决定存量 52 处站点的标注方式，长期卡住所有 PR。用法见
+# `tools/check_frontend_html_sinks.py` 的说明与 CONTRIBUTING「提交前跑什么」；
+# 没有 CI 兜底时，新增拼接靠 review 与 `tests/js/` 的转义用例拦。
+#
 # 靶子：环境中心那类「后端字段直拼 innerHTML」的注入面（P0-1）。四个 sink 一次覆盖：
 # innerHTML / outerHTML / insertAdjacentHTML / document.write。判据是「拼进去的东西
 # 不是单个字面量」——拼接、模板串、变量、函数结果都算，因为 sink 本身不区分来源。

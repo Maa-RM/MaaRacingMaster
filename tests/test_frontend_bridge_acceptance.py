@@ -37,6 +37,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import warnings
 from pathlib import Path
 
 import pytest
@@ -663,6 +665,16 @@ if not HEADLESS_OK and IS_CI:
 pytestmark = pytest.mark.skipif(
     not HEADLESS_OK, reason=HEADLESS_REASON or "无头浏览器能力探测未通过")
 
+# 取证重试：只对「子进程超时 / 退出没 DOM」这类环境抖动重试一次（理由见 `_run`）。
+# 首次 180s（真机页面最慢的那几个场景要跑到 16s 虚拟时间预算的尾巴），重试 120s
+# ——重试时页面是热的，正常 13s 内就能出结果，给 120s 只是防冷启动。
+_RUN_TIMEOUT_S = 180
+_RETRY_TIMEOUT_S = 120
+_RUN_ATTEMPTS = 2
+_RETRY_GAP_S = 1.0
+# 每次重试的（场景, 第几次, 原因）：测试用它断言「重试确实发生过且被打印」。
+RETRY_LOG: list[str] = []
+
 
 def _prepare(tmp_path: Path, scenario: str) -> Path:
     root = tmp_path / scenario
@@ -677,26 +689,66 @@ def _prepare(tmp_path: Path, scenario: str) -> Path:
 
 
 def _run(tmp_path: Path, scenario: str, warmup: bool = True, window_size: str | None = None) -> dict:
+    """跑一次真浏览器；**只对取证失败重试一次**，断言失败不重试。
+
+    为什么重试：Windows 本机 Edge 无头的 `--dump-dom` 偶发不吐 DOM（子进程挂到 180s
+    超时），同一份页面单独重跑 13s 就过——这是环境抖动，不是页面缺陷。整层因此
+    时红时绿，等于把「页面能不能走完」的结论交给运气。
+    边界：重试只覆盖两类**取证失败**（子进程超时 / 退出但没有 DOM）。拿到 DOM 却
+    没有验收结果（`<pre id="probe-out">` 缺失）说明页面真的跑挂了，直接判红不重试；
+    至于页面写出了结果但数值不对，那是调用方的断言，更不在重试范围。
+    重试不静默：每次重试都 `warnings.warn` 落到 pytest 的 warnings summary（通过时
+    也打印），并记进 `RETRY_LOG`；两次都失败则抛 AssertionError 带上失败原因。
+    """
     index = _prepare(tmp_path, scenario)
-    profile = tmp_path / ("profile-" + scenario)
     url = index.as_uri() + ("?warmup=1" if warmup else "")
-    args = [
+    base_args = [
         str(BROWSER), "--headless=new", "--disable-gpu", "--no-first-run",
         "--no-default-browser-check", "--disable-extensions", "--disable-background-networking",
         "--no-sandbox", "--disable-dev-shm-usage",
-        "--user-data-dir=" + str(profile),
         "--virtual-time-budget=16000",
     ]
     if window_size:
-        args.append("--window-size=" + window_size)
-    args += ["--dump-dom", url]
-    proc = subprocess.run(
-        args,
-        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180,
+        base_args.append("--window-size=" + window_size)
+
+    failure = ""
+    for attempt in range(1, _RUN_ATTEMPTS + 1):
+        profile = tmp_path / f"profile-{scenario}-{attempt}"
+        args = [*base_args, "--user-data-dir=" + str(profile), "--dump-dom", url]
+        timeout = _RUN_TIMEOUT_S if attempt == 1 else _RETRY_TIMEOUT_S
+        try:
+            proc = subprocess.run(
+                args,
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            _kill_by_profile(profile)     # 挂住的子进程会一直占着 profile 与 CPU
+            failure = f"子进程 {timeout}s 内没退出（没吐出 DOM）"
+        else:
+            stdout = proc.stdout or ""
+            if "<html" not in stdout.lower():
+                failure = f"浏览器退出但没输出 DOM（退出 {proc.returncode}，stdout {len(stdout)} 字节）"
+            else:
+                match = re.search(r'<pre id="probe-out">(.*?)</pre>', stdout, re.S)
+                assert match, (
+                    "页面写出了 DOM 但没有验收结果（环境性重试不覆盖这类："
+                    "说明页面自己跑挂了）：\n" + stdout[-2000:] + "\n" + proc.stderr[-1000:]
+                )
+                return json.loads(html_lib.unescape(match.group(1)))
+
+        if attempt < _RUN_ATTEMPTS:
+            note = (f"[acceptance] 场景 {scenario} 第 {attempt} 次取证失败（{failure}），"
+                    f"按环境性失败重试一次（{_RETRY_TIMEOUT_S}s）")
+            RETRY_LOG.append(note)
+            warnings.warn(note, RuntimeWarning, stacklevel=2)
+            time.sleep(_RETRY_GAP_S)
+
+    raise AssertionError(
+        f"[acceptance] 场景 {scenario} 连续 {_RUN_ATTEMPTS} 次都拿不到取证：{failure}"
+        f"（若每次都一样，就不是环境抖动，先查页面或浏览器版本）"
     )
-    match = re.search(r'<pre id="probe-out">(.*?)</pre>', proc.stdout, re.S)
-    assert match, "页面没有写出验收结果（浏览器输出末尾）：\n" + proc.stdout[-2000:] + "\n" + proc.stderr[-1000:]
-    return json.loads(html_lib.unescape(match.group(1)))
+
 
 
 def test_normal_startup_completes_and_marks_done(tmp_path):
@@ -956,3 +1008,94 @@ def test_slow_dashboard_reuses_inflight_request(tmp_path):
     assert out["dashCalls"] <= 3, f"同一看板的轮询不应反复发新请求：{out['dashCalls']} 次"
     assert out["modals"] == 0
     assert out["warmupDone"] is True, "看板慢但仍在时限内画完，应正常写标记"
+
+
+# ---------------------------------------------------------------------------
+#  取证重试的契约：只重试环境性失败，重试必须可见，两次都挂才算失败
+# ---------------------------------------------------------------------------
+
+class _FakeProc:
+    """subprocess.run 的替身：只带 `_run` 会读的三样东西。"""
+
+    def __init__(self, stdout: str = "", returncode: int = 0, stderr: str = "") -> None:
+        self.stdout = stdout
+        self.returncode = returncode
+        self.stderr = stderr
+
+
+def _dom(payload: dict | None = None) -> str:
+    body = json.dumps(payload if payload is not None else {"hidden": True})
+    return '<html><body><pre id="probe-out">' + html_lib.escape(body) + "</pre></body></html>"
+
+
+@pytest.fixture(autouse=True)
+def _clean_retry_log():
+    RETRY_LOG.clear()
+    yield
+    RETRY_LOG.clear()
+
+
+@pytest.fixture
+def retry_env(monkeypatch, tmp_path):
+    """把「杀进程」换成空操作，并给出记录调用次数的 subprocess.run 替身工厂。"""
+    monkeypatch.setattr(sys.modules[__name__], "_kill_by_profile", lambda profile: None)
+    calls = []
+
+    def make(behaviours):
+        queue = list(behaviours)
+
+        def fake_run(args, **kwargs):
+            calls.append({"args": list(args), "timeout": kwargs.get("timeout")})
+            item = queue.pop(0) if queue else _FakeProc(_dom())
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+        monkeypatch.setattr(subprocess, "run", fake_run)
+        return calls, queue
+
+    return make
+
+
+def test_retry_recovers_from_timeout_and_reports_it(tmp_path, retry_env):
+    calls, _ = retry_env([subprocess.TimeoutExpired("edge", 180), _FakeProc(_dom({"hidden": True}))])
+    with pytest.warns(RuntimeWarning, match="第 1 次取证失败"):
+        out = _run(tmp_path, "normal")
+    assert out["hidden"] is True
+    assert len(calls) == 2, "超时这类环境性失败必须重试一次"
+    assert calls[0]["timeout"] == _RUN_TIMEOUT_S and calls[1]["timeout"] == _RETRY_TIMEOUT_S
+    assert "profile-normal-1" in " ".join(calls[0]["args"]), "每次尝试用独立 profile，避免被上一次锁住"
+    assert "profile-normal-2" in " ".join(calls[1]["args"])
+    assert len(RETRY_LOG) == 1 and "重试一次" in RETRY_LOG[0], "重试必须留痕，不能静默"
+
+
+def test_retry_recovers_from_browser_without_dom(tmp_path, retry_env):
+    calls, _ = retry_env([_FakeProc("", returncode=1), _FakeProc(_dom({"hidden": False}))])
+    with pytest.warns(RuntimeWarning, match="没输出 DOM"):
+        out = _run(tmp_path, "envfail")
+    assert out["hidden"] is False
+    assert len(calls) == 2
+
+
+def test_two_environment_failures_still_fail(tmp_path, retry_env):
+    retry_env([subprocess.TimeoutExpired("edge", 180), subprocess.TimeoutExpired("edge", 120)])
+    with pytest.warns(RuntimeWarning), pytest.raises(AssertionError, match="连续 2 次"):
+        _run(tmp_path, "latepopup")
+    assert len(RETRY_LOG) == 1, "只重试一次：第二次失败就判红，不再循环"
+
+
+def test_page_that_ran_but_wrote_no_result_is_not_retried(tmp_path, retry_env):
+    """拿到 DOM 却没有验收结果 = 页面自己跑挂了，属真失败，不重试。"""
+    calls, _ = retry_env([_FakeProc("<html><body>跑挂了</body></html>", returncode=0)])
+    with pytest.raises(AssertionError, match="没有验收结果"):
+        _run(tmp_path, "dashfail")
+    assert len(calls) == 1, "真失败不得靠重试掩盖"
+    assert RETRY_LOG == []
+
+
+def test_probe_payload_mismatch_is_assertion_level(tmp_path, retry_env):
+    """取证拿到但数值不对，由调用方断言——`_run` 只负责取回 JSON。"""
+    retry_env([_FakeProc(_dom({"hidden": False, "step": "预热"}))])
+    out = _run(tmp_path, "normal")
+    assert out == {"hidden": False, "step": "预热"}
+    assert RETRY_LOG == []

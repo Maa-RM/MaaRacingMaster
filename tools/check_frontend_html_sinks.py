@@ -1,9 +1,14 @@
 # -*- coding: utf-8 -*-
 """跑一份 Semgrep 前端 sink 规则，把命中变成可读清单与退出码。
 
-工具本身不进仓依赖：Semgrep CE 是独立 CLI，本脚本只负责「有就跑、没有就说清」。
-**没有 Semgrep 时默认退出 1**——静默放行等于没有这条闸；只有显式 `--allow-missing`
-才降级为跳过（用于本机没装工具的临时场景，CI 不用）。
+**本地可选检查，不进 CI**（2026-12-14 定）。理由：Semgrep CE 不是仓库依赖，runner 上
+也没有；为它新增一份 CI 依赖要连带决定存量站点的标注方式（逐处 `nosemgrep` 还是基线
+只报新增），会长期卡住所有 PR。保留这条命令是给本地/改前端时自查用的：
+`pipx install semgrep`（或 `pip install semgrep`）之后手动跑，安装方式与命令见
+CONTRIBUTING「提交前跑什么」。
+
+**没有 Semgrep 时默认退出 1**——静默放行等于这条检查不存在；只有显式
+`--allow-missing` 才降级为跳过（用于本机没装的临时场景）。
 
 用法::
 
@@ -13,6 +18,9 @@
     python tools/check_frontend_html_sinks.py --allow-missing        # 没装 Semgrep 时跳过
 
 判据：规则见 `tools/semgrep/frontend-html-sinks.yml`；扫描面是壳前端目录。
+存量 52 处（13 文件）已人工复核为「静态骨架 / 已过 escHtml / 白名单查表」，
+逐处标注 `// nosemgrep: maarm-frontend-html-sink-dynamic` 是可选的美化，不是义务；
+没有 CI 兜底时，新增拼接由 review 与 `tests/js/` 的转义用例拦。
 """
 from __future__ import annotations
 
