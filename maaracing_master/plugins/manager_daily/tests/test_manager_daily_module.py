@@ -161,6 +161,58 @@ def test_choose_opponent_never_clicks_paid_refresh(env, monkeypatch):
     assert len(graph.clicks) == 1
 
 
+def test_refresh_list_requires_free_remaining_to_drop(env, monkeypatch):
+    """回归（P0-2 同类错判）：判据必须是「免费余量变小」。OCR 把 3/6 读成 4/6 说明
+    这一下没生效或读数飘了，不能因为「读数变了」就算刷新成功。"""
+    monkeypatch.setattr(m, "_REFRESH_POLL_S", 0.0)
+    monkeypatch.setattr(m, "_REFRESH_TIMEOUT_S", 0.0)
+    before, _ = _row_blocks([53323, 58439, 74409], counter="免费刷新:3/6")
+    drifted, _ = _row_blocks([53323, 58439, 74409], counter="免费刷新:4/6")
+    monkeypatch.setattr(m.ManagerDailyModule, "_opponent_snapshot",
+                        lambda self: (object(), drifted))
+    mod = m.ManagerDailyModule(_ctx())
+    assert mod._refresh_list(_Graph(None), before) is False
+
+
+def test_refresh_list_unreadable_counter_is_unverified(env, monkeypatch):
+    """末次免费刷新点完按钮转付费文案：读数读不到，判据不可核，不能算刷新成功。"""
+    monkeypatch.setattr(m, "_REFRESH_POLL_S", 0.0)
+    monkeypatch.setattr(m, "_REFRESH_TIMEOUT_S", 0.0)
+    before, _ = _row_blocks([53323, 58439, 74409], counter="免费刷新:1/6")
+    paid, _ = _row_blocks([29700, 44670, 51975], counter="钻石刷新")
+    monkeypatch.setattr(m.ManagerDailyModule, "_opponent_snapshot",
+                        lambda self: (object(), paid))
+    mod = m.ManagerDailyModule(_ctx())
+    assert mod._refresh_list(_Graph(None), before) is False
+
+
+def test_choose_opponent_repicks_after_unverifiable_refresh(env, monkeypatch):
+    """末次免费刷新（判据不可核）后必须重采列表再选对手：拿点击前的旧行去点屏幕上
+    已经换掉的新对手会点错行、日志战力也对不上。"""
+    monkeypatch.setattr(m, "_REFRESH_POLL_S", 0.0)
+    monkeypatch.setattr(m, "_REFRESH_TIMEOUT_S", 0.0)
+    red, _ = _row_blocks([53323, 58439, 74409], counter="免费刷新:1/6")
+    green, rects = _row_blocks([29700, 44670, 51975], counter="钻石刷新")
+    red_frame, green_frame = object(), object()
+    seq = [(red_frame, red), (green_frame, green)]
+
+    def snap(self):
+        return seq.pop(0) if seq else (green_frame, green)
+
+    monkeypatch.setattr(m.ManagerDailyModule, "_opponent_snapshot", snap)
+    monkeypatch.setattr(m, "row_is_weaker",
+                        lambda frame, rect: frame is green_frame and rect == rects[29700])
+    rec, _ = env
+    graph = _Graph(None)
+    assert m.ManagerDailyModule(_ctx())._choose_opponent(graph) is True
+    assert len(graph.clicks) == 2, "一次刷新 + 一次挑战"
+    assert graph.clicks[0][2] == (0.739, 0.283, 0.823, 0.315), "第一次点击是免费刷新"
+    assert graph.clicks[1][2] == pytest.approx((0.790, 0.376, 0.823, 0.411)), \
+        "刷新后必须点重采出来的绿色行，不能点旧列表的行"
+    said = "\n".join(msg for _level, msg in rec.lines)
+    assert "免费刷新 0 次" in said, "判据不可核的那一次不能记成刷新成功"
+
+
 def test_pipeline_handles_confront_dialog() -> None:
     """失败局的「暂避锋芒」模态框必须有节点，否则会冻到比赛段时限。"""
     graph = json.loads(

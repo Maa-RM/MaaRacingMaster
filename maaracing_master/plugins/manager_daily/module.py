@@ -86,9 +86,8 @@ _OPPONENT_ZONE = (0.44, 0.26, 0.98, 0.78)
 _POWER_RE = re.compile(r"总战力[^0-9]*([0-9]+)")
 # 「免费刷新:X/N」按钮（弹窗右上）。免费次数用完后文案会转成付费口径，本正则只认
 # 「免费刷新」四个字——读不到就当作刷新不可用，宁可不刷也不能点成付费。
-_REFRESH_ZONE = (0.72, 0.26, 0.85, 0.34)
 _REFRESH_RE = re.compile(r"免费刷新[^0-9]*([0-9]+)\s*/\s*([0-9]+)")
-# 点完刷新等列表重绘的上限与轮询间隔（秒）。判据是「次数读数变了」，不靠盲等。
+# 点完刷新等列表重绘的上限与轮询间隔（秒）。判据是「免费余量变小」，不靠盲等。
 _REFRESH_TIMEOUT_S = 3.0
 _REFRESH_POLL_S = 0.3
 # 单次选对手最多刷新几次：正常受当日免费次数约束，这里只是防打转的硬上限。
@@ -464,10 +463,14 @@ class ManagerDailyModule(ActivityModule):
         return frame, list(blocks or [])
 
     def _refresh_list(self, graph: NavGraph, blocks: list[OcrBlock]) -> bool:
-        """点一次「免费刷新」并等列表重绘；不可刷、点不到或没生效都返回 False。
+        """点一次「免费刷新」并等列表重绘；不可刷、点不到或判据不可核都返回 False。
 
-        生效判据是「免费刷新次数读数变了」——不是盲等固定时长。次数没动说明这一下
-        没点上，或者按钮已转成付费口径，继续刷只会把时间耗在弹窗上。
+        生效判据是「免费刷新**余量变小**」（`got[0] < before[0]`），不是「读数变了」：
+        读数读不到时是 `None`，`None != before` 为真，会把「没点上 / OCR 读空」也算成
+        刷新成功（与 P0-2 同一类错判）。OCR 把数字读飘（3/6 读成 4/6）同样不算成功。
+
+        最后一次免费刷新点完按钮转付费文案、读数变 None，这一下判据不可核——返回
+        False，但列表**确实可能已经换了一批**，调用方必须重采快照后再选对手。
         """
         button = refresh_block(blocks)
         before = refresh_readout(blocks)
@@ -479,8 +482,8 @@ class ManagerDailyModule(ActivityModule):
         deadline = time.monotonic() + _REFRESH_TIMEOUT_S
         while True:
             time.sleep(_REFRESH_POLL_S)
-            _frame, after = self._opponent_snapshot()
-            if refresh_readout(after) != before:
+            got = refresh_readout(self._opponent_snapshot()[1])
+            if got is not None and got[0] < before[0]:
                 return True
             if time.monotonic() >= deadline:
                 return False
@@ -500,20 +503,27 @@ class ManagerDailyModule(ActivityModule):
         weaker = weaker_rows(frame, rows)
 
         refreshed = 0
+        clicks = 0
         while not weaker and refreshed < REFRESH_MAX and rows:
-            if not self._refresh_list(graph, blocks):
-                break
-            refreshed += 1
+            ok = self._refresh_list(graph, blocks)
+            clicks += 1
+            # 点过之后列表一定重绘：判据核得上要重采，核不上（末次免费刷新转付费
+            # 文案、OCR 读飘）同样要重采——拿点击前的 rows 去点屏幕上已经换掉的
+            # 新对手，会点错行、日志里的战力也对不上。
             frame, blocks = self._opponent_snapshot()
             rows = opponent_rows(blocks)
             weaker = weaker_rows(frame, rows)
-        if refreshed:
+            if not ok:
+                break
+            refreshed += 1
+        if clicks:
             readout = refresh_readout(blocks)
             left = f"{readout[0]}/{readout[1]}" if readout else "?"
+            unverified = "，末一次判据不可核（已按重采后的列表选对手）" if clicks > refreshed else ""
             self._tlog(
                 f"三行都比我方强，免费刷新 {refreshed} 次后三行总战力 "
                 f"{[row.power for row in rows]}（绿 {[row.power for row in weaker]}），"
-                f"免费刷新余 {left}", layer="detail")
+                f"免费刷新余 {left}{unverified}", layer="detail")
 
         if weaker:
             best = min(weaker, key=lambda row: row.power)
