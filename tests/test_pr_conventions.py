@@ -221,7 +221,7 @@ def test_metrics_conditional_module_pytestmark_is_not_subtraction() -> None:
 
 
 def test_metrics_bare_skip_mark_still_counts() -> None:
-    """裸 `@pytest.mark.skip`（不带调用）与 `pytest.warns` 之外的写法不能漏判。"""
+    """裸 `@pytest.mark.skip`（不带调用）与 `pytestmark = pytest.mark.skip(...)` 都不能漏判。"""
     src = (
         "import pytest\n\n"
         "@pytest.mark.skip\n"
@@ -230,6 +230,68 @@ def test_metrics_bare_skip_mark_still_counts() -> None:
     )
     m = count_metrics(src)
     assert (m.tests, m.skipped) == (1, 1)
+
+
+def test_metrics_unconditional_beats_conditional_decorator() -> None:
+    """回归（外部评审 11）：skipif 写在 skip 上面时，先命中的 skipif 不能把
+    无条件 skip 吞掉 —— 用例整条不跑，必须记成无条件跳过。"""
+    src = (
+        "import pytest\n\n"
+        "@pytest.mark.skipif(SLOW, reason='slow')\n"
+        "@pytest.mark.skip(reason='x')\n"
+        "def test_a():\n    assert True\n"
+    )
+    m = count_metrics(src)
+    assert (m.tests, m.skipped, m.conditional) == (1, 1, 0)
+
+
+def test_metrics_list_pytestmark_unconditional_wins() -> None:
+    """回归（外部评审 12）：列表写法的 pytestmark 里同时有条件与无条件跳过时，
+    无条件必须压过有条件（旧实现的 elif 会让 skipif 吞掉 skip）。"""
+    src = (
+        "import pytest\n\n"
+        "pytestmark = [pytest.mark.skipif(SLOW, reason='slow'), pytest.mark.skip(reason='x')]\n\n"
+        "def test_a():\n    assert True\n\n"
+        "def test_b():\n    assert True\n"
+    )
+    m = count_metrics(src)
+    assert (m.tests, m.skipped, m.conditional) == (2, 2, 0)
+
+
+def test_metrics_constant_true_skipif_is_unconditional() -> None:
+    """回归（外部评审 13）：`skipif(True)` 这类恒真字面量就是无条件跳过，
+    不加拦截的话给旧用例加一个恒真条件就能整条绕开门禁自伤。"""
+    src = (
+        "import pytest\n\n"
+        "@pytest.mark.skipif(True, reason='pretend conditional')\n"
+        "def test_a():\n    assert True\n\n"
+        "pytestmark = pytest.mark.skipif('always', reason='truthy string')\n"
+    )
+    m = count_metrics(src)
+    assert (m.tests, m.skipped, m.conditional) == (1, 1, 0)
+
+
+def test_metrics_constant_false_skipif_never_skips() -> None:
+    """`skipif(False)` 永不跳过，不该被算成减法（否则反向误判）。"""
+    src = (
+        "import pytest\n\n"
+        "@pytest.mark.skipif(False, reason='never')\n"
+        "def test_a():\n    assert True\n"
+    )
+    m = count_metrics(src)
+    assert (m.tests, m.skipped, m.conditional) == (1, 0, 0)
+
+
+def test_metrics_body_pytest_skip() -> None:
+    """回归（外部评审 13）：函数体里的 `pytest.skip()` 同样把用例移出执行面——
+    顶层直接写是无条件，藏在条件分支里才算有条件。"""
+    src = (
+        "import pytest\n\n"
+        "def test_a():\n    pytest.skip('not now')\n\n"
+        "def test_b():\n    if not _OK:\n        pytest.skip('no runtime')\n    assert True\n"
+    )
+    m = count_metrics(src)
+    assert (m.tests, m.skipped, m.conditional) == (2, 1, 1)
 
 
 def test_metrics_counts_module_pytestmark() -> None:
@@ -338,6 +400,41 @@ def test_subtraction_ignores_conditional_skip(repo: Path) -> None:
         repo, "master", "topic", (("tests/test_new.py", "tests/test_new.py"),)
     )
     assert added_skip == 0
+
+
+def test_subtraction_flags_conditional_skip_on_existing_test(repo: Path) -> None:
+    """回归（外部评审 13）：新增文件带运行时条件放行，但把**既有**必跑用例改成
+    skipif 仍是减法——否则加个恒真/恒成立条件就能绕过门禁自伤。"""
+    _branch(repo)
+    _write(
+        repo,
+        "tests/test_a.py",
+        "import pytest\n\n"
+        "@pytest.mark.skipif('CI' in os.environ, reason='pretend flaky')\n"
+        "def test_a():\n    assert True\n\n"
+        "def test_b():\n    assert True\n",
+    )
+    _commit(repo, "skip one existing test conditionally")
+    _, added_skip = count_subtraction(
+        repo, "master", "topic", (("tests/test_a.py", "tests/test_a.py"),)
+    )
+    assert added_skip == 1
+
+
+def test_subtraction_flags_trivial_true_skipif(repo: Path) -> None:
+    """恒真字面量（`skipif(True)`）在新增文件里也算减法：它不是运行时条件。"""
+    _branch(repo)
+    _write(
+        repo,
+        "tests/test_new.py",
+        "import pytest\n\npytestmark = pytest.mark.skipif(True, reason='x')\n\n"
+        "def test_a():\n    assert True\n",
+    )
+    _commit(repo, "trivially skipped new file")
+    _, added_skip = count_subtraction(
+        repo, "master", "topic", (("tests/test_new.py", "tests/test_new.py"),)
+    )
+    assert added_skip == 1
 
 
 def test_subtraction_sees_rename_with_deletion(repo: Path) -> None:
