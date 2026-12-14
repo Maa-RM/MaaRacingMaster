@@ -27,6 +27,10 @@
 - **重命名**解析 numstat 的 `old => new`（含花括号形式），旧路径取合并基内容、新路径取 head 内容。
 - **AST 比数**，不用文本匹配：文本匹配会把「测试夹具里引用了 skip 字面量」当成真的新增
   跳过（本条机检首次上线时就被自己的夹具误伤过一次）。
+- **两种跳过分开算**：无条件跳过（`@pytest.mark.skip`、`skipif(True)` 这类恒真字面量、
+  函数体顶层 `pytest.skip()`、模块级无条件 `pytestmark`，列表写法逐项判、无条件压过有条件）
+  任何文件都算减法；带运行时条件的 `skipif` 只在**新增文件**里放行——缺浏览器、缺缓存
+  这类诚实跳过不该被误伤，而给已有必跑用例加条件（含恒真条件）仍是减法。
 
 **信任边界**：CI 里执行的是从 base ref 取出的检查器副本（见 branch-conventions.yml），但
 **工作流定义本身仍来自 PR 合并快照**——`pull_request` 事件语义如此，PR 可以改工作流把本
@@ -85,10 +89,11 @@ class Diff:
 
 @dataclass(frozen=True)
 class TestMetrics:
-    """一个测试文件的 AST 计数：用例数与带 skip 的用例数。"""
+    """一个测试文件的 AST 计数：用例数、无条件跳过数、带运行时条件的跳过数。"""
 
     tests: int
     skipped: int
+    conditional: int = 0
 
 
 def name_problems(head_ref: str) -> list[str]:
@@ -137,40 +142,139 @@ def archive_warnings(changes: tuple[tuple[str, str], ...]) -> list[str]:
     return [f"改动触及归档插件目录（{shown}{more}）；归档区是冻结史料，请在 PR 描述里说明为何必须改它"]
 
 
-def _skip_decorated(decorators: list[ast.expr]) -> bool:
+def _constant_truth(node: ast.expr | None) -> bool | None:
+    """字面量条件的真值：True / False 可判，其余（变量、调用、比较）返回 None。"""
+    if isinstance(node, ast.Constant):
+        return bool(node.value)
+    return None
+
+
+def _mark_name(node: ast.expr) -> str | None:
+    """装饰器指向的 mark 名（`skip` / `skipif`），其他装饰器返回 None。
+
+    只认属性名、不看整段文本：`@pytest.mark.skip(reason="skipif 相关")` 的参数里
+    出现 skipif 字样，不代表它是条件跳过。
+    """
+    target = node.func if isinstance(node, ast.Call) else node
+    if isinstance(target, ast.Attribute) and target.attr in ("skip", "skipif"):
+        return target.attr
+    return None
+
+
+def _skip_condition(node: ast.expr) -> ast.expr | None:
+    """skipif 的条件表达式（位置参数或 condition= 关键字）。"""
+    if not isinstance(node, ast.Call):
+        return None
+    if node.args:
+        return node.args[0]
+    for keyword in node.keywords:
+        if keyword.arg == "condition":
+            return keyword.value
+    return None
+
+
+def _skip_kind(decorators: list[ast.expr]) -> str | None:
+    """一组装饰器里最强的跳过类别：`skip`（无条件）/ `skipif`（运行时条件）/ None。
+
+    无条件压过有条件：`@pytest.mark.skipif(...)` 与 `@pytest.mark.skip(...)` 同时
+    挂着时用例整条不跑，不能因为先看到 skipif 就把减法放过去。
+
+    恒真字面量（`skipif(True)` / `skipif("always")`）按无条件算——它就是绕过门禁的
+    常用写法；恒假（`skipif(False)`）永不跳过，不计入。
+    """
+    kind: str | None = None
     for node in decorators:
-        try:
-            text = ast.unparse(node)
-        except Exception:  # pragma: no cover - unparse 失败按未跳过处理
+        name = _mark_name(node)
+        if name == "skip":
+            return "skip"
+        if name != "skipif":
             continue
-        if "mark.skip" in text or text.endswith("skip") or text.endswith("skipif"):
-            return True
-    return False
+        truth = _constant_truth(_skip_condition(node))
+        if truth is True:
+            return "skip"
+        if truth is False:
+            continue
+        kind = kind or "skipif"
+    return kind
+
+
+def _body_skip_kind(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
+    """函数体内的 `pytest.skip(...)`：直接写在函数体顶层 = 无条件，藏在条件分支里 = 有条件。
+
+    函数体里的 skip 同样把用例移出执行面，只扫装饰器会漏掉「把断言换成 pytest.skip()」
+    这条减法路径。
+    """
+    kind: str | None = None
+    for stmt in node.body:
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+            func = stmt.value.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            if name == "skip":
+                return "skip"
+    for inner in ast.walk(node):
+        if not isinstance(inner, ast.Call):
+            continue
+        func = inner.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+        if name == "skip":
+            kind = kind or "skipif"
+    return kind
+
+
+def _pytestmark_marks(value: ast.expr) -> list[ast.expr]:
+    """`pytestmark = mark` 与 `pytestmark = [mark, mark]` 都展开成标记列表。"""
+    if isinstance(value, (ast.List, ast.Tuple)):
+        return list(value.elts)
+    return [value]
+
+
+def _module_skip_kind(tree: ast.Module) -> str | None:
+    """模块级 `pytestmark` 的跳过类别；列表写法逐项判，无条件仍压过有条件。"""
+    kind: str | None = None
+    for node in tree.body:
+        value: ast.expr | None = None
+        if isinstance(node, ast.Assign):
+            if any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in node.targets):
+                value = node.value
+        elif isinstance(node, ast.AnnAssign):
+            if isinstance(node.target, ast.Name) and node.target.id == "pytestmark":
+                value = node.value
+        if value is None:
+            continue
+        for mark in _pytestmark_marks(value):
+            mark_kind = _skip_kind([mark])
+            if mark_kind == "skip":
+                return "skip"  # 无条件跳过压过条件跳过
+            if mark_kind == "skipif":
+                kind = "skipif"
+    return kind
 
 
 def test_metrics(source: str) -> TestMetrics:
-    """解析测试源码，数「以 test_ 开头的函数」与「带 skip / skipif / pytestmark 的用例」。"""
+    """解析测试源码，数「以 test_ 开头的函数」与两种跳过。
+
+    `skipped` 是无条件跳过（`@pytest.mark.skip`、恒真 skipif、函数体顶层
+    `pytest.skip()`、模块级无条件 pytestmark），`conditional` 是带运行时条件的
+    跳过（缺浏览器 / 缺缓存这类）。分开统计是为了让减法判据能区别对待：
+    新增文件里的运行时条件不算减法，既有文件里把必跑用例改成 skipif 才算。
+    """
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return TestMetrics(tests=0, skipped=0)
 
-    module_skip = False
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == "pytestmark":
-                    try:
-                        module_skip = "skip" in ast.unparse(node.value)
-                    except Exception:  # pragma: no cover
-                        module_skip = False
-    tests = skipped = 0
+    module_kind = _module_skip_kind(tree)
+    tests = skipped = conditional = 0
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
             tests += 1
-            if module_skip or _skip_decorated(list(node.decorator_list)):
+            own_kind = _skip_kind(list(node.decorator_list))
+            body_kind = _body_skip_kind(node)
+            if "skip" in (own_kind, body_kind, module_kind):
                 skipped += 1
-    return TestMetrics(tests=tests, skipped=skipped)
+            elif "skipif" in (own_kind, body_kind, module_kind):
+                conditional += 1
+    return TestMetrics(tests=tests, skipped=skipped, conditional=conditional)
 
 
 def parse_numstat_path(raw: str) -> tuple[str, str]:
@@ -301,7 +405,15 @@ def test_subtraction(
             else TestMetrics(tests=0, skipped=0)
         )
         removed += max(0, before.tests - after.tests)
-        added_skip += max(0, after.skipped - before.skipped)
+        if before.tests == 0:
+            # 新增测试文件：只有无条件跳才算减法。缺浏览器 / 缺 runtime 缓存这类
+            # 运行时条件在 CI 上照跑，是诚实跳过而不是少跑用例。
+            added_skip += max(0, after.skipped - before.skipped)
+        else:
+            # 既有文件：把必跑用例改成任何形式的 skip（含运行时条件）都是减法。
+            # 否则「给旧用例加一个恒真条件」就能整条绕开这条机检。
+            added_skip += max(0, after.skipped + after.conditional
+                                 - before.skipped - before.conditional)
     return removed, added_skip
 
 
