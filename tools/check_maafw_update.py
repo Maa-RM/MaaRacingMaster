@@ -93,8 +93,13 @@ def read_pinned(path: Path = PIN_FILE) -> str:
 
 def pick_versions(versions: list[str]) -> tuple[str | None, str | None]:
     """从 PyPI 的版本集合里挑出最新稳定版与最新预发布版。"""
-    stable = [v for v in versions if parse_version(v) and not parse_version(v)[1]]
-    pre = [v for v in versions if parse_version(v) and parse_version(v)[1]]
+    stable: list[str] = []
+    pre: list[str] = []
+    for v in versions:
+        parsed = parse_version(v)
+        if parsed is None:
+            continue
+        (pre if parsed[1] else stable).append(v)
     newest_stable = max(stable, key=sort_key) if stable else None
     newest_pre = max(pre, key=sort_key) if pre else None
     return newest_stable, newest_pre

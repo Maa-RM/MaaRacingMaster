@@ -1970,7 +1970,7 @@ class SidecarService:
         """启动插件自有资产安装；URL、目标文件名与校验值全部来自插件/构建描述。
 
         资产必须落于 `paths.module_data_dir()`（`data/<manifest.ID>/`），禁下进程序根
-        （Velopack 升级整目录替换会抹掉），也不维护全局 `latest` 指针。
+        （整目录替换式升级会抹掉），也不维护全局 `latest` 指针。
         """
         with self._lock:
             if self._closed:

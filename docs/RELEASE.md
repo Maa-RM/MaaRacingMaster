@@ -86,7 +86,7 @@
 
 1. `git status --short` 先确认工作区只有预期内的改动——出现未跟踪的业务文件时先停下问清归属。
 2. 清理构建与测试产物：`__pycache__/`、`*.pyc`、`*.egg-info/`、`build/`、`dist/`、`.pytest_cache/`。这是 AGENTS.md 红线 3「本次自产临时产物」的例外：先列出清单再删，删除走可回撤方式，不做整盘通配符扫描。
-3. **不动** `logs/`、`dataset/`、`assets/`、`config/`、`.venv/`、`debug/`——`debug/` 下的调试截图（ROI 框选定位用）有保留价值，一律不清理。
+3. **不动** `logs/`、`dataset/`、`assets/`、`.venv/`、`debug/`——`debug/` 下的调试截图（ROI 框选定位用）有保留价值，一律不清理。用户配置不在仓内（落 `%APPDATA%/<manifest.ID>/config/`，见 `core/paths.py` 的 `config_dir()`），本步无需处理。
 
 ### ② 确定版本号
 
@@ -189,7 +189,7 @@ powershell -File scripts\release\assemble.ps1 -Version <版本号> -RepoRoot <�
 - 自检：embedded Python import `maa/onnxruntime/cv2/numpy/rapidocr/windows_capture` + `maaracing_master` 打印 `__version__`
 - 注意 `-HostPython` 必须为 3.11（cp311）以匹配 embedded runtime；`-SkipPublish` 仅当 GUI 源指纹一致时复用缓存
 - 默认包不含深度/线观测权重，由可选模型包分发；要出离线全量包加 `-WithModels`
-- **模块资产落点与版本绑定边界**：Velopack 等整目录替换升级会整体替换程序内容目录，因此模块发起的下载资产（如模型权重）**严禁下进程序内容根**，一律落在用户数据根 `data/<manifest.ID>/`（经 `core/paths.py` 的 `module_data_dir()` 校验，禁止越界），已安装资产按内容摘要分目录跨程序版本复用。**禁止设置全局 `latest` 指针**（多版本程序共用用户目录会导致资产与程序版本不匹配）；文件清单、尺寸与 SHA256 归插件代码，发布 tag、资产文件名、包哈希与展开尺寸由构建生成的下载描述随主包分发（同 tag 资产不可变检查见 `.github/workflows/release.yml` 与 `tests/test_model_download_descriptor.py`）。
+- **模块资产落点与版本绑定边界**：整目录替换式升级会整体替换程序内容目录，因此模块发起的下载资产（如模型权重）**严禁下进程序内容根**，一律落在用户数据根 `data/<manifest.ID>/`（经 `core/paths.py` 的 `module_data_dir()` 校验，禁止越界），已安装资产按内容摘要分目录跨程序版本复用。**禁止设置全局 `latest` 指针**（多版本程序共用用户目录会导致资产与程序版本不匹配）；文件清单、尺寸与 SHA256 归插件代码，发布 tag、资产文件名、包哈希与展开尺寸由构建生成的下载描述随主包分发（同 tag 资产不可变检查见 `.github/workflows/release.yml` 与 `tests/test_model_download_descriptor.py`）。
 - 本步需要 MSVC（编译 native Launcher）。没有本机 MSVC 时改用云端 `package-test.yml` 验证同一脚本（Windows runner + `mlocati/setup-msvc`），产物只上 artifact、不发布
 
 ### 不发版模式（不动程序代码 → 不 tag）
@@ -201,7 +201,7 @@ powershell -File scripts\release\assemble.ps1 -Version <版本号> -RepoRoot <�
 - `maaracing_master/**`（Python 运行时代码）
 - `apps/**`（C# / XAML GUI）
 - `maaracing_master/plugins/*/resources/models/**`（模型权重）、`maaracing_master/**/resources/**`（识别资源与模板）
-- `config/**`、`requirements*.txt`、`scripts/release/requirements-runtime-lock.txt`
+- `requirements*.txt`、`scripts/release/requirements-runtime-lock.txt`
 
 **反之（纯文档 / CI / 元数据，不发版）**：`*.md`、`docs/**`、`.github/**`、`pyproject.toml`（仅元数据 / extra 调整，不影响 win 包 runtime 的 lock 依赖）。
 

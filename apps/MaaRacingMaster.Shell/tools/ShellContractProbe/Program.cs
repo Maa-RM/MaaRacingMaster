@@ -816,6 +816,60 @@ internal static class Program
         Check("无应答强杀 → 有界等待后确认退出",
               r3.ConfirmedExit && elapsed3 < 15_000,
               $"ConfirmedExit={r3.ConfirmedExit} {elapsed3}ms");
+
+        // ④ 单条坏记录只能哑掉自己：缺 ok / 缺 id / id 类型不符都不得带走整条读流
+        var badScript = Path.Combine(work, "bad_record_child.py");
+        File.WriteAllText(badScript,
+            "import json, sys\n" +
+            "for line in sys.stdin:\n" +
+            "    try:\n" +
+            "        req = json.loads(line)\n" +
+            "    except Exception:\n" +
+            "        continue\n" +
+            "    if req.get('type') != 'request':\n" +
+            "        continue\n" +
+            "    m = req.get('method')\n" +
+            "    i = req.get('id')\n" +
+            "    if m == 'bad_missing_ok':\n" +
+            "        out = {'type': 'response', 'id': i}\n" +
+            "    elif m == 'bad_missing_id':\n" +
+            "        out = {'type': 'response', 'ok': True}\n" +
+            "    elif m == 'bad_id_type':\n" +
+            "        out = {'type': 'response', 'id': 'oops', 'ok': True}\n" +
+            "    else:\n" +
+            "        out = {'type': 'response', 'id': i, 'ok': True, 'result': {'echo': m}}\n" +
+            "    sys.stdout.write(json.dumps(out) + '\\n')\n" +
+            "    sys.stdout.flush()\n");
+        var sc4 = new PythonSidecar(python, badScript);
+        var onlyThisFailed = false;
+        var disconnected = false;
+        try
+        {
+            await sc4.CallAsync("bad_missing_ok", null, TimeSpan.FromSeconds(3));
+        }
+        catch (RpcErrorException) { onlyThisFailed = true; }
+        catch (BackendDisconnectedException) { disconnected = true; }
+        catch (TimeoutException) { }
+        Check("坏记录容错 → 缺 ok 的应答只判本请求失败（非断连）",
+              onlyThisFailed && !disconnected,
+              $"rpcError={onlyThisFailed} disconnected={disconnected}");
+
+        // 缺 id / id 类型不符：对不上任何请求，应答被丢弃，本请求只能等到自己的超时
+        foreach (var badMethod in new[] { "bad_missing_id", "bad_id_type" })
+        {
+            try { await sc4.CallAsync(badMethod, null, TimeSpan.FromMilliseconds(400)); }
+            catch (Exception) { /* 超时/断连统一在下面两条断言里判 */ }
+        }
+
+        var aliveEcho = "";
+        try
+        {
+            var r4 = await sc4.CallAsync("ping", null, TimeSpan.FromSeconds(5));
+            aliveEcho = r4.GetProperty("result").GetProperty("echo").GetString() ?? "";
+        }
+        catch (Exception) { }
+        Check("坏记录容错 → 坏记录之后后续请求仍有应答", aliveEcho == "ping", $"echo={aliveEcho}");
+        Check("坏记录容错 → 后端进程未被判死", !sc4.HasExited && !disconnected, "读流被带走");
     }
 
     private static string? GetOption(string[] args, string name)

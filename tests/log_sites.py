@@ -36,8 +36,13 @@ CLASSES = ("phase", "state", "cross")
 PENDING = "pending_migration"
 ATTRIBUTIONS = ("cross", "wrapper", "migrated")
 
-# 日志中「组」由业务层两处开：controller 运行生命周期 + 插件 session/phase。
-ALLOWED_CORE_GROUP_CALLERS = {("core/controller.py", "_run_group")}
+# 日志中「组」只由业务层开：controller 运行生命周期 + 插件 session/phase。
+# `LogGroupHost._open_grp` 是插件侧开卡的**唯一实现点**（2026-12-14 起四个插件共用），
+# 它自己不决定开不开卡——调用它的插件才是业务层；core 自身仍然不开业务组。
+ALLOWED_CORE_GROUP_CALLERS = {
+    ("core/controller.py", "_run_group"),
+    ("core/logger.py", "LogGroupHost._open_grp"),
+}
 
 
 def rel_path(path: str | Path) -> str:
@@ -143,7 +148,9 @@ def _in_loop(node: ast.AST, parents: dict) -> bool:
 def _logger_bindings(tree: ast.AST) -> tuple[set[str], set[str]]:
     """返回 (logger 名集合, logger.log 别名集合)。
 
-    覆盖 `lg = logger`、`log = logger.log` 以及它们的传递赋值；不追踪跨模块重导出
+    覆盖 `lg = logger`、`log = logger.log` 以及它们的传递赋值；另有共用件形态
+    `lg = self._logger()`（`core/logger.py::LogGroupHost` 的日志出口解析器，插件测试会
+    替换本模块的 `logger` 别名，故不能直接引用 core 单例）。不追踪跨模块重导出
     （本仓没有这种形态，出现时扫描会因「不是 Name.log」而漏，测试的注入矩阵会报警）。
     """
     loggers = {"logger"}
@@ -165,6 +172,13 @@ def _logger_bindings(tree: ast.AST) -> tuple[set[str], set[str]]:
                         aliases.add(target.id)
                         changed = True
                 elif isinstance(value, ast.Name) and value.id in loggers:
+                    if target.id not in loggers:
+                        loggers.add(target.id)
+                        changed = True
+                elif isinstance(value, ast.Call) \
+                        and isinstance(value.func, ast.Attribute) \
+                        and value.func.attr == "_logger":
+                    # 共用件形态：`lg = self._logger()`——日志出口是本模块别名。
                     if target.id not in loggers:
                         loggers.add(target.id)
                         changed = True
@@ -416,9 +430,10 @@ SITES: list[LogSite] = [
 
     # ---- plugins/infinite_drive/module.py ----
     # 阶段日志经 _tlog 归当前业务组（开组点见模块内线性组链），不再逐条裸登记；
-    # 只留组外前提判定、录制旁路两类无归属站点与包装器回退。
-    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._tlog', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：测试桩/组外前提判定才走到这里，归属与内容由调用方决定。'),
-    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._open_grp', '<dynamic>', 'INFO', 'state', 'wrapper', 'logger 无 group()（测试桩）时的 legacy 单行回退：开组动作降级为普通日志，内容与归属由调用方决定。'),
+    # 只留组外前提判定、录制旁路两类无归属站点与任务级开组的包装器回退。
+    # （轮次组的 _tlog/_open_grp/_end_grp 已于 2026-12-14 收进 core/logger.py 的
+    #   LogGroupHost；infinite_drive 仍保留自己的 _open_grp 覆盖，见下。）
+    _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._open_grp', '<dynamic>', 'INFO', 'state', 'wrapper', 'logger 无 group()（测试桩）时的 legacy 单行回退：轮次开组动作降级为普通日志，内容与归属由调用方决定。'),
     _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule._open_task_grp', '[极速狂飙] 任务', 'INFO', 'state', 'wrapper', 'logger 无 group()（测试桩）时的 legacy 单行回退：任务级开组动作降级为普通日志，内容与归属由调用方决定。'),
     _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule.start', '[极速狂飙] 窗口连接失败，模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
     _s('plugins/infinite_drive/module.py', 'InfiniteDriveModule.start', '[极速狂飙] 游戏窗口不是 16:9（模板与 ROI 按 720p 设计），模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
@@ -435,24 +450,27 @@ SITES: list[LogSite] = [
 
     # ---- plugins/motorcade/module.py ----
     # 流程日志经 _tlog 归当前业务组（单 dwell 图，一组到底）；只留组外前提判定
-    # 两类无归属站点与包装器回退。
-    _s('plugins/motorcade/module.py', 'MotorcadeModule._tlog', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：测试桩/组外前提判定才走到这里，归属与内容由调用方决定。'),
-    _s('plugins/motorcade/module.py', 'MotorcadeModule._open_grp', '<dynamic>', 'INFO', 'state', 'wrapper', 'logger 无 group()（测试桩）时的 legacy 单行回退：开组动作降级为普通日志，内容与归属由调用方决定。'),
+    # 两类无归属站点（包装器回退已收进 core/logger.py 的 LogGroupHost）。
     _s('plugins/motorcade/module.py', 'MotorcadeModule.start', '[车队经营] 窗口连接失败，模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
     _s('plugins/motorcade/module.py', 'MotorcadeModule.start', '[车队经营] 游戏窗口不是 16:9（模板与 ROI 按 720p 设计），模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
 
     # ---- plugins/manager_daily/module.py ----
-    # 正文全部走 _tlog 归业务卡；这里只剩开组前的启动前提判定与包装器回退。
-    _s('plugins/manager_daily/module.py', 'ManagerDailyModule._tlog', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：测试桩/组外前提判定才走到这里，归属与内容由调用方决定。'),
-    _s('plugins/manager_daily/module.py', 'ManagerDailyModule._open_grp', '<dynamic>', 'INFO', 'state', 'wrapper', 'logger 无 group()（测试桩）时的 legacy 单行回退：开组动作降级为普通日志，内容与归属由调用方决定。'),
+    # 正文全部走 _tlog 归业务卡；这里只剩开组前的启动前提判定（包装器回退已收进
+    # core/logger.py 的 LogGroupHost）。
     _s('plugins/manager_daily/module.py', 'ManagerDailyModule.start', '[车队经理日常] 窗口连接失败，模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
     _s('plugins/manager_daily/module.py', 'ManagerDailyModule.start', '[车队经理日常] 游戏窗口不是 16:9（模板与 ROI 按 720p 设计），模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
 
     # ---- plugins/daily_claim/module.py ----
-    _s('plugins/daily_claim/module.py', 'DailyClaimModule._tlog', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」包装器的无组回退：测试桩/组外前提判定才走到这里，归属与内容由调用方决定。'),
-    _s('plugins/daily_claim/module.py', 'DailyClaimModule._open_grp', '<dynamic>', 'INFO', 'state', 'wrapper', 'logger 无 group()（测试桩）时的 legacy 单行回退：开组动作降级为普通日志，内容与归属由调用方决定。'),
+    # 开局即开卡、正文全走 _tlog；包装器回退已收进 core/logger.py 的 LogGroupHost。
     _s('plugins/daily_claim/module.py', 'DailyClaimModule.start', '[每日奖励领取] 窗口连接失败，模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
     _s('plugins/daily_claim/module.py', 'DailyClaimModule.start', '[每日奖励领取] 游戏窗口不是 16:9（模板与 ROI 按 720p 设计），模块终止', 'ERROR', 'cross', 'cross', '启动前提判定先于模块业务组开启：无归属可挂；失败即终止，必须留在面板上。'),
+
+    # ---- core/logger.py（插件业务卡共用件 LogGroupHost） ----
+    # 四个插件（daily_claim / manager_daily / motorcade / infinite_drive）的「开卡 / 写卡 /
+    # 收卡 / 组号同步」薄方法 2026-12-14 收进一处：原先 8 条逐字相同的站点（每个插件
+    # _tlog + _open_grp 各一条）在这里各并成一条。归属与内容仍由调用方决定。
+    _s('core/logger.py', 'LogGroupHost._tlog', '<dynamic>', '<dynamic>', 'state', 'wrapper', '「有组走组」共用件的无组回退（四个插件共用）：测试桩/组外前提判定才走到这里，归属与内容由调用方决定。'),
+    _s('core/logger.py', 'LogGroupHost._open_grp', '<dynamic>', 'INFO', 'state', 'wrapper', '日志别名无 group()（测试桩）时的 legacy 单行回退：开卡动作降级为普通日志，内容与归属由调用方决定。'),
 
     # ---- 成就机制（core/achievement.py · core/registry.py · core/sidecar.py） ----
     # 成就整体是旁路功能：不挂业务组、失败只降级（契约 I1），工作线程是 sidecar 启动期

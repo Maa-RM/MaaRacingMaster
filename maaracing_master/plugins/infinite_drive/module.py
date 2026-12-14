@@ -64,7 +64,7 @@ from maaracing_master.core.builtin_steps import (
     STARTUP_PIPELINE,
 )
 from maaracing_master.core.hall_return import return_to_hall
-from maaracing_master.core.logger import logger
+from maaracing_master.core.logger import LogGroupHost, logger
 from maaracing_master.core.nav_graph import PROBE_BUDGET_S, NavGraph, ProbeOutcome
 from maaracing_master.core.ocr import RapidOcrEngine
 from maaracing_master.core.paths import debug_dir
@@ -373,7 +373,7 @@ def _settlement_readable(score_text: str, progress_text: str) -> bool:
             and parsed is not None and parsed[2] is not None)
 
 
-class InfiniteDriveModule(ActivityModule):
+class InfiniteDriveModule(LogGroupHost, ActivityModule):
     """极速狂飙 v2 活动模块。"""
 
     ID = _PLUGIN_ID
@@ -530,19 +530,6 @@ class InfiniteDriveModule(ActivityModule):
     # 选卡与驾驶不再单独开组，只写本轮阶段进度；首轮前的启动故障保持无组，
     # 落入「其他日志」。轮次句柄与任务级句柄分开持有，轮次开合不得收掉任务级组。
 
-    def _tlog(self, msg: str, level: str = "INFO", *, layer: str = "detail") -> None:
-        """阶段日志：轮次组开期间归当前 L2 组，无组时落普通日志（测试桩/前提判定）。
-
-        `layer=report` 标记轮次成果（结算、轮尾终态句、刷满提示），`detail`
-        标记过程和诊断（点击、跳转、等待、页面确认等无成果动作）。
-        """
-        fields: dict[str, str] = {"layer": layer}
-        g = self._log_grp
-        if g is not None:
-            g.log(msg, level, fields=fields)
-        else:
-            logger.log(msg, level)
-
     def _open_task_grp(self) -> None:
         """开任务级 L1 组；句柄独立持有，轮次开合与收组都不碰它。"""
         if getattr(logger, "group", None) is None:
@@ -565,15 +552,6 @@ class InfiniteDriveModule(ActivityModule):
             if parent is not None:
                 fields["parent_group_id"] = parent
         self._log_grp = logger.group(title, kind=kind, fields=fields)
-        self._sync_log_group()
-
-    def _end_grp(self, outcome: str | None = None) -> None:
-        """收尾当前轮次组；outcome 缺省按组内 ERROR/WARNING 自动推导终态。幂等。"""
-        g = self._log_grp
-        if g is None:
-            return
-        self._log_grp = None
-        g.end(outcome)
         self._sync_log_group()
 
     def _end_task_grp(self, outcome: str) -> None:
@@ -600,13 +578,6 @@ class InfiniteDriveModule(ActivityModule):
         if self._task_warned:
             return "warning"
         return "success"
-
-    def _sync_log_group(self) -> None:
-        """把当前轮次组号交给导航图：图动作的日志在派发点取快照，不读隐式当前组。"""
-        graph = self._graph
-        sync = getattr(graph, "set_log_group", None)
-        if sync is not None:
-            sync(getattr(self._log_grp, "id", None))
 
     # ---------- 模块配置（GUI 读写；运行实况走 _state） ----------
 

@@ -53,6 +53,19 @@
 - 主面板与刷新按钮：`ui/panel/manager/arena/panel_manager_arena_pop_pick_opponent.lua`（`updateRefreshButton` / `onRefreshClicked`，付费前有确认框 `T_Manager_Arena_Refresh_Pay_Diamond`）。
 - 「暂避锋芒」文案属本地化数据，未在 Lua 源码里以明文出现；其界面事实以真机帧为准（见下表）。
 
+## 已知盲点：逐层返回键是盲坐标（**已决定接受**）
+
+- **现状**：`manager_daily.json` 的 `manager_daily.返回` 用 `MaaRM_Input` 点 `[0.03, 0.04]`，
+  `recognition` 是 `DirectHit`——不看画面、直接点左上返回键，靠「竞技场主页 / 比赛主选择都能
+  用同一个返回键退出」这条界面事实逐层退到经理大厅（直到「车手模式」出现为止）。
+- **为什么不收敛到 `startup.spec.back`**：本模块只挂自己的 `PIPELINE_DIR`，没挂启动链
+  （`graph.add_plugin(STARTUP_PIPELINE, STARTUP_IMAGE_DIR)`），拿不到那条「只判不点」的返回键
+  识别规格；要收敛就得先挂启动链，等于把启动链全部节点与图片并进本模块的图，扩大加载面与
+  探针耗时。2026-12-14 决定**维持现状**。
+- **这是一个已记录的风险，不是遗漏**：盲坐标的真机依据是 2026-11 起的左上返回键位置稳定；
+  改坐标或改用识别都要重新评估并重录真机。真要根治，路径同样是「挂启动链 + 改用
+  `startup.spec.back`」，届时需重跑本模块全量导航用例。
+
 ## 复核记录
 
 | 日期 | 依据 | 结论 |

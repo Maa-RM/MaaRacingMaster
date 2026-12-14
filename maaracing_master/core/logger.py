@@ -745,3 +745,75 @@ class GroupHandle:
 
 # 全局日志单例（日志根 = 用户数据目录 / logs，开发版与发行版一致；默认不写盘）
 logger = Logger(logs_dir())
+
+
+# ---------------------------------------------------------------------------
+# 插件侧的日志组归属：业务卡开 / 写 / 收 + 导航图组号同步
+# ---------------------------------------------------------------------------
+class LogGroupHost:
+    """插件模块的日志组归属薄方法（四个插件共用的那一套）。
+
+    daily_claim / manager_daily / motorcade / infinite_drive 此前各抄一份，函数体逐字
+    相同；差异只在 docstring 与「卡头 fields」的细节，收在这里一份。子类只需继承，
+    `_open_grp` 的 kind 缺省 `session`（infinite_drive 另有轮次组，自己覆盖，见其
+    `_open_grp(title, kind, *, round_no)`）。
+
+    **别把 `logger` 换成 core 的日志单例**：插件把 `logger` 以模块级别名 import 进来，
+    测试用 `monkeypatch.setattr(<插件模块>, "logger", 桩)` 换掉这个别名来收日志。
+    共用件若直接引用 core 的 `logger`，桩就收不到，大量「正文是否都归卡」的断言会
+    静默失效而测试照样绿——所以取日志出口一律走 `self._logger()`，由它读**本模块**
+    的别名。
+    """
+
+    # 子类必须提供：卡头 fields.module_name 取它（即 ActivityModule 的 NAME）。
+    NAME: str
+
+    # 当前业务组句柄；子类的 __init__ 会显式置 None，这里给声明与兜底。
+    _log_grp: GroupHandle | None = None
+    _graph = None
+
+    def _logger(self):
+        """取**本模块**的 logger 别名（测试桩替换的是它），拿不到才回落 core 单例。"""
+        module = sys.modules.get(type(self).__module__)
+        alias = getattr(module, "logger", None) if module is not None else None
+        return alias if alias is not None else logger
+
+    def _tlog(self, msg: str, level: str = "INFO", *, layer: str = "detail") -> None:
+        """阶段日志：开组期间归当前组，无组时落普通日志（测试桩/前提判定）。
+
+        `layer=report` 标记收口结果与阶段进度，`detail` 标记过程与中途诊断；
+        默认 detail 防漏标：只有收口句显式提 report。
+        """
+        fields: dict[str, str] = {"layer": layer}
+        lg = self._logger()
+        grp = self._log_grp
+        if grp is not None:
+            grp.log(msg, level, fields=fields)
+        else:
+            lg.log(msg, level)
+
+    def _open_grp(self, title: str, kind: str = "session") -> None:
+        """开业务卡（L1）；上一组先收尾，卡头取 fields.module_name。"""
+        lg = self._logger()
+        if getattr(lg, "group", None) is None:
+            lg.log(title)   # 测试桩无 group()：保留 legacy 单行行为
+            return
+        self._end_grp()
+        self._log_grp = lg.group(title, kind=kind, fields={"module_name": self.NAME})
+        self._sync_log_group()
+
+    def _end_grp(self, outcome: str | None = None) -> None:
+        """收尾业务卡；outcome 由调用方按实况提交，缺省按组内 ERROR/WARNING 自动推导。幂等。"""
+        grp = self._log_grp
+        if grp is None:
+            return
+        self._log_grp = None
+        grp.end(outcome)
+        self._sync_log_group()
+
+    def _sync_log_group(self) -> None:
+        """把当前组号交给导航图：图动作的日志在派发点取快照，不读隐式当前组。"""
+        graph = self._graph
+        sync = getattr(graph, "set_log_group", None)
+        if sync is not None:
+            sync(getattr(self._log_grp, "id", None))
