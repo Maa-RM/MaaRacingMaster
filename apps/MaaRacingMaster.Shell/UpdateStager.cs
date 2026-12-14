@@ -22,6 +22,10 @@ public sealed record StagedUpdate(UpdateRelease Release, string StageRoot, strin
 /// 下载并核对资产摘要 → 解包成完整树 → 逐文件对拍目标树。任何一步不满足
 /// 都退回完整包；完整包仍不满足则失败，绝不把半成品交给安装交接。
 ///
+/// 摘要核对是**两道**：先比清单里的 sha256（自研清单，与包同源），再比 GitHub 对同一资产
+/// 记录的 digest（跨系统锚点，见 <see cref="UpdateAnchor"/>）。后者拿不到就拒绝，不退化成
+/// 只信清单——清单与包放在同一台服务器上，一起被换时它自身是自洽的。
+///
 /// 程序目录只应放发行文件（玩家数据在 %APPDATA%）：目录里多出来的内容不阻断更新、
 /// 也不带入新版本，只在说明里列出；旧目录在替换成功前一直保留，需要时仍可取回。
 /// 本类不碰运行中的安装树：所有写入都落在暂存目录。
@@ -30,11 +34,17 @@ public sealed class UpdateStager
 {
     private readonly IUpdateTransport _transport;
     private readonly string _cacheDir;
+    private readonly UpdateAnchorClient? _anchor;
 
-    public UpdateStager(IUpdateTransport transport, string cacheDir)
+    /// <summary>
+    /// <paramref name="anchor"/> 缺省为 null：只允许「来源本来就不是 GitHub」的调用方省掉它
+    /// （契约探针与离线演练用本地目录）；来源是 GitHub 时必须给，否则暂存直接拒绝。
+    /// </summary>
+    public UpdateStager(IUpdateTransport transport, string cacheDir, UpdateAnchorClient? anchor = null)
     {
         _transport = transport;
         _cacheDir = cacheDir;
+        _anchor = anchor;
     }
 
     public async Task<StagedUpdate> StageAsync(UpdateRelease release, Uri assetsBase,
@@ -52,6 +62,7 @@ public sealed class UpdateStager
             item => SameVersion(item.FromVersion, currentVersion));
 
         var notes = new List<string>();
+        NoteAnchorAvailability(notes, assetsBase);
         // 本版基线 = 目标文件 + 本次发行移除的文件；其余才是「发行包之外」的内容。
         var baselinePaths = new HashSet<string>(target.Keys, StringComparer.OrdinalIgnoreCase);
         foreach (var removed in delta?.RemovedPaths ?? Array.Empty<string>())
@@ -103,11 +114,33 @@ public sealed class UpdateStager
             notes.Add("没有匹配本机版本的直接增量，使用完整包");
         }
 
-        await StageFullAsync(release, assetsBase, stageRoot, progress, cancellationToken)
+        await StageFullAsync(release, assetsBase, stageRoot, notes, progress, cancellationToken)
             .ConfigureAwait(false);
         VerifyStage(release, stageRoot);
         return new StagedUpdate(release, stageRoot, StagedUpdate.ModeFull,
             release.Full.Size, notes);
+    }
+
+    /// <summary>
+    /// 说明这次更新有几道摘要核对：GitHub 来源必须有锚点客户端（缺了直接拒绝，不靠清单
+    /// 自证）；别的来源（CNB / 自建源 / 本地目录）没有 GitHub 侧的对应物，把这件事写进
+    /// 更新说明——让「少一道校验」是可见的，而不是悄悄降级。
+    /// </summary>
+    private void NoteAnchorAvailability(List<string> notes, Uri assetsBase)
+    {
+        if (UpdateAnchor.TryLocate(assetsBase) is not null)
+        {
+            if (_anchor is null)
+            {
+                throw new UpdateProtocolException(
+                    "更新源是 GitHub 但没有摘要锚点：拒绝自动更新（不能用自研清单自证）");
+            }
+            return;
+        }
+        const string marker = "没有 GitHub 侧摘要可核对";
+        if (notes.Any(note => note.Contains(marker, StringComparison.Ordinal))) return;
+        notes.Add($"更新源 {assetsBase.Host} 不是 GitHub，{marker}"
+                  + "（仍按清单摘要校验；镜像/自建源要补这一道，需手工核对校验和）");
     }
 
     private static bool SameVersion(string left, string right)
@@ -118,12 +151,13 @@ public sealed class UpdateStager
     }
 
     private async Task StageFullAsync(UpdateRelease release, Uri assetsBase, string stageRoot,
-                                      IProgress<int>? progress, CancellationToken ct)
+                                      List<string> notes, IProgress<int>? progress, CancellationToken ct)
     {
         ResetStage(stageRoot);
         var zipPath = await DownloadVerifiedAsync(
             UpdateSourceCatalog.AssetUri(assetsBase, release.Tag, release.Full.File),
-            release.Full.File, release.Full.Size, release.Full.Sha256, progress, ct)
+            assetsBase, release.Tag, release.Full.File, release.Full.Size, release.Full.Sha256,
+            progress, ct)
             .ConfigureAwait(false);
         ExtractZip(zipPath, stageRoot, release.Full, ct);
         progress?.Report(100);
@@ -136,7 +170,8 @@ public sealed class UpdateStager
         ResetStage(stageRoot);
         var zipPath = await DownloadVerifiedAsync(
             UpdateSourceCatalog.AssetUri(assetsBase, release.Tag, delta.File),
-            delta.File, delta.Size, delta.Sha256, progress, ct).ConfigureAwait(false);
+            assetsBase, release.Tag, delta.File, delta.Size, delta.Sha256, progress, ct)
+            .ConfigureAwait(false);
 
         using var archive = ZipFile.OpenRead(zipPath);
         var payload = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -188,7 +223,8 @@ public sealed class UpdateStager
         progress?.Report(100);
     }
 
-    private async Task<string> DownloadVerifiedAsync(Uri relativeOrAbsolute, string fileName,
+    private async Task<string> DownloadVerifiedAsync(Uri relativeOrAbsolute, Uri assetsBase,
+                                                     string tag, string fileName,
                                                      long expectedSize, string expectedSha256,
                                                      IProgress<int>? progress, CancellationToken ct)
     {
@@ -209,11 +245,18 @@ public sealed class UpdateStager
         if (info.Length != expectedSize)
             throw new UpdateProtocolException(
                 $"资产大小不符（期望 {expectedSize}，实际 {info.Length}）: {fileName}");
-        if (!string.Equals(UpdateTree.HashFile(destination), expectedSha256,
-                StringComparison.OrdinalIgnoreCase))
-        {
+        // 第一道：自研清单里的摘要（与包同源，只证明「包没在这里被改坏」）。
+        var actualSha256 = UpdateTree.HashFile(destination);
+        if (!string.Equals(actualSha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
             throw new UpdateProtocolException($"资产摘要不符: {fileName}");
+
+        // 第二道：GitHub 对同一资产记录的摘要（跨系统锚点）。拿不到就抛，拒绝应用。
+        if (_anchor is not null)
+        {
+            await _anchor.VerifyAsync(assetsBase, tag, fileName, actualSha256, ct)
+                .ConfigureAwait(false);
         }
+
         var finalPath = Path.Combine(_cacheDir, fileName);
         if (File.Exists(finalPath)) File.Delete(finalPath);
         File.Move(destination, finalPath);

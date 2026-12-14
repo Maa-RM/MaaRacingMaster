@@ -370,7 +370,8 @@ public sealed class UpdateCoordinator
         var contentRoot = Path.Combine(installRoot, "program");
         var stageRoot = UpdateLauncher.StagingPath(installRoot);
         var cacheDir = Path.Combine(UpdateLauncher.UpdateDir(installRoot), "cache");
-        var stager = new UpdateStager(TransportForAssets(endpoint.Assets), cacheDir);
+        var stager = new UpdateStager(TransportForAssets(endpoint.Assets), cacheDir,
+            new UpdateAnchorClient(TransportForEndpoint(endpoint)));
         var progress = new SyncProgress(value =>
         {
             lock (_gate)
@@ -419,7 +420,8 @@ public sealed class UpdateCoordinator
                 {
                     continue;
                 }
-                var mirrorStager = new UpdateStager(TransportForAssets(candidate.Assets), cacheDir);
+                var mirrorStager = new UpdateStager(TransportForAssets(candidate.Assets), cacheDir,
+                    new UpdateAnchorClient(TransportForEndpoint(candidate)));
                 return await mirrorStager
                     .StageAsync(mirror, candidate.Assets, _currentVersion, contentRoot, stageRoot,
                                 progress, ct)

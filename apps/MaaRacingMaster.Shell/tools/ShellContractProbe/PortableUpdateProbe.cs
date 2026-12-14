@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -137,6 +138,9 @@ internal static class PortableUpdateProbe
             Program.Check("无匹配基线 → 直接使用完整包", fullOnly.Mode == StagedUpdate.ModeFull
                 && UpdateTree.Verify(stageC, release.Full).Count == 0,
                 $"mode={fullOnly.Mode}");
+
+            await CheckGithubAnchorAsync(work, release, fullZip, tag, cleanOldRoot)
+                .ConfigureAwait(false);
 
             // 正式发行 ZIP 的真实形状：根目录放稳定启动器，程序文件在 program\ 下。
             // 清单以 program\ 为根，暂存只取子树——启动器本身不参与替换。
@@ -431,6 +435,157 @@ internal static class PortableUpdateProbe
     {
         var index = Array.IndexOf(args, name);
         return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
+    }
+
+    /// <summary>
+    /// GitHub 摘要锚点的合同：拿 GitHub 对同一资产记录的 digest 与本机字节比对。
+    /// 全程用桩传输（不出网）：API 响应用固定 JSON，资产从探针自己造的真 ZIP 拷过去。
+    /// 边界都按「拒绝自动更新」验，不许静默退化成正信自研清单。
+    /// </summary>
+    private static async Task CheckGithubAnchorAsync(string work, UpdateRelease release,
+                                                     string fullZip, string tag, string contentRoot)
+    {
+        var githubBase = new Uri("https://github.com/Maa-RM/MaaRacingMaster/releases/download");
+        var assetName = release.Full.File;
+        var realDigest = UpdateTree.HashFile(fullZip);
+        var cache = Path.Combine(work, "anchor-cache");
+
+        static string ApiJson(string tagName, string assetName, string? digest)
+        {
+            var asset = digest is null
+                ? (object)new { name = assetName, size = 1 }
+                : new { name = assetName, size = 1, digest };
+            return JsonSerializer.Serialize(new { tag_name = tagName, assets = new[] { asset } });
+        }
+
+        async Task<(bool Threw, string Message, StagedUpdate? Staged)> Stage(
+            Uri assetsBase, IUpdateTransport transport, string stageName)
+        {
+            var stager = new UpdateStager(transport, cache, new UpdateAnchorClient(transport));
+            try
+            {
+                var staged = await stager
+                    .StageAsync(release, assetsBase, "1.0.0", contentRoot,
+                                Path.Combine(work, stageName), null, CancellationToken.None)
+                    .ConfigureAwait(false);
+                return (false, "", staged);
+            }
+            catch (Exception ex)
+            {
+                return (true, ex.Message, null);
+            }
+        }
+
+        StubTransport For(Func<Uri, string> strings) => new(strings, _ => fullZip);
+
+        // 1. 命中：GitHub 记录的摘要与下载字节一致 → 放行，且真的按 tag 问了 API。
+        var hitTransport = For(_ => ApiJson(tag, assetName, "sha256:" + realDigest));
+        var hit = await Stage(githubBase, hitTransport, "anchor-a").ConfigureAwait(false);
+        var askedApi = hitTransport.Requests.Any(u => u.Host == "api.github.com"
+            && u.AbsolutePath.EndsWith("/releases/tags/" + tag, StringComparison.Ordinal));
+        Program.Check("GitHub 摘要一致 → 允许应用（并按 tag 取该版本的发布）",
+            !hit.Threw && hit.Staged is not null && askedApi,
+            hit.Threw ? hit.Message : $"askedApi={askedApi}");
+
+        // 2. 摘要不符：GitHub 侧说另一个值 → 拒绝应用。
+        var mismatch = await Stage(githubBase,
+                For(_ => ApiJson(tag, assetName, "sha256:" + new string('0', 64))), "anchor-b")
+            .ConfigureAwait(false);
+        Program.Check("字节与 GitHub 摘要不符 → 拒绝应用",
+            mismatch.Threw && mismatch.Message.Contains("拒绝应用", StringComparison.Ordinal)
+            && mismatch.Message.Contains("GitHub", StringComparison.Ordinal), mismatch.Message);
+
+        // 3. 资产没有 digest：老发布/非 GitHub 上传 → 拒绝，并提示可手动确认。
+        var noDigest = await Stage(githubBase, For(_ => ApiJson(tag, assetName, null)), "anchor-c")
+            .ConfigureAwait(false);
+        Program.Check("资产没有 digest → 拒绝并提示手动核对",
+            noDigest.Threw && noDigest.Message.Contains("没有 digest", StringComparison.Ordinal)
+            && noDigest.Message.Contains("手动", StringComparison.Ordinal), noDigest.Message);
+
+        // 4. 版本与资产对不上：API 回的 tag 不是本次要装的版本 → 拒绝（不拿别的版本的摘要比）。
+        var wrongTag = await Stage(githubBase,
+                For(_ => ApiJson("v9.9.9", assetName, "sha256:" + realDigest)), "anchor-d")
+            .ConfigureAwait(false);
+        Program.Check("GitHub 发布 tag 与清单不符 → 拒绝",
+            wrongTag.Threw && wrongTag.Message.Contains("不一致", StringComparison.Ordinal),
+            wrongTag.Message);
+
+        // 5. API 不可达：拒绝，不退化成只信清单。
+        var unreachable = await Stage(githubBase,
+                For(_ => throw new HttpRequestException("connection refused")), "anchor-e")
+            .ConfigureAwait(false);
+        Program.Check("GitHub API 不可达 → 拒绝并提示手动下载",
+            unreachable.Threw
+            && unreachable.Message.Contains("读不到", StringComparison.Ordinal)
+            && unreachable.Message.Contains("手动下载", StringComparison.Ordinal),
+            unreachable.Message);
+
+        // 6. 资产名对不上（清单指向的资产在 GitHub 上不存在）→ 拒绝。
+        var wrongAsset = await Stage(githubBase,
+                For(_ => ApiJson(tag, "别的资产.zip", "sha256:" + realDigest)), "anchor-f")
+            .ConfigureAwait(false);
+        Program.Check("GitHub 上找不到清单指定的资产 → 拒绝",
+            wrongAsset.Threw && wrongAsset.Message.Contains("没有资产", StringComparison.Ordinal),
+            wrongAsset.Message);
+
+        // 7. 非 GitHub 来源（本地目录/镜像）：没有锚点可比，但必须**可见**地写进更新说明。
+        var localBase = new Uri(Path.Combine(work, "feed", "assets"));
+        var unanchored = await Stage(localBase, new FileUpdateTransport(), "anchor-g")
+            .ConfigureAwait(false);
+        Program.Check("非 GitHub 来源：照常校验清单，但把「没有锚点」写进说明",
+            !unanchored.Threw && unanchored.Staged is not null
+            && unanchored.Staged.Notes.Any(n => n.Contains("没有 GitHub 侧摘要可核对",
+                StringComparison.Ordinal)),
+            unanchored.Threw
+                ? unanchored.Message
+                : string.Join("；", unanchored.Staged?.Notes ?? Array.Empty<string>()));
+
+        // 8. GitHub 形状的来源但没接锚点客户端：直接拒绝（不给自己留不留痕的后门）。
+        try
+        {
+            var bare = new UpdateStager(For(_ => ApiJson(tag, assetName, "sha256:" + realDigest)),
+                cache);
+            await bare.StageAsync(release, githubBase, "1.0.0", contentRoot,
+                    Path.Combine(work, "anchor-h"), null, CancellationToken.None)
+                .ConfigureAwait(false);
+            Program.Check("GitHub 来源缺锚点客户端 → 拒绝", false, "没有拒绝");
+        }
+        catch (UpdateProtocolException ex)
+        {
+            Program.Check("GitHub 来源缺锚点客户端 → 拒绝",
+                ex.Message.Contains("没有摘要锚点", StringComparison.Ordinal), ex.Message);
+        }
+    }
+
+    /// <summary>探针用的更新传输桩：文本按闭包给，下载一律拷同一份真 ZIP。</summary>
+    private sealed class StubTransport : IUpdateTransport
+    {
+        private readonly Func<Uri, string> _strings;
+        private readonly Func<Uri, string> _file;
+
+        public StubTransport(Func<Uri, string> strings, Func<Uri, string> file)
+        {
+            _strings = strings;
+            _file = file;
+        }
+
+        public List<Uri> Requests { get; } = new();
+
+        public Task<string> GetStringAsync(Uri uri, CancellationToken cancellationToken)
+        {
+            Requests.Add(uri);
+            return Task.FromResult(_strings(uri));
+        }
+
+        public Task DownloadAsync(Uri uri, string destination, IProgress<long>? bytes,
+                                  CancellationToken cancellationToken)
+        {
+            Requests.Add(uri);
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(_file(uri), destination, overwrite: true);
+            bytes?.Report(new FileInfo(destination).Length);
+            return Task.CompletedTask;
+        }
     }
 
     private static async Task CheckChannelMarkers(string work)

@@ -163,6 +163,17 @@
 
 Release 正文由 `extract_changelog.py` 从 tag 那份 update_log 抽取，所以日志与标记必须在同一条 release PR 里、一起落在 tag 之前。
 
+#### 更新包的完整性锚点（GitHub 资产摘要）
+
+便携更新在下载完资产后做**两道**摘要核对，第二道是跨系统的：
+
+1. 自研清单里的 `sha256` / `tree_sha256`（`MaaRacingMaster-<ver>-update.json`）——只证明「包没在这里被改坏」，因为清单和包在同一台服务器上，一起被换时它自身仍然自洽；
+2. **GitHub 侧对同一资产记录的 `digest`**（`GET /repos/{owner}/{repo}/releases/tags/{tag}` 的 `assets[].digest`，形如 `sha256:<64 位十六进制>`）与本机算出的摘要比对。GitHub 在上传时计算这份摘要、对外提供且不可变（[REST 文档](https://docs.github.com/en/rest/releases/assets)、[2025-06 上线公告](https://github.blog/changelog/2025-06-03-releases-now-expose-digests-for-release-assets/)）。
+
+拿不到就不更新：API 不可达、私有仓鉴权失败（客户端无令牌）、资产没有 `digest`（2025-06 之前发布或非 GitHub 上传）、算法不是 sha256、tag 与清单不符、GitHub 上找不到该资产——一律拒绝自动更新并在界面提示可到发布页手动下载核对，**不**退化成只信自研清单。非 GitHub 来源（CNB / 自建镜像 / 本地目录）没有 GitHub 侧对应物，这种情况会在更新说明里明写「没有 GitHub 侧摘要可核对」。
+
+**它挡什么、挡不住什么**：能挡传输被改、镜像或自建源上的包被替换、清单与包一起被换；**挡不住** GitHub 账号被盗后同时替换资产与 digest（那种情况下两边仍一致）。它不等价于签名——发布侧私钥签名 + 客户端内置公钥的方案见审查台账，暂不做。账号匿名调用 GitHub API 限额 60 次/小时/IP，一次更新检查只花 1 次。
+
 **commit 与合并**：squash subject 用 `release: vX.Y.Z[-dev.N] 一句话主题`——**与普通主题 PR 不同，不带 `(#N)`**。功能主题 PR 用 `<type>(<scope>): <主题> (#<N>)`，且**不夹带版本日志与版本标记**。`release/**` 在 test.yml 的 push 分支表里，推上去自带一轮全量 CI——PR 流水线与分支流水线各跑一次，**同一提交两边结论可以不同**（计时类断言吃不住负载差），红的先本地复现再定性。
 
 **合入后**：确认工作区干净（`git status --porcelain` 无输出）、CI 绿，再进入 ⑤。
