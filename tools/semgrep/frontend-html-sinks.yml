@@ -1,0 +1,44 @@
+# 前端 HTML sink 规则（Semgrep CE，独立 CLI，不进 npm）。
+#
+# 靶子：环境中心那类「后端字段直拼 innerHTML」的注入面（P0-1）。四个 sink 一次覆盖：
+# innerHTML / outerHTML / insertAdjacentHTML / document.write。判据是「拼进去的东西
+# 不是单个字面量」——拼接、模板串、变量、函数结果都算，因为 sink 本身不区分来源。
+#
+# 为什么不做「已过 escHtml 就放过」的细判：`'<p>' + escHtml(x) + '</p>'` 是本仓的
+# 正规写法，任何按表达式形状区分黑白都会同时放过或误伤。真实用法是两道闸：
+#   1) 存量：`tools/check_frontend_html_sinks.py --baseline <git-ref>` 只报基线之后
+#      新增的命中（语义同 pyright 棘轮），历史 sink 不挡路；
+#   2) 新增：确属安全（纯字面量、已 escHtml、只写 textContent）的行，
+#      在行尾标 `// nosemgrep: maarm-frontend-html-sink-dynamic` 并写理由。
+rules:
+  - id: maarm-frontend-html-sink-dynamic
+    languages:
+      - javascript
+    severity: ERROR
+    message: >-
+      动态内容进入 HTML sink。后端字段是外部输入：能改成 textContent 的优先改；
+      确需 HTML 的必须先过 escHtml（唯一实现在 js/rpc.js）。人工复核为白的行，
+      请标 // nosemgrep: maarm-frontend-html-sink-dynamic 并写理由。
+    metadata:
+      category: security
+      confidence: MEDIUM
+      references:
+        - "js/rpc.js：escHtml 的唯一实现"
+    patterns:
+      - pattern-either:
+          - pattern: $EL.innerHTML = $VAL + ...
+          - pattern: $EL.innerHTML = `...${...}...`
+          - pattern: $EL.innerHTML = $V
+          - pattern: $EL.outerHTML = $VAL + ...
+          - pattern: $EL.outerHTML = `...${...}...`
+          - pattern: $EL.outerHTML = $V
+          - pattern: $EL.insertAdjacentHTML($POS, $VAL + ...)
+          - pattern: $EL.insertAdjacentHTML($POS, `...${...}...`)
+          - pattern: $EL.insertAdjacentHTML($POS, $V)
+          - pattern: document.write($VAL + ...)
+          - pattern: document.write(`...${...}...`)
+      # 单个字面量、或纯模板字面量（无插值）不算动态：那是静态模板，没有来源可注入
+      - pattern-not: $EL.innerHTML = "..."
+      - pattern-not: $EL.outerHTML = "..."
+      - pattern-not: $EL.insertAdjacentHTML($POS, "...")
+      - pattern-not: document.write("...")

@@ -100,19 +100,62 @@ jobs:
         # 约定，一次性重排会淹没 review 信号；要引入时单独决策。
         run: ruff check .
 
-      - name: 类型检查（pyright basic，主包）
+      - name: 类型检查（pyright basic，主包 + tools + scripts，计数棘轮只拦新增）
         # pyrightconfig.json 为唯一配置源（含 pythonPlatform=Windows：本项目的
         # ctypes.windll / WINFUNCTYPE 是 Windows-only，不声明会在 Linux runner 上
         # 凭空报 51 个 reportAttributeAccessIssue）。依赖只装轻量集，maa /
         # windows-capture 等 Windows-only 包缺失时按 reportMissingImports=warning
         # 降级，不阻塞。treasure 域冻结豁免声明在 module.py/detector.py 文件头。
-        run: pyright maaracing_master
+        #
+        # tools/ 与 scripts/ 曾长期不在这条检查面内（一次纳入会同时曝光历史写法与
+        # 真实缺陷，没法评审）。现按目录纳入、把此刻的错误数钉成基线，此后只拦新增；
+        # 基线收紧用 `python tools/pyright_ratchet.py --update`，明细在失败时打印。
+        run: python tools/pyright_ratchet.py
+
+      - name: 前端 HTML sink 检查（Semgrep CE：拼接/插值写进 DOM 即红）
+        # 规则在 tools/semgrep/frontend-html-sinks.yml（不引第三方 JS 生态）。
+        # 没装 Semgrep 时本步**必须红**：静默放行等于这条闸不存在。
+        # 若正好有基线提交（PR base / 推送前的提交），只报它之后的**新增**命中；
+        # 存量 52 处已人工复核为「静态骨架 / 已过 escHtml / 白名单查表」，
+        # 逐处标 nosemgrep 是另一件事（记在台账待办），不在此处一次性改。
+        # 前置：runner 必须装 Semgrep CE；装点（requirements-ci.txt 还是
+        # pyproject dev-lint）属待定取舍，未定前本步在远端首跑即红——别盲目推。
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: |
+          ARGS=""
+          if [ -n "$BASE_SHA" ] && git fetch --depth=1 origin "$BASE_SHA" 2>/dev/null; then
+            ARGS="--baseline $BASE_SHA"
+            echo "只报 $BASE_SHA 之后新增的 sink"
+          else
+            echo "没有可用基线（发布门禁 workflow_call 或取不到 base 提交）：全量扫"
+          fi
+          python tools/check_frontend_html_sinks.py $ARGS
+
+      - name: 声明并校验前端验收依赖（node + 无头浏览器）
+        # 这两层在缺工具时只会**跳过**（tests/js 的 node --test、页面装载验收的
+        # --dump-dom 取证），跳过不写进日志就等于门禁不存在。这里先显式声明再校验，
+        # 缺任一即红，失败原因写进 step 名与 ::error。
+        run: |
+          set -e
+          command -v node >/dev/null 2>&1 || { echo "::error::runner 没有 node，tests/js 的前端纯逻辑测试会被跳过"; exit 1; }
+          echo "node $(node --version)"
+          BROWSER=""
+          for name in google-chrome google-chrome-stable chromium chromium-browser; do
+            if command -v "$name" >/dev/null 2>&1; then BROWSER="$name"; break; fi
+          done
+          [ -n "$BROWSER" ] || { echo "::error::runner 没有 Chrome/Chromium，页面装载验收拿不到取证"; exit 1; }
+          echo "browser $BROWSER"
+          "$BROWSER" --headless=new --disable-gpu --no-sandbox --dump-dom about:blank > /tmp/dom.html 2>/dev/null || true
+          grep -qi '<html' /tmp/dom.html || { echo "::error::$BROWSER --dump-dom 无输出，验收会在探测阶段失败"; exit 1; }
+          echo "✓ 无头浏览器可 dump-dom"
 
       - name: 运行单元测试
         # 不在命令行点名目录：用例发现统一走项目测试配置的 testpaths（根测试 +
         # 无限驾驶插件测试），与发布 gate 同一口径——点名根目录会静默漏掉
         # 配置里的另一处。
-        run: python -m pytest -v
+        # -ra：跳过清单与理由必须出现在测试日志里，跳过不能只留一个 s。
+        run: python -m pytest -v -ra
 
   # ---------------------------------------------------------------------------
   # Shell 编译：Python 侧门禁覆盖不到 C#。漏 using、类型名拼错、改了签名没改调用，
@@ -146,3 +189,17 @@ jobs:
       - name: 编译 Shell（含 XAML 生成）
         # 与 scripts/dev/run.ps1 同一条命令，避免"本地能编、CI 编不过"的口径分裂
         run: dotnet build apps/MaaRacingMaster.Shell/MaaRacingMaster.Shell.csproj -c Debug --nologo -v minimal
+
+      - name: 设置 Python（侧车探针要真起 python 子进程）
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.11'
+
+      - name: 壳合同探针（协议层行为真值，含单条坏记录容错）
+        # 仓内没有 C# 单测工程，也不打算为一个协议层养一套测试框架：PythonSidecar
+        # 的行为由 ShellContractProbe 真起 python 子进程来验。这条曾经只在开发机
+        # 手工跑，等于 C# 侧唯一的运行时断言不在门禁上——放在这里就是让它每次真跑。
+        # sidecar 模式覆盖：正常退出 / 优雅退出 / 静默退出 / 单条坏记录（缺 id、
+        # ok 非 true、字段类型错）不得拖垮其它请求。
+        shell: pwsh
+        run: dotnet run --project apps/MaaRacingMaster.Shell/tools/ShellContractProbe -c Debug -- sidecar --python python

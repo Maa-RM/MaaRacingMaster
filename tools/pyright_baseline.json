@@ -1,0 +1,9 @@
+{
+  "errorCount": 0,
+  "targets": [
+    "maaracing_master",
+    "tools",
+    "scripts"
+  ],
+  "note": "只拦新增；收紧基线用 python tools/pyright_ratchet.py --update"
+}

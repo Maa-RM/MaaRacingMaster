@@ -100,7 +100,7 @@ def scan(plugins_root: Path, validity_path: Path, now: datetime | None = None) -
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("plugins_root", type=Path, help="maaracing_master/plugins 目录")
     parser.add_argument(
         "--validity-module", type=Path, default=None,
