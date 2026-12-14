@@ -67,6 +67,17 @@ def format_findings(report: dict) -> list[str]:
     return lines
 
 
+def decide(report: dict) -> int:
+    """按 Semgrep 报告给出退出码：2 = 工具没跑全，1 = 有命中，0 = 干净。
+
+    `errors` 非空时结果**不完整**（规则跑挂、文件没解析），此时 `results` 可能是空的。
+    把「没扫到」判成「扫干净了」就等于这条闸不存在，所以工具故障优先于命中数。
+    """
+    if report.get("errors"):
+        return 2
+    return 1 if report.get("results") else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="跑前端 HTML sink 的 Semgrep 规则")
     ap.add_argument("--baseline", default=None,
@@ -90,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.baseline:
         run += ["--baseline-commit", args.baseline]
     proc = subprocess.run(run, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", timeout=600)
+                          errors="replace", timeout=600, cwd=str(REPO))
     try:
         report = json.loads(proc.stdout)
     except json.JSONDecodeError:
@@ -101,11 +112,17 @@ def main(argv: list[str] | None = None) -> int:
     errors = report.get("errors") or []
     for line in findings:
         print("[sink] " + line)
-    if errors:
-        for err in errors[:5]:
-            print("[sink] 规则执行异常：" + json.dumps(err, ensure_ascii=False)[:200])
+    for err in errors[:5]:
+        print("[sink] 规则执行异常：" + json.dumps(err, ensure_ascii=False)[:200])
     suffix = f"（基线 {args.baseline}）" if args.baseline else ""
-    if findings:
+    code = decide(report)
+    if code == 2:
+        # 规则跑挂/文件没解析时 results 可能是空的，但这一轮**没覆盖到**那部分代码：
+        # 报「无命中」等于拿「没扫到」冒充「扫干净了」。
+        print(f"[sink] 规则执行异常 {len(errors)} 条，本次扫描不完整{suffix}，结论无效——"
+              "先修规则或排除解析失败的文件再跑")
+        return 2
+    if code == 1:
         print(f"[sink] 命中 {len(findings)} 条{suffix}——改成 textContent、"
               "或先过 escHtml，确属安全才标 nosemgrep 并写理由")
         return 1

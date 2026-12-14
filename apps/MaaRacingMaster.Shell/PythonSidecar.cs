@@ -114,7 +114,9 @@ public sealed class PythonSidecar : IDisposable
                             idEl.ValueKind != JsonValueKind.Number ||
                             !idEl.TryGetUInt64(out var id))
                         {
-                            Console.Error.WriteLine(
+                            // GUI 没有控制台，Console.Error 等于把这条诊断丢进黑洞：
+                            // 走 ShellLog 落 logs/shell.log，出问题时能事后核对。
+                            ShellLog.Append(
                                 "[sidecar] response 缺 id 或 id 非数字，整条忽略");
                             continue;
                         }
@@ -161,7 +163,7 @@ public sealed class PythonSidecar : IDisposable
                                               or InvalidOperationException or FormatException)
                 {
                     // malformed stdout / 结构不合契约：记录并继续，不 crash、不带走读流
-                    Console.Error.WriteLine($"[sidecar] malformed stdout line ignored: {ex.Message}");
+                    ShellLog.Append($"[sidecar] malformed stdout line ignored: {ex.Message}");
                 }
             }
         }
@@ -171,7 +173,7 @@ public sealed class PythonSidecar : IDisposable
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"[sidecar] stdout reader error: {ex.Message}");
+            ShellLog.Append($"[sidecar] stdout reader error: {ex.Message}");
         }
         finally
         {

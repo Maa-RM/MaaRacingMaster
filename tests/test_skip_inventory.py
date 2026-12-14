@@ -59,3 +59,45 @@ def test_table_and_json_are_consistent():
     )
     assert f"{payload['files']} 个测试文件有跳过点" in table
     assert "| 文件 | 处 | 触发条件 | 原因 | 归因 |" in table
+
+
+SYNTHETIC = """
+import pytest
+
+needs_model = pytest.mark.skipif(not HAS_MODEL, reason="缺模型文件")
+
+
+@pytest.mark.skip(reason="整个文件依赖真机运行时")
+def test_unconditional():
+    pass
+
+
+@needs_model
+def test_alias():
+    pass
+
+
+def test_body_keyword():
+    pytest.skip(reason="本机无手柄")
+"""
+
+
+def test_scanner_sees_every_skip_form(tmp_path: Path):
+    """四种写法都要被清点：无条件 `@pytest.mark.skip`、文件内别名装饰器、
+    函数体 `pytest.skip(reason=...)`（关键字）、以及常规 `skipif`。
+
+    只认 `@pytest.mark.skipif` 会把这几种整片漏掉——漏掉的跳过等于那层门禁在清单里
+    不存在；而把 `reason=` 当成「没写理由」则是反向误报。
+    """
+    path = tmp_path / "test_synthetic.py"
+    path.write_text(SYNTHETIC, encoding="utf-8")
+    hits = inv.scan_file(path)
+    conds = [hit["condition"] for hit in hits]
+    reasons = [hit["reason"] for hit in hits]
+    assert "无条件跳过" in conds, f"无条件 skip 未识别: {conds}"
+    assert any(cond.startswith("@needs_model") for cond in conds), f"别名装饰器未识别: {conds}"
+    assert any("not HAS_MODEL" in cond for cond in conds), f"skipif 条件未识别: {conds}"
+    assert "函数体内跳过" in conds, f"函数体 skip 未识别: {conds}"
+    assert "本机无手柄" in reasons, f"reason= 关键字被当成没写理由: {reasons}"
+    assert "缺模型文件" in reasons, f"别名 reason 未带出: {reasons}"
+    assert not any(r.startswith("（未写 reason") for r in reasons), f"误报缺理由: {reasons}"

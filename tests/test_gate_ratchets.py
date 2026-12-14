@@ -92,3 +92,51 @@ def test_tools_are_runnable_as_scripts(tool):
                           errors="replace", timeout=120)
     assert proc.returncode == 0, proc.stderr[-400:]
     assert "usage" in (proc.stdout + proc.stderr).lower()
+
+
+def _diag(severity: str, message: str, line: int = 0) -> dict:
+    return {"severity": severity, "file": "tools/x.py",
+            "message": message, "range": {"start": {"line": line}}}
+
+
+def test_ratchet_prints_errors_even_when_warnings_come_first():
+    """warning 往往比 error 多得多（可选依赖没装就两条起）：按原始顺序先切 40 条，
+    会把 error 明细一条不剩地挤掉，CI 只剩「新增 N 条」而无处下手。"""
+    report = {"generalDiagnostics": [_diag("warning", f"w{i}") for i in range(60)]
+              + [_diag("error", "未定义的名称 usage", 7)]}
+    lines = ratchet.error_lines(report)
+    assert len(lines) == 1, f"error 明细被 warning 挤掉了: {lines}"
+    assert "未定义的名称" in lines[0] and lines[0].startswith("tools/x.py:8"), lines
+
+
+def test_ratchet_says_how_many_errors_were_cut():
+    report = {"generalDiagnostics": [_diag("error", f"e{i}") for i in range(45)]}
+    lines = ratchet.error_lines(report, limit=40)
+    assert len(lines) == 41 and "另有 5 条未打印" in lines[-1], lines[-1]
+
+
+def test_sink_tool_errors_beat_an_empty_result_set():
+    """规则跑挂时 results 可能是空的：报「无命中」等于拿「没扫到」冒充「扫干净了」。"""
+    assert sinks.decide({"results": [], "errors": []}) == 0
+    assert sinks.decide({"results": [], "errors": [{"message": "rule crashed"}]}) == 2
+    assert sinks.decide({"results": [{"check_id": "x"}], "errors": []}) == 1
+
+
+def test_sink_scan_runs_from_repo_root(monkeypatch):
+    """`--baseline-commit origin/master` 由 git 在当前工作目录解析：子进程不钉
+    cwd=REPO 时，从别处调用会把基线解析到另一个仓库（或直接失败）。"""
+    captured: dict = {}
+
+    class FakeProc:
+        stdout = '{"results": [], "errors": []}'
+        stderr = ""
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured.update(kwargs)
+        return FakeProc()
+
+    monkeypatch.setattr(sinks, "semgrep_command", lambda: ["semgrep"])
+    monkeypatch.setattr(sinks.subprocess, "run", fake_run)
+    assert sinks.main(["--baseline", "origin/master"]) == 0
+    assert captured.get("cwd") == str(REPO), "Semgrep 子进程未在仓库根下运行"

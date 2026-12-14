@@ -25,10 +25,29 @@ import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 PROBE_PROJ = REPO / "apps" / "MaaRacingMaster.Shell" / "tools" / "ShellContractProbe" / "ShellContractProbe.csproj"
+SIDECAR = REPO / "apps" / "MaaRacingMaster.Shell" / "PythonSidecar.cs"
+
+
+def test_bad_record_diagnostics_land_in_shell_log():
+    """GUI 没有控制台：坏记录的诊断必须走 ShellLog 落 logs/shell.log。
+    只写 Console.Error 等于把「哪条应答被丢了」写进黑洞，出了问题无从核对。"""
+    src = SIDECAR.read_text(encoding="utf-8")
+    assert src.count("ShellLog.Append(") >= 2, "坏记录/读流异常的诊断未走 ShellLog"
+    lines = src.splitlines()
+    for phrase in ("response 缺 id 或 id 非数字", "malformed stdout line ignored"):
+        index = next((i for i, ln in enumerate(lines) if phrase in ln), None)
+        assert index is not None, f"诊断文案不见了: {phrase}"
+        # 允许「ShellLog.Append(」与消息分两行写（长行折行是常态），但不许写 Console.Error。
+        window = " ".join(lines[max(0, index - 1):index + 1])
+        assert "ShellLog.Append" in window, f"「{phrase}」没有走 ShellLog"
+        assert "Console.Error" not in window, f"「{phrase}」仍只写控制台"
 
 
 def test_sidecar_tolerates_single_bad_record():
     """一条坏应答不得带走整条读流（缺字段 / 类型不符都要能跳过并继续）。"""
+    if sys.platform != "win32":
+        pytest.skip("壳工程是 net8.0-windows（WindowsAppSDK），Linux runner 上编不过；"
+                    "行为真值由合同探针 sidecar 模式在 Windows 侧验证")
     if shutil.which("dotnet") is None:
         pytest.skip("本机无 dotnet；行为真值由合同探针 sidecar 模式在开发机验证")
     result = subprocess.run(

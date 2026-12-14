@@ -73,6 +73,24 @@ def run_pyright() -> dict:
         ) from exc
 
 
+def error_lines(report: dict, limit: int = 40) -> list[str]:
+    """把 error 级诊断压成 `path:line  消息` 一行一条。
+
+    先按 severity 过滤再截断：warning 数量远多于 error（可选依赖未装就两条起），
+    先切 `[:limit]` 会把 error 明细挤掉，只剩一句「新增 N 条」而无处下手。
+    """
+    errors = [diag for diag in (report.get("generalDiagnostics") or [])
+              if diag.get("severity") == "error"]
+    lines: list[str] = []
+    for diag in errors[:limit]:
+        start = (diag.get("range", {}).get("start") or {}).get("line", 0) + 1
+        pos = f"{diag.get('file', '?')}:{start}"
+        lines.append(f"{pos}  {' '.join((diag.get('message') or '').split())[:160]}")
+    if len(errors) > limit:
+        lines.append(f"另有 {len(errors) - limit} 条未打印，完整明细见 pyright 全量输出")
+    return lines
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="pyright 错误计数棘轮：只拦新增错误")
     ap.add_argument("--update", action="store_true", help="用当前计数刷新基线文件")
@@ -99,11 +117,8 @@ def main(argv: list[str] | None = None) -> int:
     ok, message = verdict(current, baseline)
     print(f"[ratchet] {message}")
     if not ok:
-        for diag in (report.get("generalDiagnostics") or [])[:40]:
-            if diag.get("severity") != "error":
-                continue
-            pos = f"{diag.get('file', '?')}:{(diag.get('range', {}).get('start') or {}).get('line', 0) + 1}"
-            print(f"[ratchet] {pos}  {' '.join((diag.get('message') or '').split())[:160]}")
+        for line in error_lines(report):
+            print(f"[ratchet] {line}")
         print("[ratchet] 有意放宽请勿改基线，先把新增错误修掉")
         return 1
     return 0

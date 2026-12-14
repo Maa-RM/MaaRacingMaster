@@ -88,6 +88,26 @@ def _inherits_log_group_host(tree: ast.AST) -> list[str]:
     return found
 
 
+def _calls_host_helpers(tree: ast.AST) -> tuple[bool, bool]:
+    """入口文件是否真的**调用**了共用件的开卡/收卡方法（`self._open_grp` / `self._end_grp`）。
+
+    只判「继承」是豁免口子：新插件写一行 `class X(LogGroupHost)` 就自动过关，卡其实
+    一次都没开。判据必须落到调用点上，而不是类声明上。
+    """
+    opened = ended = False
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        holder = node.func.value
+        if not (isinstance(holder, ast.Name) and holder.id == "self"):
+            continue
+        if node.func.attr == "_open_grp":
+            opened = True
+        elif node.func.attr == "_end_grp":
+            ended = True
+    return opened, ended
+
+
 def test_shared_host_really_opens_and_closes_the_card():
     """继承豁免的前提：共用件本身必须开卡（带 module_name）并收卡。"""
     path = REPO / "maaracing_master" / "core" / "logger.py"
@@ -113,4 +133,13 @@ def test_active_modules_open_and_close_a_business_card():
                            "也没继承 LogGroupHost）")
         elif not _ends_group(tree) and not inherited:
             missing.append(f"{pid}: 开了卡但没有 end(outcome)，终态无处提交")
+        elif inherited and not _opens_business_card(tree):
+            # 继承只是拿到了能力，不是开卡的证据：调用点必须真的在。
+            opened, ended = _calls_host_helpers(tree)
+            if not opened:
+                missing.append(f"{pid}: 继承了 LogGroupHost 却一次没调 self._open_grp(...)，"
+                               "运行期根本不会有业务卡")
+            if not ended:
+                missing.append(f"{pid}: 继承了 LogGroupHost 却一次没调 self._end_grp(...)，"
+                               "卡会一直挂着「未完成」")
     assert not missing, "带 GUI 入口的插件必须一次运行一张业务卡：\n" + "\n".join(missing)

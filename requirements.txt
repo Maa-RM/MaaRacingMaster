@@ -9,12 +9,13 @@ opencv-python>=5.0.0.93,<6
 numpy>=2.4.6,<3
 windows-capture>=2.0.1,<3
 psutil>=5.9.0,<8
-# 直接 import、此前只靠 rapidocr 传递提供：代码里用 PIL / yaml，显式声明免得换识别器后被带走
-pillow>=13.0.0,<14
-PyYAML>=6.0.3,<7
 # 注意：
 # 1. ultralytics 已移出运行时依赖（仅 plugins/infinite_drive/tools/training/ 训练用，见 pyproject [project.optional-dependencies].train），
 #    避免在发布包中拉入 torch 等训练期依赖，大幅减小体积。
 # 2. strenum 是 maafw 的运行时依赖，勿删。
 # 3. psutil 供 OCR 的 P-core 亲和性绑定（core/ocr.py PIN_P_CORE_AFFINITY），
 #    以及性能采样与进程优先级（core/perf_sampler.py、core/process_priority.py）。
+# 4. pillow / PyYAML 不在运行时清单里：全仓只有 plugins/infinite_drive/tools/probe_hud_ocr.py
+#    与 apps/MaaRacingMaster.Shell/tools/measure_corner_shape.py 用 PIL、training/train.py 用 yaml，
+#    都是工具/训练面。走可选依赖（pyproject 的 tools / train extra），别把开发工具的包
+#    塞进发布包（见 CONTRIBUTING「新增或调整运行时依赖只改这里」）。
