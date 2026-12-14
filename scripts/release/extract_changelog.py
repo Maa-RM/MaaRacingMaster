@@ -57,8 +57,11 @@ def extract(log_text, version):
 
 def main(argv=None):
     # Windows 控制台/管道默认 GBK，小节里的 emoji 会直接抛 UnicodeEncodeError。
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+    # 用 getattr 取而不是直接点属性：被重定向到非 TextIOWrapper 时没有 reconfigure，
+    # 类型检查器也不认 `TextIO.reconfigure`（它有 hasattr 守卫，但静态看不到）。
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(reconfigure):
+        reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(
         description="抽取 docs/update_log.md 中指定版本小节作为 Release 正文"
     )

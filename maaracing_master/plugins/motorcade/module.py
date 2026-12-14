@@ -19,7 +19,7 @@ from maaracing_master.core.builtin_steps import (
     STARTUP_PIPELINE,
 )
 from maaracing_master.core.hall_return import return_to_hall
-from maaracing_master.core.logger import logger
+from maaracing_master.core.logger import LogGroupHost, logger
 from maaracing_master.core.nav_graph import NavGraph
 
 from . import RES_DIR, shop_flow
@@ -50,7 +50,7 @@ _SHOP_WARNING_REASONS = {
 }
 
 
-class MotorcadeModule(ActivityModule):
+class MotorcadeModule(LogGroupHost, ActivityModule):
     """把车队经营日常（进图 → 收取/派遣/签约替换 → 回大厅）实现为独立模块。"""
 
     ID = _PLUGIN_ID
@@ -157,46 +157,7 @@ class MotorcadeModule(ActivityModule):
         """无阶段性流程：运行中也不报阶段名，GUI 与底栏回落到模块名。"""
         return None
 
-    # ---------- 结构化日志组归属（speedrush 同款线性组链，类内薄方法） ----------
-
-    def _tlog(self, msg: str, level: str = "INFO", *,
-              layer: str = "detail") -> None:
-        """阶段日志：开组期间归当前组，无组时落普通日志（测试桩/前提判定）。
-
-        `layer=report` 标记本段收口结果（完成 / 降级 / 停止 / 失败的终态事实），
-        `detail` 标记过程、导航与中途诊断。默认 detail 防漏标：只有收口句显式提 report。
-        """
-        fields: dict[str, str] = {"layer": layer}
-        g = self._log_grp
-        if g is not None:
-            g.log(msg, level, fields=fields)
-        else:
-            logger.log(msg, level)
-
-    def _open_grp(self, title: str, kind: str) -> None:
-        """开业务组；上一组先收尾，并把组号同步给导航图。"""
-        if getattr(logger, "group", None) is None:
-            logger.log(title)   # 测试桩无 group()：保留 legacy 单行行为
-            return
-        self._end_grp()
-        self._log_grp = logger.group(title, kind=kind, fields={"module_name": self.NAME})
-        self._sync_log_group()
-
-    def _end_grp(self, outcome: str | None = None) -> None:
-        """收尾当前组；outcome 缺省按组内 ERROR/WARNING 自动推导终态。幂等。"""
-        g = self._log_grp
-        if g is None:
-            return
-        self._log_grp = None
-        g.end(outcome)
-        self._sync_log_group()
-
-    def _sync_log_group(self) -> None:
-        """把当前组号交给导航图：图动作的日志在派发点取快照，不读隐式当前组。"""
-        graph = self._graph
-        sync = getattr(graph, "set_log_group", None)
-        if sync is not None:
-            sync(getattr(self._log_grp, "id", None))
+    # ---------- 结构化日志组归属（core.logger.LogGroupHost 共用那一套） ----------
 
     # ------------------------------------------------------------------
     #  ActivityModule 契约（core/base.py）

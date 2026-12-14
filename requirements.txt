@@ -15,3 +15,7 @@ psutil>=5.9.0,<8
 # 2. strenum 是 maafw 的运行时依赖，勿删。
 # 3. psutil 供 OCR 的 P-core 亲和性绑定（core/ocr.py PIN_P_CORE_AFFINITY），
 #    以及性能采样与进程优先级（core/perf_sampler.py、core/process_priority.py）。
+# 4. pillow / PyYAML 不在运行时清单里：全仓只有 plugins/infinite_drive/tools/probe_hud_ocr.py
+#    与 apps/MaaRacingMaster.Shell/tools/measure_corner_shape.py 用 PIL、training/train.py 用 yaml，
+#    都是工具/训练面。走可选依赖（pyproject 的 tools / train extra），别把开发工具的包
+#    塞进发布包（见 CONTRIBUTING「新增或调整运行时依赖只改这里」）。

@@ -30,8 +30,15 @@ dev-lint = [
 ]
 # 训练/导出模型所用（plugins/infinite_drive/tools/training/train.py）。运行时推理走 onnxruntime-directml，
 # 不依赖 ultralytics/torch，故作为可选 extra 避免发布包拽入 torch。
+# PyYAML 只被 train.py 读训练配置用，同属训练面。
 train = [
     "ultralytics>=8.4.92",
+    "PyYAML>=6.0.3,<7",
+]
+# 开发机上的单次脚本（HUD 截图 OCR 探针、角落形状测量）：只有这些工具用 PIL，
+# 运行时一次都不 import——放这里而不是 requirements.txt，免得发布包多背一份图像库。
+tools = [
+    "pillow>=13.0.0,<14",
 ]
 
 [tool.setuptools.packages.find]

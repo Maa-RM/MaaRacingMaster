@@ -475,6 +475,51 @@
         "timeout": 200,
         "rate_limit": 0
     },
+    "manager_daily.spec.confront_title": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "赛中「暂避锋芒」弹窗正证据：中部大标题（2026-12-11 真机实测 0.370~0.628 / 0.396~0.536）。只判不点"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["暂避锋芒"],
+                    "roi": [0.34, 0.38, 0.66, 0.55],
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "manager_daily.spec.confront_settle": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "「暂避锋芒」弹窗的「结算比赛」按钮规格（实测 0.551~0.641 / 0.772~0.828）。ROI 左界卡在 0.53，把左侧「继续比赛」挡在外面。只判不点"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["结算比赛"],
+                    "roi": [0.53, 0.76, 0.66, 0.84],
+                    "min_score": 0.5,
+                    "on_tie": "abstain"
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
     "manager_daily.选对手就绪": {
         "attach": {
             "_end": true,
@@ -500,6 +545,7 @@
         "action": {"type": "DoNothing", "param": {}},
         "next": [
             "manager_daily.race.奖励弹窗",
+            "manager_daily.race.暂避锋芒",
             "manager_daily.比赛跳过",
             "manager_daily.比赛加速",
             "manager_daily.结算下一步",
@@ -538,6 +584,34 @@
         "post_delay": 0,
         "timeout": 3000,
         "rate_limit": 0
+    },
+    "manager_daily.race.暂避锋芒": {
+        "attach": {
+            "_label": "赛中「暂避锋芒」：己方积分已无法反超、赛果锁定时游戏弹的模态框，同帧读到标题与「结算比赛」才点它。框体是模态的——不点就一直冻着（2026-12-11 真机靠人工点击才收），点结算等于直接进结果页，和等到比赛跑完同结果"
+        },
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "manager_daily.spec.confront_title",
+                    "manager_daily.spec.confront_settle"
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {"wait_after_ms": 1500}
+            }
+        },
+        "next": ["manager_daily.race_boot"],
+        "on_error": ["manager_daily.race_boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2500,
+        "rate_limit": 500
     },
     "manager_daily.比赛跳过": {
         "attach": {

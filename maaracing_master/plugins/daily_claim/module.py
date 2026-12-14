@@ -26,7 +26,7 @@ incomplete/failure。「没领到但不算故障」必须走 ``True``，否则�
 from __future__ import annotations
 
 from maaracing_master.core.base import ActivityContext, ActivityModule
-from maaracing_master.core.logger import logger
+from maaracing_master.core.logger import LogGroupHost, logger
 from maaracing_master.core.nav_graph import NavGraph
 
 from . import IMAGE_DIR, PIPELINE_DIR
@@ -36,7 +36,7 @@ from .manifest import ID as _PLUGIN_ID
 RUN_DEADLINE_S = 300.0
 
 
-class DailyClaimModule(ActivityModule):
+class DailyClaimModule(LogGroupHost, ActivityModule):
     """赛季合约每日任务领取：任务奖励 + 210 钻宝箱；不切模式。"""
 
     ID = _PLUGIN_ID
@@ -65,46 +65,7 @@ class DailyClaimModule(ActivityModule):
         """无阶段性流程：运行中也不报阶段名，GUI 回落到模块名。"""
         return None
 
-    # ---------- 结构化日志组归属（与车队经营同一套薄方法） ----------
-
-    def _tlog(self, msg: str, level: str = "INFO", *,
-              layer: str = "detail") -> None:
-        """阶段日志：开组期间归当前组，无组时落普通日志（测试桩/前提判定）。
-
-        `layer=report` 标记本段收口结果与阶段进度，`detail` 标记过程与中途诊断。
-        """
-        fields: dict[str, str] = {"layer": layer}
-        g = self._log_grp
-        if g is not None:
-            g.log(msg, level, fields=fields)
-        else:
-            logger.log(msg, level)
-
-    def _open_grp(self, title: str) -> None:
-        """开业务卡（L1）；卡头取 fields.module_name。"""
-        if getattr(logger, "group", None) is None:
-            logger.log(title)   # 测试桩无 group()：保留 legacy 单行行为
-            return
-        self._end_grp()
-        self._log_grp = logger.group(title, kind="session",
-                                     fields={"module_name": self.NAME})
-        self._sync_log_group()
-
-    def _end_grp(self, outcome: str | None = None) -> None:
-        """收尾业务卡；outcome 由调用方按实况提交。幂等。"""
-        g = self._log_grp
-        if g is None:
-            return
-        self._log_grp = None
-        g.end(outcome)
-        self._sync_log_group()
-
-    def _sync_log_group(self) -> None:
-        """把当前组号交给导航图：图动作的日志在派发点取快照，不读隐式当前组。"""
-        graph = self._graph
-        sync = getattr(graph, "set_log_group", None)
-        if sync is not None:
-            sync(getattr(self._log_grp, "id", None))
+    # ---------- 结构化日志组归属（core.logger.LogGroupHost 共用那一套） ----------
 
     def start(self, start_from: str | None = None) -> bool:
         """启动模块：窗口校验 → 开业务卡 → 跑领取图 → 提交终态。"""

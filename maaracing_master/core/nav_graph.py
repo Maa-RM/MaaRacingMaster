@@ -271,6 +271,29 @@ def _recognizer_error(detail) -> str:
     return ""
 
 
+def _frame_bgr(graph: NavGraph, argv):
+    """取一帧并统一到 **BGR**（ndarray）；取不到可用帧返回 None。
+
+    两条取景路径的色标只在这一个边界统一，三个识别器都走这里：
+      - `argv.image` 是框架注入帧，契约就是 BGR（见 `NavGraph.probe_frame`），原样返回；
+      - 缺帧时回退 `graph.frame()` → `ctx.capture.screenshot()`，那是 WGC 中心缓存的
+        **RGB** 帧，转一次成 BGR。
+    回退帧如果直接当 BGR 用（历史写法），红蓝会互换；而这个回退路径本身就是「框架
+    没注入帧」的少见情形，多一次通道置换（无损）换掉一个色标歧义是划算的。
+
+    空帧判据按**尺寸**而不是 `is None`：上游没有帧时给的是 `(0,0,3)` 空数组。
+    """
+    frame = getattr(argv, "image", None)
+    if frame is not None and getattr(frame, "size", 0) > 0:
+        return frame
+    frame = graph.frame()
+    if frame is None or getattr(frame, "size", 0) <= 0:
+        return None
+    import cv2
+
+    return cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+
+
 class TemplateRecognizer(CustomRecognition):
     """识别桥（v4 参数面）：MaaRM_Template 的引擎实现，编排 template_match 引擎件。
 
@@ -304,13 +327,11 @@ class TemplateRecognizer(CustomRecognition):
 
     def analyze(self, context, argv):
         p = _parse(argv.custom_recognition_param)
-        frame = getattr(argv, "image", None)
-        if frame is None:
-            frame = self._graph.frame()
+        frame = _frame_bgr(self._graph, argv)
         if frame is None:
             return self.AnalyzeResult(box=None, detail={"error": "截图失败"})
         import cv2
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)  # 注入帧为 BGR（框架契约）
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)  # 取景边界已统一为 BGR，这里只转一次
         self._graph._last_frame = frame
         H, W = rgb.shape[:2]
 
@@ -456,12 +477,10 @@ class OcrRecognizer(CustomRecognition):
                     f"{TIE_BIGGEST}/{TIE_ABSTAIN}），按弃权处理——宁可这一页过不去，"
                     f"也不猜着点", "ERROR")
             return self.AnalyzeResult(box=None, detail={"error": "on_tie 非法"})
-        frame = getattr(argv, "image", None)
-        if frame is None:
-            frame = self._graph.frame()
+        frame = _frame_bgr(self._graph, argv)
         if frame is None:
             return self.AnalyzeResult(box=None, detail={"error": "截图失败"})
-        # 注入帧为 BGR（框架契约），OCR 引擎入口收 RGB（见 core/image_io 通道序）；
+        # 取景边界已统一为 BGR；OCR 引擎入口收 RGB（见 core/image_io 通道序）。
         # _last_frame 同步更新，动作桥（MaaRM_Click）据此换算框中心。
         import cv2
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -582,9 +601,8 @@ class ColorMatchRecognizer(CustomRecognition):
             self._graph._log(f"[v4] 节点「{argv.node_name}」MaaRM_ColorMatch 缺 "
                              "lower/upper 或区间不成对，判为识别失败", "ERROR")
             return self.AnalyzeResult(box=None, detail={"error": "无识别依据"})
-        frame = getattr(argv, "image", None)
-        if frame is None:
-            frame = self._graph.frame()
+        # color_match_block 的缺省 method 是 BGR2HSV，取值域是 BGR：走同一个取景边界。
+        frame = _frame_bgr(self._graph, argv)
         if frame is None:
             return self.AnalyzeResult(box=None, detail={"error": "截图失败"})
         self._graph._last_frame = frame
