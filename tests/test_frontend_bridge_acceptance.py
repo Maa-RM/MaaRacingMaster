@@ -610,13 +610,17 @@ def _kill_by_profile(profile: Path) -> None:
         pass
 
 
-def _headless_can_dump(browser: Path) -> bool:
-    """探测前提：无头浏览器是否真的把 DOM 写到 stdout。
+def _headless_can_dump(browser: Path) -> tuple[bool, str]:
+    """探测前提：无头浏览器是否真的把 DOM 写到 stdout，并给出**具体原因**。
 
     2026-11-29 本机实测 Edge 157（Windows）的 --dump-dom 无任何输出，
     --screenshot / --print-to-pdf 也都不落文件，而浏览器子进程会常驻；
     此时页面装载验收拿不到取证，按「环境不具备该能力」跳过，不当成代码缺陷。
-    CI（Linux）的 --dump-dom 正常，IS_CI 仍兜住不得静默跳过。"""
+    CI（Linux）的 --dump-dom 正常，IS_CI 仍兜住不得静默跳过。
+
+    返回 (能否取证, 原因)。原因会进跳过清单与 -ra 输出——「跳过」必须能一眼看出
+    是缺浏览器、还是浏览器在但 dump-dom 不出东西，否则等于静默降级。
+    """
     with tempfile.TemporaryDirectory(prefix="mm-headless-probe-") as tmp:
         profile = Path(tmp) / "profile"
         try:
@@ -627,19 +631,37 @@ def _headless_can_dump(browser: Path) -> bool:
                 capture_output=True, text=True, encoding="utf-8",
                 errors="replace", timeout=30)
             ok = "<html" in (proc.stdout or "").lower()
-        except (OSError, subprocess.TimeoutExpired):
-            ok = False
+            if ok:
+                return True, ""
+            detail = (
+                f"退出 {proc.returncode}、stdout {len(proc.stdout or '')} 字节"
+                if proc.returncode == 0
+                else f"退出 {proc.returncode}：{(proc.stderr or '').strip()[:80]}"
+            )
+            return False, f"找到 {browser} 但 --dump-dom 没吐出 DOM（{detail}）"
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return False, f"跑 {browser} --dump-dom 失败（{type(exc).__name__}）"
         finally:
             _kill_by_profile(profile)
-    return ok
 
 
 BROWSER = _find_browser()
 # 浏览器存在 ≠ 能无头取证：dump-dom 在本机 Edge 157 上无输出，先验能力再用。
-HEADLESS_OK = BROWSER is not None and _headless_can_dump(BROWSER)
+if BROWSER is None:
+    HEADLESS_OK, HEADLESS_REASON = False, (
+        "未找到可用的无头浏览器（Edge/Chrome 均不在已知安装路径，PATH 里也没有）")
+else:
+    HEADLESS_OK, _dump_reason = _headless_can_dump(BROWSER)
+    HEADLESS_REASON = "" if HEADLESS_OK else _dump_reason
+
 if not HEADLESS_OK and IS_CI:
-    pytest.fail("CI 环境没有可用的无头浏览器（或 --dump-dom 无输出），"
-                "页面装载验收不能被静默跳过", pytrace=False)
+    # CI 上缺能力必须红：静默跳过等于这一层验收不存在
+    pytest.fail(f"CI 环境无法做无头页面取证：{HEADLESS_REASON}", pytrace=False)
+
+# 本机缺能力：整模块显式跳过，理由由探测给出（缺浏览器 / 浏览器在但 dump-dom 无输出），
+# 随 pytest -ra 打印到测试日志。一条模块级声明取代 17 处重复装饰器。
+pytestmark = pytest.mark.skipif(
+    not HEADLESS_OK, reason=HEADLESS_REASON or "无头浏览器能力探测未通过")
 
 
 def _prepare(tmp_path: Path, scenario: str) -> Path:
@@ -677,7 +699,6 @@ def _run(tmp_path: Path, scenario: str, warmup: bool = True, window_size: str | 
     return json.loads(html_lib.unescape(match.group(1)))
 
 
-@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_normal_startup_completes_and_marks_done(tmp_path):
     out = _run(tmp_path, "normal")
     assert out["hidden"] is True, "正常回包时遮罩必须收起"
@@ -700,7 +721,6 @@ def test_normal_startup_completes_and_marks_done(tmp_path):
     assert out["finalInert"] is False, "遮罩放行后没有恢复顶栏/正文/底栏的焦点序列"
 
 
-@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_first_run_gate_takes_over_after_boot(tmp_path):
     """首次启动：预热遮罩撤下后由声明门接管，界面隔离，不得直接进聚光灯。"""
     out = _run(tmp_path, "firstrun")
@@ -715,7 +735,6 @@ def test_first_run_gate_takes_over_after_boot(tmp_path):
         "重新打开后同意按钮一直禁用：倒计时状态没有重置")
 
 
-@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_late_init_finalizes_once_and_blocks_keyboard(tmp_path):
     """初始化晚于总时限才回包：兜底已经收过尾，晚到的初始化不得再收一遍
     （二次体检、关掉用户弹窗），也不得借遮罩期间的键盘焦点启动任务。"""
@@ -734,7 +753,6 @@ def test_late_init_finalizes_once_and_blocks_keyboard(tmp_path):
     assert out["finalInert"] is False, "收尾后未恢复焦点序列"
 
 
-@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_init_failure_releases_without_marking_done(tmp_path):
     """初始化直接报错：预热没有意义，放出界面但不得写完成标记（否则下次不再预热）。"""
     out = _run(tmp_path, "initfail")
@@ -743,7 +761,6 @@ def test_init_failure_releases_without_marking_done(tmp_path):
     assert out["hiddenAt"] < 5000, f"初始化失败应立即放行：{out['hiddenAt']}ms"
 
 
-@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_announcement_retries_on_about_tab_after_network_recovery(tmp_path):
     """普通 ZIP 没有后台检查：启动公告拉取失败后，切进关于页要能补拉出公告。"""
     out = _run(tmp_path, "announcefail")
@@ -753,7 +770,6 @@ def test_announcement_retries_on_about_tab_after_network_recovery(tmp_path):
         f"公告应只在启动失败后补拉一次，实际 {out['announceCalls']} 次")
 
 
-@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_dismiss_checkbox_keeps_focus_after_rerender(tmp_path):
     """勾选「本次更新不再提示」会回一张新快照：原地更新，焦点不得从复选框掉到 body。"""
     out = _run(tmp_path, "remindfocus")
@@ -764,7 +780,6 @@ def test_dismiss_checkbox_keeps_focus_after_rerender(tmp_path):
         f"勾选后的说明没有就地更新：{rf.get('hint')!r}")
 
 
-@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_hot_start_keeps_tabs_clickable(tmp_path):
     """热启动没有遮罩（首帧 boot-skip），切页不能被「已放行」标志挡住——
     否则第二次启动起四个 tab 全部点不动。"""
@@ -773,7 +788,6 @@ def test_hot_start_keeps_tabs_clickable(tmp_path):
     assert out["tabOk"] is True, "热启动后点击关于 tab 未切页"
 
 
-@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_no_reply_releases_ui_without_marking_done(tmp_path):
     out = _run(tmp_path, "noreply")
     assert out["hidden"] is True, "后端不回包时也必须按总时限放出界面"
@@ -782,7 +796,6 @@ def test_no_reply_releases_ui_without_marking_done(tmp_path):
     assert out["hiddenAt"] >= 10000, f"兜底应接近 12 秒时限才放行，实际 {out['hiddenAt']}ms"
 
 
-@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_late_dialog_closes_itself_after_deadline(tmp_path):
     out = _run(tmp_path, "latepopup")
     assert out["hidden"] is True
@@ -792,7 +805,6 @@ def test_late_dialog_closes_itself_after_deadline(tmp_path):
         "遮罩撤下后回包才到：不得再开预热弹窗抢焦点")
 
 
-@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_dashboard_error_does_not_mark_warmup_done(tmp_path):
     """看板回错 = 该预热面没画出来，不能写完成标记。"""
     out = _run(tmp_path, "dashfail")
@@ -801,7 +813,6 @@ def test_dashboard_error_does_not_mark_warmup_done(tmp_path):
     assert out["step"].startswith("未完成"), f"步骤文案应标记未完成：{out['step']!r}"
 
 
-@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_env_center_error_does_not_mark_warmup_done(tmp_path):
     """环境中心回错写的是错误文案，不能被当成「内容已就绪」。"""
     out = _run(tmp_path, "envfail")
@@ -810,7 +821,6 @@ def test_env_center_error_does_not_mark_warmup_done(tmp_path):
     assert out["step"].startswith("未完成"), f"步骤文案应标记未完成：{out['step']!r}"
 
 
-@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_dashboard_rebuild_fetches_into_live_node(tmp_path):
     """慢看板在途时重建数据页：旧回包不得写进已移除的节点，新页要立刻重取。"""
     out = _run(tmp_path, "rebuilddash")
@@ -823,7 +833,6 @@ def test_dashboard_rebuild_fetches_into_live_node(tmp_path):
     assert "看板已就绪" in out["dashText"], f"新节点没有收到看板内容：{out['dashText']!r}"
 
 
-@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_log_rail_fills_window_after_ui_scale(tmp_path):
     """日志栏高度按「可见高度 − 顶栏/底栏/留白」算。
 
@@ -849,7 +858,6 @@ def test_log_rail_fills_window_after_ui_scale(tmp_path):
         f"0 倍率被当成有效值应用了：{zero}（应保持 0.54）")
 
 
-@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_update_popover_follows_ui_scale(tmp_path):
     """窗口尺寸不变、只有倍率变化时，已打开的更新设置弹层要重新贴住入口按钮。"""
     out = _run(tmp_path, "popoverscale", window_size="765,510")
@@ -868,7 +876,6 @@ def test_update_popover_follows_ui_scale(tmp_path):
         assert pop[0] >= -1 and pop[2] <= m["vw"] + 1, f"{phase} 阶段弹层跑出窗口：{pop}"
 
 
-@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_launch_orb_sits_on_spacer_after_ui_scale(tmp_path):
     """过渡页的状态球要正好盖在占位块上。
 
@@ -893,7 +900,6 @@ def test_launch_orb_sits_on_spacer_after_ui_scale(tmp_path):
             f"{phase} 阶段文案没有横向居中：标题中心 {m['copyCenter']}，视口宽 {m['vw']}")
 
 
-@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_tour_hole_follows_ui_scale(tmp_path):
     """小屏把界面整体缩放后，引导的高亮孔必须跟着目标走。
 
@@ -944,7 +950,6 @@ def test_tour_hole_follows_ui_scale(tmp_path):
         f"说明气泡纵向跑出窗口：{bubble} 视口高 {vh}")
 
 
-@pytest.mark.skipif(not HEADLESS_OK, reason="无头浏览器不可用：找不到浏览器，或 --dump-dom 无输出（见文件头探测说明）")
 def test_slow_dashboard_reuses_inflight_request(tmp_path):
     out = _run(tmp_path, "slowdash")
     assert out["dashLoaded"] == "demo", "慢回包也必须把看板内容画出来"
