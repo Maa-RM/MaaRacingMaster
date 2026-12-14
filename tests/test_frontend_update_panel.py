@@ -217,6 +217,15 @@ def test_unsupported_or_unconfigured_falls_back_to_manual_download(app_src: str)
     assert "前往下载" in branch and "openDownloadPage" in branch, "缺少手动下载动作"
 
 
+def test_manual_only_source_offers_download_not_install(app_src: str):
+    """来源没有可比对的外部摘要（非 GitHub）：卡片只给「前往下载」，
+    标题写明要手动下载，不给自动下载/安装动作。"""
+    branch = _case(_js_function_body(app_src, "function describe(snapshot)"), "idle")
+    assert "snapshot.manual_only === true" in branch, "未按 manual_only 判手动下载"
+    assert "请手动下载更新" in branch, "手动下载态标题未写明要手动下载"
+    assert "downloadUpdate" not in branch, "手动下载态出现了自动下载动作"
+
+
 def test_version_arrival_rerenders_the_card(app_src: str):
     """update_status 可能先于 get_initial_state 回包：版本落地后要重画一次卡片，
     否则标题栏已经有版本号、卡片却停在「当前版本」。"""

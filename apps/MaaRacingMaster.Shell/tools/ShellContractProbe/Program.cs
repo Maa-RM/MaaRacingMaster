@@ -137,7 +137,11 @@ internal static class Program
                                 Action<string?>? saveDismissed = null)
             => new(feed, initialChannel: channel, initialSource: source,
                    initialDismissedVersion: dismissed, installRoot: installRoot,
-                   currentVersion: "1.0.0", saveDismissedVersion: saveDismissed);
+                   currentVersion: "1.0.0", saveDismissedVersion: saveDismissed,
+                   // 探针用本地目录/本地 HTTP 源模拟来源；「非 GitHub 只能手动下载」这条
+                   // 口径由本节末尾两条专用用例按默认判定单独验证，其余用例放开以免
+                   // 重复覆盖同一分支。
+                   anchoredSource: _ => true);
 
         // ① 渠道是用户设置：默认显式 stable，不依赖安装包烧录的渠道。
         var defaultFeed = MakePortableFeed(root, "default",
@@ -290,7 +294,8 @@ internal static class Program
 
         UpdateCoordinator Coord(string feed, TimeProvider? clock = null, TimeSpan? timeout = null)
             => new(feed, installRoot: installRoot, currentVersion: "1.0.0",
-                   timeProvider: clock, indexTimeout: timeout);
+                   timeProvider: clock, indexTimeout: timeout,
+                   anchoredSource: _ => true);
 
         // ① 调度锚点（可控时钟）
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
@@ -505,6 +510,36 @@ internal static class Program
                   loopSnap.Phase == UpdateSnapshot.Available && loopSnap.TargetVersion == "2.0.0",
                   $"phase={loopSnap.Phase} target={loopSnap.TargetVersion}");
         }
+
+        // ⑧ 外部摘要锚点：只有 GitHub 发布资产地址有可比对的摘要。非 GitHub 来源
+        // （镜像 / 本地目录）不得进入「可一键升级」态——不出现安装按钮，只留手动下载入口。
+        Check("锚点判定：GitHub 发布资产地址算有外部摘要",
+              UpdateCoordinator.HasExternalDigest(
+                  new Uri("https://github.com/Maa-RM/MaaRacingMaster/releases/download")),
+              "GitHub 资产地址被判成没有锚点");
+        Check("锚点判定：镜像与本地目录都算没有外部摘要",
+              !UpdateCoordinator.HasExternalDigest(
+                  new Uri("https://cnb.cool/Maa-RM/MaaRacingMaster/-/releases/download"))
+              && !UpdateCoordinator.HasExternalDigest(new Uri(Path.Combine(root, "assets") + "/")),
+              "非 GitHub 来源被判成有锚点");
+        var gateFeed = MakePortableFeed(root, "gate", Ch("stable", "5.0.0"));
+        var gated = new UpdateCoordinator(gateFeed, installRoot: installRoot, currentVersion: "1.0.0");
+        var gatedSnap = await gated.CheckAsync().ConfigureAwait(false);
+        Check("非 GitHub 来源：手动检查不落 available，只给手动下载",
+              gatedSnap.Phase == UpdateSnapshot.Idle && gatedSnap.ManualOnly
+              && gatedSnap.TargetVersion == "5.0.0"
+              && (gatedSnap.Error ?? "").Contains(UpdateSnapshot.NoExternalDigest, StringComparison.Ordinal),
+              $"phase={gatedSnap.Phase} manualOnly={gatedSnap.ManualOnly} error={gatedSnap.Error}");
+        var gatedAuto = new UpdateCoordinator(gateFeed, installRoot: installRoot, currentVersion: "1.0.0");
+        var gatedAutoSnap = await gatedAuto.CheckAsync(UpdateCheckTrigger.Auto).ConfigureAwait(false);
+        Check("非 GitHub 来源：自动检查同样退出可一键升级态",
+              gatedAutoSnap.Phase == UpdateSnapshot.Idle && gatedAutoSnap.ManualOnly,
+              $"phase={gatedAutoSnap.Phase} manualOnly={gatedAutoSnap.ManualOnly}");
+        var gatedDownload = await gated.StartDownloadAsync().ConfigureAwait(false);
+        Check("非 GitHub 来源：下载被拒（没有无人值守安装入口）",
+              gatedDownload.Phase == UpdateSnapshot.Idle
+              && (gatedDownload.Error ?? "").Contains("外部摘要", StringComparison.Ordinal),
+              $"phase={gatedDownload.Phase} error={gatedDownload.Error}");
     }
 
     /// <summary>探测用的可控时钟：只提供 GetUtcNow，调度决策（NextAutoCheckDelay）

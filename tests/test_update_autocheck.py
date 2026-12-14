@@ -196,6 +196,53 @@ def test_contract_probe_auto_assertions_actually_pass():
     assert output.count("[PASS]") >= 25, "行为断言数量不足以覆盖调度/并发/预算/锁/修订"
 
 
+def test_non_github_source_cannot_reach_one_click_update():
+    """非 GitHub 来源没有可比对的外部摘要：检查阶段就不许落 available，
+    只留手动下载入口。决定是「不引入自动更新开关」，把这条口径钉在结账处。"""
+    src = COORD.read_text(encoding="utf-8")
+    assert 'JsonPropertyName("manual_only")' in src, "快照未暴露手动下载标记"
+    assert (
+        "public static bool HasExternalDigest(Uri assets) => UpdateAnchor.TryLocate(assets) is not null;"
+        in src
+    ), "外部摘要判定不再是「GitHub 资产地址」"
+    assert "_anchoredSource = anchoredSource ?? HasExternalDigest" in src, "锚点判定默认值被改松"
+    check = _cs_method(src, "private async Task<UpdateSnapshot> DoPortableCheckAsync(CheckIntent intent,")
+    assert "!_anchoredSource(bestEndpoint.Assets)" in check, "检查结算未按外部摘要锚点分流"
+    assert "manualOnly: true" in check and "UpdateSnapshot.NoExternalDigest" in check, (
+        "非 GitHub 来源未落到「只能手动下载」态"
+    )
+    assert check.index("_anchoredSource(bestEndpoint.Assets)") < check.index(
+        "UpdateSnapshot.Available);"
+    ), "锚点判定排在落 available 之后，等于放行一键升级"
+    download = _cs_method(src, "public Task<UpdateSnapshot> StartDownloadAsync(long? expectedRevision = null)")
+    assert "_manualOnly ? UpdateSnapshot.NoExternalDigest" in download, (
+        "手动下载态的下载请求未给出明确理由"
+    )
+
+
+def test_program_update_has_no_unattended_install_path():
+    """安装只有一条路：玩家点「升级」→ update_apply。后台自动检查只检查，不下载、
+    不安装；唯一的静默安装命令行属于 WebView2 运行时（用户点「更新运行时」才跑，先验签）。"""
+    rpc = RPC.read_text(encoding="utf-8")
+    assert '"update_apply" => await coordinator.ApplyAsync(' in rpc, "安装入口不再是 update_apply"
+    callers = sorted(
+        path.name
+        for path in SHELL.glob("*.cs")
+        if path.name != "RpcBridge.cs" and "coordinator.ApplyAsync(" in path.read_text(encoding="utf-8")
+    )
+    assert callers == [], f"存在非用户触发的安装入口: {callers}"
+    silent = sorted(
+        path.name
+        for path in SHELL.glob("*.cs")
+        if "/silent /install" in path.read_text(encoding="utf-8")
+    )
+    assert silent == ["WebView2RuntimeUpdater.cs"], f"静默安装命令行越界: {silent}"
+    webview = (SHELL / "WebView2RuntimeUpdater.cs").read_text(encoding="utf-8")
+    assert "VerifyAuthenticode(exe, out var signer, out var verifyError)" in webview, (
+        "运行时静默安装未先验签"
+    )
+
+
 def _cs_method(src: str, signature: str) -> str:
     start = src.index(signature)
     brace = src.index("{", start)

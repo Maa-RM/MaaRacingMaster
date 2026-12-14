@@ -22,7 +22,10 @@ public sealed record UpdateSnapshot(
     [property: JsonPropertyName("source")] string Source,
     [property: JsonPropertyName("awaiting_stable")] bool AwaitingStable,
     [property: JsonPropertyName("dismissed_version")] string? DismissedVersion,
-    [property: JsonPropertyName("auto_check")] bool AutoCheck)
+    [property: JsonPropertyName("auto_check")] bool AutoCheck,
+    // 来源没有可比对的外部摘要（非 GitHub 资产）：只能手动下载安装包，
+    // 不进入「可一键升级」态（界面据此只给「前往下载」，不给安装按钮）。
+    [property: JsonPropertyName("manual_only")] bool ManualOnly = false)
 {
     public const string ChannelStable = "stable";
     public const string ChannelPreview = "preview";
@@ -37,6 +40,9 @@ public sealed record UpdateSnapshot(
     public const string Ready = "ready";              // 已下载完成，可提交
     public const string Preparing = "preparing";      // 冻结后端 + 退出确认中
     public const string Applying = "applying";        // 已交给更新器：等本进程退出后替换
+
+    /// <summary>非 GitHub 来源的固定口径：没有外部摘要可核对，只能手动下载。</summary>
+    public const string NoExternalDigest = "该来源没有可比对的外部摘要（不是 GitHub 资产），只能手动下载安装包";
 }
 
 /// <summary>检查发起方：手动检查允许在 ready（已下载）时刷新目标；后台自动检查
@@ -128,6 +134,7 @@ public sealed class UpdateCoordinator
     private readonly Action<bool> _saveAutoCheck;                   // 后台自动检查开关落盘
     private readonly TimeProvider _time;                            // 调度/修订计时（探针可注入）
     private readonly TimeSpan _indexTimeout;                        // 单镜像索引预算（含小写重试）
+    private readonly Func<Uri, bool> _anchoredSource;               // 来源是否带外部摘要锚点（GitHub 资产）
     private readonly object _gate = new();
     private readonly SemaphoreSlim _checkGate = new(1, 1);          // 检查事务串行化（旧退出→新放行）
 
@@ -143,6 +150,7 @@ public sealed class UpdateCoordinator
     private int _progress;
     private string? _targetVersion;
     private string? _error;
+    private bool _manualOnly;                      // 目标只能手动下载（来源无外部摘要）
     private CheckIntent? _activeIntent;            // 当前已验证目标所属的事务上下文
     private UpdateRelease? _release;               // 已验证的发布清单
     private UpdateSourceEndpoint? _endpoint;       // 便携模式：锁定的来源端点
@@ -171,7 +179,8 @@ public sealed class UpdateCoordinator
                              TimeProvider? timeProvider = null,
                              TimeSpan? indexTimeout = null,
                              string? installRoot = null,
-                             string? currentVersion = null)
+                             string? currentVersion = null,
+                             Func<Uri, bool>? anchoredSource = null)
     {
         _feedSource = feedSource;
         _portable = !string.IsNullOrWhiteSpace(installRoot) && Directory.Exists(installRoot);
@@ -186,6 +195,9 @@ public sealed class UpdateCoordinator
         _autoCheckEnabled = initialAutoCheck;
         _time = timeProvider ?? TimeProvider.System;
         _indexTimeout = indexTimeout ?? TimeSpan.FromSeconds(60);
+        // 生产口径：只有 GitHub 资产地址才有可比对的外部摘要（发布资产的 digest）。
+        // 探针用本地目录/本地 HTTP 源模拟两种来源，故允许注入（仅测试接线，默认恒严）。
+        _anchoredSource = anchoredSource ?? HasExternalDigest;
         if (initialChannel == UpdateSnapshot.ChannelPreview) _channel = UpdateSnapshot.ChannelPreview;
         if (initialSource == UpdateSnapshot.SourceGithub) _source = UpdateSnapshot.SourceGithub;
         _awaitingStable = initialAwaitingStable && _channel == UpdateSnapshot.ChannelStable;
@@ -311,7 +323,7 @@ public sealed class UpdateCoordinator
             if (_phase == UpdateSnapshot.Ready)
                 return Task.FromResult(Snapshot()); // 已下载完成：重复调用幂等返回
             if (_phase != UpdateSnapshot.Available)
-                return Task.FromResult(Snapshot(BusyReason()));
+                return Task.FromResult(Snapshot(_manualOnly ? UpdateSnapshot.NoExternalDigest : BusyReason()));
             if (_activeIntent is null)
                 return Task.FromResult(Snapshot("没有可安装目标，请先检查更新"));
             release = _release;
@@ -1018,6 +1030,28 @@ public sealed class UpdateCoordinator
         }
         if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
 
+        if (bestRelease is not null && bestEndpoint is not null
+            && !_anchoredSource(bestEndpoint.Assets))
+        {
+            // 非 GitHub 来源没有可比对的外部摘要：不得进入「可一键升级」态。
+            // 自动检查同样不落 available——界面上不出现安装按钮，只留手动下载入口，
+            // 文案写明原因（决定：不引入自动更新开关，改为钉住这条口径）。
+            ShellLog.Append($"[update] 来源 {bestEndpoint.Name} 不是 GitHub，没有外部摘要可核对；"
+                            + $"新版本 {bestRelease.Version} 只给手动下载入口");
+            lock (_gate)
+            {
+                if (intent.IsStale(_phase, _epoch))
+                    return Snapshot();
+                _endpoint = null;
+                _release = null;
+                _activeIntent = null;
+                _targetVersion = bestRelease.Version;
+                return SetState(intent.Epoch, UpdateSnapshot.Idle,
+                    error: $"{bestRelease.Version}：{UpdateSnapshot.NoExternalDigest}",
+                    manualOnly: true);
+            }
+        }
+
         if (bestRelease is not null && bestEndpoint is not null)
         {
             bool clearedAwaiting = false;
@@ -1104,6 +1138,11 @@ public sealed class UpdateCoordinator
 
     private static readonly IUpdateTransport LocalTransport = new FileUpdateTransport();
 
+    /// <summary>来源是否带可比对的外部摘要：只有 GitHub 发布资产地址（
+    /// releases/download 前缀）能反推出 owner/repo 去取 digest。本地目录、镜像（CNB）
+    /// 都拿不到 GitHub 侧摘要——自研清单只能自证，不能当作外部锚点。</summary>
+    public static bool HasExternalDigest(Uri assets) => UpdateAnchor.TryLocate(assets) is not null;
+
     /// <summary>来源端点对应的传输：file:// 用于本地演练，其余走 HTTP。</summary>
     private static IUpdateTransport TransportForEndpoint(UpdateSourceEndpoint endpoint)
         => endpoint.Marker.IsFile ? LocalTransport : new HttpUpdateTransport(TimeSpan.FromMinutes(5));
@@ -1143,12 +1182,14 @@ public sealed class UpdateCoordinator
     /// <summary>持锁状态下唯一的状态翻转出口：revision 只在实质变化时递增；
     /// 世代不符即丢弃迟到回写（epoch 由发起方在事务开始时捕获）。
     /// 目标版本不在此处隐式改写——清空目标由调用方显式置 null。</summary>
-    private UpdateSnapshot SetState(long epoch, string phase, int? progress = null, string? error = null)
+    private UpdateSnapshot SetState(long epoch, string phase, int? progress = null, string? error = null,
+                                    bool manualOnly = false)
     {
         if (epoch != _epoch) return Snapshot();
         _phase = phase;
         if (progress.HasValue) _progress = progress.Value;
         _error = error;
+        _manualOnly = manualOnly;
         if (phase == UpdateSnapshot.Idle)
         {
             _progress = 0;
@@ -1165,6 +1206,7 @@ public sealed class UpdateCoordinator
     {
         var effError = error ?? _error;
         return new UpdateSnapshot(_phase, _progress, _targetVersion, effError, _revision,
-            _snapshotPortable, _channel, _source, _awaitingStable, _dismissedVersion, _autoCheckEnabled);
+            _snapshotPortable, _channel, _source, _awaitingStable, _dismissedVersion, _autoCheckEnabled,
+            _manualOnly);
     }
 }

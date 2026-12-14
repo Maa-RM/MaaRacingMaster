@@ -241,7 +241,10 @@ internal static class PortableUpdateProbe
                 initialSource: "probe",
                 savePreferences: (_, _, _) => { },
                 saveDismissedVersion: _ => { },
-                saveAutoCheck: _ => { });
+                saveAutoCheck: _ => { },
+                // 本节验证的是下载/暂存/交接机制，源是本地目录；「非 GitHub 只能手动下载」
+                // 由 -- auto 模式里的锚点用例按默认判定单独验证。
+                anchoredSource: _ => true);
             coordinator.ApplyingStarted += () => applyingFired = true;
 
             var checkedSnapshot = await coordinator.CheckAsync();

@@ -218,12 +218,15 @@
         };
       case 'idle':
         if (snapshot.error) {
-          // 当前运行方式不支持自动升级 / 来源未配置：给手动入口而不是
-          // 「重新检查」——后者只会把同一句错误再刷一遍，玩家找不到出口。
-          const manual = snapshot.managed === false || /未配置/.test(snapshot.error);
+          // 当前运行方式不支持自动升级 / 来源未配置 / 来源没有外部摘要（只能手动下载）：
+          // 给手动入口而不是「重新检查」——后者只会把同一句错误再刷一遍，玩家找不到出口。
+          const manual = snapshot.managed === false || snapshot.manual_only === true
+            || /未配置/.test(snapshot.error);
           return manual
             ? {
-                icon: 'alert', tone: 'err', title: '自动升级当前不可用', meta: snapshot.error,
+                icon: 'alert', tone: 'err',
+                title: snapshot.manual_only ? '请手动下载更新' : '自动升级当前不可用',
+                meta: snapshot.error,
                 action: { label: '前往下载', icon: 'arrow-up-right', run: openDownloadPage },
               }
             : {
