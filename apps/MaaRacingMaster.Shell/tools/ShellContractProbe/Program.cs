@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading;
@@ -132,21 +133,30 @@ internal static class Program
         var installRoot = Path.Combine(root, "install");
         Directory.CreateDirectory(installRoot);
 
+        var permissiveAnchor = new UpdateAnchorClient(new StubAnchorTransport(),
+            new GithubRepo("Maa-RM", "MaaRacingMaster"));
+        var settingsServers = new List<SlowHttpServer>();
+        string HttpOf(string feedDir)
+        {
+            var server = new SlowHttpServer(feedDir, TimeSpan.Zero, TimeSpan.Zero);
+            settingsServers.Add(server);
+            return $"http://127.0.0.1:{server.Port}";
+        }
+
         UpdateCoordinator Coord(string? feed = null, string? channel = null,
                                 string? source = null, string? dismissed = null,
                                 Action<string?>? saveDismissed = null)
             => new(feed, initialChannel: channel, initialSource: source,
                    initialDismissedVersion: dismissed, installRoot: installRoot,
                    currentVersion: "1.0.0", saveDismissedVersion: saveDismissed,
-                   // 探针用本地目录/本地 HTTP 源模拟来源；「非 GitHub 只能手动下载」这条
-                   // 口径由本节末尾两条专用用例按默认判定单独验证，其余用例放开以免
-                   // 重复覆盖同一分支。
-                   anchoredSource: _ => true);
+                   // 探针用本地目录/本地 HTTP 源模拟来源；锚点桩一律返回可取的摘要。
+                   // 「离线目录 / GitHub 摘要不可得 → 手动下载」由本节末尾专用用例按默认判定验证。
+                   anchorFactory: _ => permissiveAnchor);
 
         // ① 渠道是用户设置：默认显式 stable，不依赖安装包烧录的渠道。
         var defaultFeed = MakePortableFeed(root, "default",
             Ch("stable", "9.0.0"), Ch("preview", "2.0.0"));
-        var defSnap = await Coord(defaultFeed).CheckAsync();
+        var defSnap = await Coord(HttpOf(defaultFeed)).CheckAsync();
         Check("默认构造 → 显式走稳定轨索引",
               defSnap.Phase == UpdateSnapshot.Available && defSnap.TargetVersion == "9.0.0"
               && defSnap.Channel == UpdateSnapshot.ChannelStable,
@@ -155,7 +165,7 @@ internal static class Program
         // ② 切渠道：preview → stable，真的换索引。
         var channelFeed = MakePortableFeed(root, "channel",
             Ch("stable", "9.0.0"), Ch("preview", "2.0.0"));
-        var ch = Coord(channelFeed, channel: UpdateSnapshot.ChannelPreview);
+        var ch = Coord(HttpOf(channelFeed), channel: UpdateSnapshot.ChannelPreview);
         var chPreview = await ch.CheckAsync();
         Check("显式测试渠道 → 读 preview 索引",
               chPreview.Phase == UpdateSnapshot.Available && chPreview.TargetVersion == "2.0.0",
@@ -169,7 +179,7 @@ internal static class Program
         //    如实标记「等待稳定轨追上」，不假装「已是最新」。
         var downgradeFeed = MakePortableFeed(root, "downgrade",
             Ch("stable", "0.5.0"), Ch("preview", "2.0.0"));
-        var dg = Coord(downgradeFeed, channel: UpdateSnapshot.ChannelPreview);
+        var dg = Coord(HttpOf(downgradeFeed), channel: UpdateSnapshot.ChannelPreview);
         await dg.CheckAsync();
         var dgSwitch = await dg.SetChannelAsync(UpdateSnapshot.ChannelStable);
         Check("切回稳定轨且稳定版未追上 → 等待标记为真且无降级目标",
@@ -181,7 +191,9 @@ internal static class Program
         //    便携协议按「全源最高版本」选目标，故 github 地址先不就绪，切源后再补上清单。
         var cnbFeed = MakePortableFeed(root, "cnb", Ch("stable", "3.0.0"));
         var ghPending = Path.Combine(root, "github");
-        var sc = Coord($"cnb|{cnbFeed}\ngithub|{ghPending}");
+        var cnbSource = HttpOf(cnbFeed);
+        var ghSource = HttpOf(ghPending);
+        var sc = Coord($"cnb|{cnbSource}\ngithub|{ghSource}");
         var scCnb = await sc.CheckAsync();
         Check("首选 cnb → available 且带目标",
               scCnb.Phase == UpdateSnapshot.Available && scCnb.TargetVersion == "3.0.0",
@@ -200,7 +212,7 @@ internal static class Program
         // ⑤ 首选不可达 → 回退其余等价地址（同一货架，不存在「跨组回退」）。
         var deadDir = Path.Combine(root, "dead");
         Directory.CreateDirectory(deadDir); // 空目录 = 镜像未就绪
-        var fallback = Coord($"cnb|{deadDir}\ngithub|{ghPending}");
+        var fallback = Coord($"cnb|{deadDir}\ngithub|{ghSource}");
         var fbSnap = await fallback.CheckAsync();
         Check("首选不可达 → 回退其余地址完成检查",
               fbSnap.Phase == UpdateSnapshot.Available && fbSnap.TargetVersion == "4.0.0",
@@ -213,7 +225,7 @@ internal static class Program
             Ch("stable", "2.0.0"), Ch("preview", "1.5.0"));
         using var slow = new SlowHttpServer(slowFeed,
             TimeSpan.FromMilliseconds(1000), TimeSpan.FromSeconds(6));
-        var epochFeed = $"cnb|http://127.0.0.1:{slow.Port}\ngithub|{cnbFeed}";
+        var epochFeed = $"cnb|http://127.0.0.1:{slow.Port}\ngithub|{cnbSource}";
         var ep = Coord(epochFeed, channel: UpdateSnapshot.ChannelPreview);
         var inFlight = ep.CheckAsync();
         await Task.Delay(100);
@@ -237,7 +249,7 @@ internal static class Program
         // ⑦ 本次更新不再提示：按目标版本记住并落盘；取消后清除。
         var dismissFeed = MakePortableFeed(root, "dismiss", Ch("stable", "6.0.0"));
         string? savedDismissed = null;
-        var dm = Coord(dismissFeed, saveDismissed: v => savedDismissed = v);
+        var dm = Coord(HttpOf(dismissFeed), saveDismissed: v => savedDismissed = v);
         var dmUp = await dm.CheckAsync();
         var dmSet = dm.SetDismissed(true);
         Check("标记本次更新不再提示 → 记住目标版本并落盘",
@@ -249,7 +261,7 @@ internal static class Program
         Check("取消不再提示 → 清除标记并落盘",
               dmClear.DismissedVersion is null && savedDismissed is null,
               $"dismissed={dmClear.DismissedVersion} saved={savedDismissed}");
-        var dmRestart = Coord(dismissFeed, dismissed: "6.0.0");
+        var dmRestart = Coord(HttpOf(dismissFeed), dismissed: "6.0.0");
         var dmRestartUp = await dmRestart.CheckAsync();
         Check("重启后同一目标仍保持不再提示",
               dmRestartUp.DismissedVersion == "6.0.0",
@@ -271,6 +283,7 @@ internal static class Program
               && npSource.Phase == UpdateSnapshot.Unavailable && !npSource.Managed
               && !string.IsNullOrEmpty(npSource.Error),
               $"channel={npChannel.Phase}/{npChannel.Error} source={npSource.Phase}/{npSource.Error}");
+        foreach (var server in settingsServers) server.Dispose();
     }
 
     // ---------- 自动检查合同 ----------
@@ -292,15 +305,19 @@ internal static class Program
         Directory.CreateDirectory(Path.Combine(installRoot, "program"));
         var interval = TimeSpan.FromHours(1);
 
+        var permissiveAnchor = new UpdateAnchorClient(new StubAnchorTransport(),
+            new GithubRepo("Maa-RM", "MaaRacingMaster"));
         UpdateCoordinator Coord(string feed, TimeProvider? clock = null, TimeSpan? timeout = null)
             => new(feed, installRoot: installRoot, currentVersion: "1.0.0",
                    timeProvider: clock, indexTimeout: timeout,
-                   anchoredSource: _ => true);
+                   anchorFactory: _ => permissiveAnchor);
 
         // ① 调度锚点（可控时钟）
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
         var schedFeed = MakePortableFeed(root, "sched", Ch("stable", "6.0.0"));
-        var sched = Coord(schedFeed, clock);
+        using var schedServer = new SlowHttpServer(schedFeed, TimeSpan.Zero, TimeSpan.Zero);
+        var schedSource = $"cnb|http://127.0.0.1:{schedServer.Port}";
+        var sched = Coord(schedSource, clock);
         Check("调度：启动即到期（首次检查不额外延迟）",
               sched.NextAutoCheckDelay(clock.GetUtcNow(), interval) == TimeSpan.Zero,
               $"delay={sched.NextAutoCheckDelay(clock.GetUtcNow(), interval)}");
@@ -332,7 +349,7 @@ internal static class Program
               sched.NextAutoCheckDelay(clock.GetUtcNow(), interval) == TimeSpan.Zero,
               $"delay={sched.NextAutoCheckDelay(clock.GetUtcNow(), interval)}");
         var resumeClock = new ManualTimeProvider(new DateTimeOffset(2026, 2, 1, 0, 0, 0, TimeSpan.Zero));
-        var resume = Coord(schedFeed, resumeClock);
+        var resume = Coord(schedSource, resumeClock);
         await resume.CheckAsync(UpdateCheckTrigger.Auto).ConfigureAwait(false);
         resume.SetAutoCheck(false);
         resumeClock.Advance(TimeSpan.FromMinutes(10));
@@ -340,7 +357,7 @@ internal static class Program
         Check("调度：重新启用且锚点未过期 → 剩余等待",
               resume.NextAutoCheckDelay(resumeClock.GetUtcNow(), interval) == TimeSpan.FromMinutes(50),
               $"delay={resume.NextAutoCheckDelay(resumeClock.GetUtcNow(), interval)}");
-        var restarted = Coord(schedFeed, clock);
+        var restarted = Coord(schedSource, clock);
         Check("调度：重启进程（本进程无已完成检查）→ 立即到期",
               restarted.NextAutoCheckDelay(clock.GetUtcNow(), interval) == TimeSpan.Zero,
               $"delay={restarted.NextAutoCheckDelay(clock.GetUtcNow(), interval)}");
@@ -462,7 +479,8 @@ internal static class Program
 
         // ⑤ 修订号准入：过期界面的下载/忽略被拒，当前修订生效
         var revFeed = MakePortableFeed(root, "rev", Ch("stable", "4.0.0"));
-        var rev = Coord(revFeed);
+        using var revServer = new SlowHttpServer(revFeed, TimeSpan.Zero, TimeSpan.Zero);
+        var rev = Coord($"cnb|http://127.0.0.1:{revServer.Port}");
         var revSnap = await rev.CheckAsync().ConfigureAwait(false);
         var stale = revSnap.Revision + 100; // 一定不是当前修订
         var staleDownload = await rev.StartDownloadAsync(stale).ConfigureAwait(false);
@@ -483,7 +501,8 @@ internal static class Program
 
         // ⑥ 推送回调：自动检查成功触发，手动检查不触发
         var pushFeed = MakePortableFeed(root, "push", Ch("stable", "3.0.0"));
-        var push = Coord(pushFeed);
+        using var pushServer = new SlowHttpServer(pushFeed, TimeSpan.Zero, TimeSpan.Zero);
+        var push = Coord($"cnb|http://127.0.0.1:{pushServer.Port}");
         UpdateSnapshot? pushed = null;
         push.AutoCheckCommitted += s => pushed = s;
         await push.CheckAsync(UpdateCheckTrigger.Auto).ConfigureAwait(false);
@@ -500,7 +519,8 @@ internal static class Program
 
         // ⑦ 调度器启动立即执行首轮
         var loopFeed = MakePortableFeed(root, "loop", Ch("stable", "2.0.0"));
-        var loopCoord = Coord(loopFeed);
+        using var loopServer = new SlowHttpServer(loopFeed, TimeSpan.Zero, TimeSpan.Zero);
+        var loopCoord = Coord($"cnb|http://127.0.0.1:{loopServer.Port}");
         using (var scheduler = new UpdateAutoCheck(loopCoord, interval: interval))
         {
             scheduler.Start();
@@ -511,35 +531,50 @@ internal static class Program
                   $"phase={loopSnap.Phase} target={loopSnap.TargetVersion}");
         }
 
-        // ⑧ 外部摘要锚点：只有 GitHub 发布资产地址有可比对的摘要。非 GitHub 来源
-        // （镜像 / 本地目录）不得进入「可一键升级」态——不出现安装按钮，只留手动下载入口。
-        Check("锚点判定：GitHub 发布资产地址算有外部摘要",
-              UpdateCoordinator.HasExternalDigest(
-                  new Uri("https://github.com/Maa-RM/MaaRacingMaster/releases/download")),
-              "GitHub 资产地址被判成没有锚点");
-        Check("锚点判定：镜像与本地目录都算没有外部摘要",
-              !UpdateCoordinator.HasExternalDigest(
-                  new Uri("https://cnb.cool/Maa-RM/MaaRacingMaster/-/releases/download"))
-              && !UpdateCoordinator.HasExternalDigest(new Uri(Path.Combine(root, "assets") + "/")),
-              "非 GitHub 来源被判成有锚点");
-        var gateFeed = MakePortableFeed(root, "gate", Ch("stable", "5.0.0"));
-        var gated = new UpdateCoordinator(gateFeed, installRoot: installRoot, currentVersion: "1.0.0");
-        var gatedSnap = await gated.CheckAsync().ConfigureAwait(false);
-        Check("非 GitHub 来源：手动检查不落 available，只给手动下载",
-              gatedSnap.Phase == UpdateSnapshot.Idle && gatedSnap.ManualOnly
-              && gatedSnap.TargetVersion == "5.0.0"
-              && (gatedSnap.Error ?? "").Contains(UpdateSnapshot.NoExternalDigest, StringComparison.Ordinal),
-              $"phase={gatedSnap.Phase} manualOnly={gatedSnap.ManualOnly} error={gatedSnap.Error}");
-        var gatedAuto = new UpdateCoordinator(gateFeed, installRoot: installRoot, currentVersion: "1.0.0");
-        var gatedAutoSnap = await gatedAuto.CheckAsync(UpdateCheckTrigger.Auto).ConfigureAwait(false);
-        Check("非 GitHub 来源：自动检查同样退出可一键升级态",
-              gatedAutoSnap.Phase == UpdateSnapshot.Idle && gatedAutoSnap.ManualOnly,
-              $"phase={gatedAutoSnap.Phase} manualOnly={gatedAutoSnap.ManualOnly}");
-        var gatedDownload = await gated.StartDownloadAsync().ConfigureAwait(false);
-        Check("非 GitHub 来源：下载被拒（没有无人值守安装入口）",
-              gatedDownload.Phase == UpdateSnapshot.Idle
-              && (gatedDownload.Error ?? "").Contains("外部摘要", StringComparison.Ordinal),
-              $"phase={gatedDownload.Phase} error={gatedDownload.Error}");
+        // ⑧ 锚点口径：传输可以走镜像，哈希锚点在 GitHub。
+        Check("仓库坐标：GitHub 发布资产地址可反推仓",
+              UpdateAnchor.TryLocate(new Uri("https://github.com/Maa-RM/MaaRacingMaster/releases/download")) is not null,
+              "GitHub 资产地址反推不到仓库");
+        Check("仓库坐标：镜像与本地目录自身反推不到 GitHub 仓",
+              UpdateAnchor.TryLocate(new Uri("https://cnb.cool/Maa-RM/MaaRacingMaster/-/releases/download")) is null
+              && UpdateAnchor.TryLocate(new Uri(Path.Combine(root, "assets") + "/")) is null,
+              "非 GitHub 来源被反推出仓库");
+
+        // 离线目录：没有 GitHub 对应物，不调 API，只给手动下载入口。
+        var offlineFeed = MakePortableFeed(root, "offline", Ch("stable", "5.0.0"));
+        var offline = new UpdateCoordinator(offlineFeed, installRoot: installRoot, currentVersion: "1.0.0");
+        var offlineSnap = await offline.CheckAsync().ConfigureAwait(false);
+        Check("离线目录：不落 available，只给手动下载入口",
+              offlineSnap.Phase == UpdateSnapshot.Idle && offlineSnap.ManualOnly
+              && offlineSnap.TargetVersion == "5.0.0"
+              && (offlineSnap.Error ?? "").Contains("离线", StringComparison.Ordinal),
+              $"phase={offlineSnap.Phase} manualOnly={offlineSnap.ManualOnly} error={offlineSnap.Error}");
+
+        // HTTP 镜像：GitHub 摘要可取 → 放行一键升级；摘要不可得 → 退回手动下载。
+        var mirrorFeed = MakePortableFeed(root, "mirror", Ch("stable", "5.0.0"));
+        using var mirrorServer = new SlowHttpServer(mirrorFeed, TimeSpan.Zero, TimeSpan.Zero);
+        var mirrorSource = $"cnb|http://127.0.0.1:{mirrorServer.Port}";
+        var mirrorOk = new UpdateCoordinator(mirrorSource, installRoot: installRoot, currentVersion: "1.0.0",
+            anchorFactory: _ => new UpdateAnchorClient(new StubAnchorTransport(),
+                new GithubRepo("Maa-RM", "MaaRacingMaster")));
+        var mirrorOkSnap = await mirrorOk.CheckAsync().ConfigureAwait(false);
+        Check("镜像来源：GitHub 摘要可取 → 允许一键升级",
+              mirrorOkSnap.Phase == UpdateSnapshot.Available && mirrorOkSnap.TargetVersion == "5.0.0",
+              $"phase={mirrorOkSnap.Phase} target={mirrorOkSnap.TargetVersion} error={mirrorOkSnap.Error}");
+        var mirrorDown = new UpdateCoordinator(mirrorSource, installRoot: installRoot, currentVersion: "1.0.0",
+            anchorFactory: _ => new UpdateAnchorClient(new StubAnchorTransport(true),
+                new GithubRepo("Maa-RM", "MaaRacingMaster")));
+        var mirrorDownSnap = await mirrorDown.CheckAsync().ConfigureAwait(false);
+        Check("镜像来源：GitHub 摘要不可得 → 退回手动下载",
+              mirrorDownSnap.Phase == UpdateSnapshot.Idle && mirrorDownSnap.ManualOnly
+              && (mirrorDownSnap.Error ?? "").Contains("摘要", StringComparison.Ordinal)
+              && (mirrorDownSnap.Error ?? "").Contains("手动安装", StringComparison.Ordinal),
+              $"phase={mirrorDownSnap.Phase} manualOnly={mirrorDownSnap.ManualOnly} error={mirrorDownSnap.Error}");
+        var mirrorDownload = await mirrorDown.StartDownloadAsync().ConfigureAwait(false);
+        Check("手动下载态：下载请求被拒",
+              mirrorDownload.Phase == UpdateSnapshot.Idle
+              && (mirrorDownload.Error ?? "").Contains("外部摘要", StringComparison.Ordinal),
+              $"phase={mirrorDownload.Phase} error={mirrorDownload.Error}");
     }
 
     /// <summary>探测用的可控时钟：只提供 GetUtcNow，调度决策（NextAutoCheckDelay）
@@ -572,25 +607,44 @@ internal static class Program
     /// <summary>本地最小 HTTP 便携源（TcpListener，无 URL ACL 依赖）：
     /// latest_release.json 计索引请求，标记与清单共用 _indexDelay/Down/取消令牌，
     /// .zip 请求挂起模拟大文件下载。Dispose 即停服。</summary>
+    /// <summary>探针锚点桩：默认返回固定 sha256 摘要；throwOnGet 模拟 API 不可达。</summary>
+    private sealed class StubAnchorTransport : IUpdateTransport
+    {
+        private readonly bool _throwOnGet;
+
+        public StubAnchorTransport(bool throwOnGet = false) => _throwOnGet = throwOnGet;
+
+        public Task<string> GetStringAsync(Uri uri, CancellationToken cancellationToken)
+        {
+            if (_throwOnGet)
+                throw new HttpRequestException("connection refused");
+            var tag = uri.Segments.Last().TrimEnd('/');
+            var version = tag.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? tag[1..] : tag;
+            var assetName = $"MaaRacingMaster-{version}-win-x64.zip";
+            var digest = "sha256:" + new string('a', 64);
+            var json = "{\"tag_name\":\"" + tag + "\",\"assets\":[{\"name\":\"" + assetName
+                       + "\",\"size\":1,\"digest\":\"" + digest + "\"}]}";
+            return Task.FromResult(json);
+        }
+
+        public Task DownloadAsync(Uri uri, string destination, IProgress<long>? bytes, CancellationToken cancellationToken)
+            => Task.CompletedTask;
+    }
+
     private sealed class SlowHttpServer : IDisposable
     {
         private readonly TcpListener _listener;
         private readonly CancellationTokenSource _cts = new();
-        private readonly Dictionary<string, byte[]> _files;
+        private readonly string _root;
         private TimeSpan _indexDelay;
         private readonly TimeSpan _packageDelay;
         private int _indexRequests;
 
         public SlowHttpServer(string root, TimeSpan indexDelay, TimeSpan packageDelay)
         {
+            _root = root;
             _indexDelay = indexDelay;
             _packageDelay = packageDelay;
-            _files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
-            foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-            {
-                var rel = Path.GetRelativePath(root, file).Replace('\\', '/');
-                _files[rel] = File.ReadAllBytes(file);
-            }
             _listener = new TcpListener(System.Net.IPAddress.Loopback, 0);
             _listener.Start();
             Port = ((System.Net.IPEndPoint)_listener.LocalEndpoint).Port;
@@ -649,13 +703,17 @@ internal static class Program
                     return;
                 }
                 await Task.Delay(_indexDelay, _cts.Token);
-                if (!_files.TryGetValue(relative, out var body))
+                var rootFull = Path.GetFullPath(_root);
+                var asset = Path.GetFullPath(Path.Combine(_root, relative));
+                if (!asset.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase)
+                    || !File.Exists(asset))
                 {
                     await stream.WriteAsync(
                         System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
                         _cts.Token);
                     return;
                 }
+                var body = await File.ReadAllBytesAsync(asset, _cts.Token);
                 await stream.WriteAsync(
                     System.Text.Encoding.ASCII.GetBytes(
                         $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n"),

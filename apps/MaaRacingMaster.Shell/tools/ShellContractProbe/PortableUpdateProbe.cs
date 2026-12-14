@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -233,18 +234,34 @@ internal static class PortableUpdateProbe
             var fakeLauncher = Path.Combine(installRoot, "MaaRacingMaster.exe");
             File.Copy(Environment.ProcessPath!, fakeLauncher, overwrite: true);
 
-            var applyingFired = false;
-            var coordinator = new UpdateCoordinator(
+            // 离线目录：没有 GitHub 对应物，检查只给手动入口（不硬接 API）。
+            var offlineCoord = new UpdateCoordinator(
                 feedSource: "probe|" + feed,
                 installRoot: installRoot,
                 currentVersion: "1.1.0",
-                initialSource: "probe",
+                initialSource: "probe");
+            var offlineSnap = await offlineCoord.CheckAsync().ConfigureAwait(false);
+            Program.Check("本地目录离线来源 → 手动下载入口",
+                offlineSnap.Phase == UpdateSnapshot.Idle && offlineSnap.ManualOnly
+                && offlineSnap.TargetVersion == "1.2.0"
+                && (offlineSnap.Error ?? "").Contains("离线", StringComparison.Ordinal),
+                $"phase={offlineSnap.Phase} manualOnly={offlineSnap.ManualOnly} error={offlineSnap.Error}");
+
+            // 协调器接入：HTTP 镜像源 + GitHub 摘要可取 → 检查 → 下载暂存 → 提交交接。
+            // 回环 HTTP 服务喂同一份夹具；锚点桩按真实整包摘要返回 GitHub digest。
+            using var mirrorServer = new LoopbackFeedServer(feed);
+            var anchorTransport = new AnchorDigestStub(UpdateTree.HashFile(fullZip));
+            var applyingFired = false;
+            var coordinator = new UpdateCoordinator(
+                feedSource: $"cnb|http://127.0.0.1:{mirrorServer.Port}",
+                installRoot: installRoot,
+                currentVersion: "1.1.0",
+                initialSource: "cnb",
                 savePreferences: (_, _, _) => { },
                 saveDismissedVersion: _ => { },
                 saveAutoCheck: _ => { },
-                // 本节验证的是下载/暂存/交接机制，源是本地目录；「非 GitHub 只能手动下载」
-                // 由 -- auto 模式里的锚点用例按默认判定单独验证。
-                anchoredSource: _ => true);
+                anchorFactory: _ => new UpdateAnchorClient(anchorTransport,
+                    new GithubRepo("Maa-RM", "MaaRacingMaster")));
             coordinator.ApplyingStarted += () => applyingFired = true;
 
             var checkedSnapshot = await coordinator.CheckAsync();
@@ -519,8 +536,8 @@ internal static class PortableUpdateProbe
             .ConfigureAwait(false);
         Program.Check("GitHub API 不可达 → 拒绝并提示手动下载",
             unreachable.Threw
-            && unreachable.Message.Contains("读不到", StringComparison.Ordinal)
-            && unreachable.Message.Contains("手动下载", StringComparison.Ordinal),
+            && unreachable.Message.Contains("摘要", StringComparison.Ordinal)
+            && unreachable.Message.Contains("手动安装", StringComparison.Ordinal),
             unreachable.Message);
 
         // 6. 资产名对不上（清单指向的资产在 GitHub 上不存在）→ 拒绝。
@@ -558,6 +575,23 @@ internal static class PortableUpdateProbe
             Program.Check("GitHub 来源缺锚点客户端 → 拒绝",
                 ex.Message.Contains("没有摘要锚点", StringComparison.Ordinal), ex.Message);
         }
+
+        // 8b. 镜像形状（非 GitHub 主机）的 HTTP 来源同样必须接锚点客户端：缺了直接拒绝，
+        // 不给自研清单自证留后门。
+        var mirrorBase = new Uri("https://cnb.cool/Maa-RM/MaaRacingMaster/-/releases/download");
+        try
+        {
+            var mirrorBare = new UpdateStager(For(_ => ""), cache);
+            await mirrorBare.StageAsync(release, mirrorBase, "1.0.0", contentRoot,
+                    Path.Combine(work, "anchor-h2"), null, CancellationToken.None)
+                .ConfigureAwait(false);
+            Program.Check("镜像 HTTP 来源缺锚点客户端 → 拒绝", false, "没有拒绝");
+        }
+        catch (UpdateProtocolException ex)
+        {
+            Program.Check("镜像 HTTP 来源缺锚点客户端 → 拒绝",
+                ex.Message.Contains("没有摘要锚点", StringComparison.Ordinal), ex.Message);
+        }
     }
 
     /// <summary>探针用的更新传输桩：文本按闭包给，下载一律拷同一份真 ZIP。</summary>
@@ -588,6 +622,115 @@ internal static class PortableUpdateProbe
             File.Copy(_file(uri), destination, overwrite: true);
             bytes?.Report(new FileInfo(destination).Length);
             return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>锚点桩：GitHub 侧摘要固定返回真实整包摘要；下载不产生副作用。</summary>
+    private sealed class AnchorDigestStub : IUpdateTransport
+    {
+        private readonly string _digest;
+
+        public AnchorDigestStub(string digest) => _digest = digest;
+
+        public Task<string> GetStringAsync(Uri uri, CancellationToken cancellationToken)
+        {
+            var json = JsonSerializer.Serialize(new
+            {
+                tag_name = "v1.2.0",
+                assets = new[]
+                {
+                    new { name = "MaaRacingMaster-1.2.0-win-x64.zip", size = 1,
+                          digest = "sha256:" + _digest },
+                },
+            });
+            return Task.FromResult(json);
+        }
+
+        public Task DownloadAsync(Uri uri, string destination, IProgress<long>? bytes,
+                                  CancellationToken cancellationToken)
+            => Task.CompletedTask;
+    }
+
+    /// <summary>回环 HTTP 源：把探针夹具目录按「根下 latest_release.json + assets/tag/文件」对外提供。</summary>
+    private sealed class LoopbackFeedServer : IDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly CancellationTokenSource _cts = new();
+        private readonly string _feedRoot;
+
+        public LoopbackFeedServer(string feedRoot)
+        {
+            _feedRoot = feedRoot;
+            _listener = new TcpListener(System.Net.IPAddress.Loopback, 0);
+            _listener.Start();
+            Port = ((System.Net.IPEndPoint)_listener.LocalEndpoint).Port;
+            _ = AcceptLoopAsync();
+        }
+
+        public int Port { get; }
+
+        private async Task AcceptLoopAsync()
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                TcpClient client;
+                try { client = await _listener.AcceptTcpClientAsync().WaitAsync(_cts.Token); }
+                catch { break; }
+                _ = HandleAsync(client);
+            }
+        }
+
+        private async Task HandleAsync(TcpClient client)
+        {
+            try
+            {
+                using var _ = client;
+                var stream = client.GetStream();
+                var head = new byte[4096];
+                var n = await stream.ReadAsync(head, _cts.Token);
+                var text = System.Text.Encoding.ASCII.GetString(head, 0, n);
+                var m0 = text.IndexOf(' ') + 1;
+                var m1 = m0 > 0 ? text.IndexOf(' ', m0) : -1;
+                var path = m1 > m0 ? text[m0..m1] : "/";
+
+                byte[]? body = null;
+                if (path.TrimEnd('/') == "/latest_release.json")
+                {
+                    body = await File.ReadAllBytesAsync(
+                        Path.Combine(_feedRoot, "latest_release.json"), _cts.Token);
+                }
+                else
+                {
+                    var rel = path.TrimStart('/');
+                    var asset = Path.GetFullPath(Path.Combine(_feedRoot, "assets", rel));
+                    var assetsRoot = Path.GetFullPath(Path.Combine(_feedRoot, "assets"));
+                    if (asset.StartsWith(assetsRoot, StringComparison.OrdinalIgnoreCase)
+                        && File.Exists(asset))
+                    {
+                        body = await File.ReadAllBytesAsync(asset, _cts.Token);
+                    }
+                }
+
+                if (body is null)
+                {
+                    await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                        _cts.Token);
+                    return;
+                }
+                await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(
+                    $"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream"
+                    + $"\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n"),
+                    _cts.Token);
+                await stream.WriteAsync(body, _cts.Token);
+            }
+            catch { /* 客户端断开不影响结论 */ }
+        }
+
+        public void Dispose()
+        {
+            _cts.Cancel();
+            try { _listener.Stop(); } catch { /* 已停止 */ }
         }
     }
 

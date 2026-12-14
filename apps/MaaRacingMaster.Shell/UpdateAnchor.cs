@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -56,6 +57,24 @@ public static class UpdateAnchor
             || !segments[3].Equals("download", StringComparison.OrdinalIgnoreCase)) return null;
         if (segments[0].Length == 0 || segments[1].Length == 0) return null;
         return new GithubRepo(segments[0], segments[1]);
+    }
+
+    /// <summary>
+    /// 从端点集合里解析本次更新要核对的 GitHub 仓库坐标：优先用所选来源自己的
+    /// GitHub 形状地址；选不到时退而取集合里另一个 GitHub 端点（镜像与 GitHub 同源，
+    /// 资产是同一批）；都没有返回 null（本地目录等离线来源，谈不上锚点）。
+    /// </summary>
+    public static GithubRepo? ResolveRepo(IReadOnlyList<UpdateSourceEndpoint> endpoints,
+                                          Uri chosenAssets)
+    {
+        var direct = TryLocate(chosenAssets);
+        if (direct is not null) return direct;
+        foreach (var endpoint in endpoints)
+        {
+            var viaOther = TryLocate(endpoint.Assets);
+            if (viaOther is not null) return viaOther;
+        }
+        return null;
     }
 
     /// <summary>某个 tag 的发布详情（含全部资产与各自 digest）。</summary>
@@ -151,23 +170,52 @@ public static class UpdateAnchor
 public sealed class UpdateAnchorClient
 {
     private readonly IUpdateTransport _transport;
+    private readonly GithubRepo? _repoOverride;
 
-    public UpdateAnchorClient(IUpdateTransport transport) => _transport = transport;
+    /// <param name="repoOverride">镜像/自建源没有自己的 GitHub 形状地址，仓库坐标由
+    /// 调用方按「同源 GitHub 仓」显式给出；不传则从资产地址反推（GitHub 直连源）。</param>
+    public UpdateAnchorClient(IUpdateTransport transport, GithubRepo? repoOverride = null)
+    {
+        _transport = transport;
+        _repoOverride = repoOverride;
+    }
 
-    /// <summary>
-    /// 核对一个已下载资产。返回 null 表示核对通过；返回文本表示「来源不是 GitHub，
-    /// 没有锚点可比」（由调用方记进更新说明，让玩家看得见这里少了一道校验）。
-    /// </summary>
+    /// <summary>检查阶段用：GitHub 上该资产的摘要是否可取。返回 GitHub 记录的摘要
+    /// （小写十六进制）；任何对不上都抛 <see cref="UpdateAnchorException"/>，不退化成只信清单。</summary>
+    public async Task<string> ProbeDigestAsync(string tag, string assetName,
+                                               CancellationToken cancellationToken)
+    {
+        if (_repoOverride is null)
+            throw new UpdateAnchorException(NoRepoMessage);
+        return await FetchDigestAsync(_repoOverride, tag, assetName, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>核对已下载资产的本机字节与 GitHub 记录摘要一致。返回 null 表示通过；
+    /// 来源没有 GitHub 对应物（离线目录）时返回一条说明文本，由调用方记进更新说明。</summary>
     public async Task<string?> VerifyAsync(Uri assetsBase, string tag, string assetName,
                                            string localSha256, CancellationToken cancellationToken)
     {
-        var repo = UpdateAnchor.TryLocate(assetsBase);
+        var repo = _repoOverride ?? UpdateAnchor.TryLocate(assetsBase);
         if (repo is null)
         {
-            return $"更新源 {assetsBase.Host} 不是 GitHub，没有 GitHub 侧摘要可核对"
-                   + "（仍按清单摘要校验；镜像/自建源改成 GitHub 或手工核对校验和才能补上这一道）";
+            return $"更新源 {assetsBase.Host} 没有 GitHub 侧摘要可核对（离线来源；请手动核对校验和）";
         }
+        var expected = await FetchDigestAsync(repo, tag, assetName, cancellationToken)
+            .ConfigureAwait(false);
+        if (!string.Equals(expected, localSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new UpdateAnchorException(
+                $"已拒绝应用：资产 {assetName} 的字节与 GitHub {repo.Owner}/{repo.Name} 记录的摘要不符"
+                + $"（GitHub {Short(expected)} / 本机 {Short(localSha256)}）。"
+                + "请到发布页重新下载；若确认发布端无误，请把这条日志报给维护者");
+        }
+        return null;
+    }
 
+    private async Task<string> FetchDigestAsync(GithubRepo repo, string tag, string assetName,
+                                                CancellationToken cancellationToken)
+    {
         var label = $"GitHub {repo.Owner}/{repo.Name}";
         string json;
         try
@@ -185,21 +233,15 @@ public sealed class UpdateAnchorClient
         catch (Exception ex)
         {
             throw new UpdateAnchorException(
-                $"已拒绝本次自动更新：读不到 {label} 上 {tag} 的资产摘要"
-                + $"（{ex.GetType().Name}: {ex.Message}）。"
-                + "请检查网络后重试，或到发布页手动下载并核对校验和");
+                $"未从 GitHub 取得 {label} 上 {tag} 的资产摘要"
+                + $"（{ex.GetType().Name}: {ex.Message}）。请到发布页核对摘要后手动安装");
         }
-
-        var expected = UpdateAnchor.ParseDigest(json, tag, assetName, label);
-        if (!string.Equals(expected, localSha256, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new UpdateAnchorException(
-                $"已拒绝应用：资产 {assetName} 的字节与 {label} 记录的摘要不符"
-                + $"（GitHub {Short(expected)} / 本机 {Short(localSha256)}）。"
-                + "请到发布页重新下载；若确认发布端无误，请把这条日志报给维护者");
-        }
-        return null;
+        return UpdateAnchor.ParseDigest(json, tag, assetName, label);
     }
+
+    private const string NoRepoMessage =
+        "未从 GitHub 取得可比对的外部摘要：当前配置里没有对应的 GitHub 仓库；"
+        + "请到发布页核对摘要后手动安装";
 
     private static string Short(string hex) => hex.Length <= 12 ? hex : hex[..12] + "…";
 }

@@ -122,25 +122,25 @@ public sealed class UpdateStager
     }
 
     /// <summary>
-    /// 说明这次更新有几道摘要核对：GitHub 来源必须有锚点客户端（缺了直接拒绝，不靠清单
-    /// 自证）；别的来源（CNB / 自建源 / 本地目录）没有 GitHub 侧的对应物，把这件事写进
-    /// 更新说明——让「少一道校验」是可见的，而不是悄悄降级。
+    /// 说明这次更新有几道摘要核对：本地目录是离线来源，没有 GitHub 对应物，把这件事
+    /// 写进更新说明；HTTP 来源（GitHub / 镜像 / 自建源）必须有锚点客户端，缺了直接拒绝，
+    /// 不靠清单自证。
     /// </summary>
     private void NoteAnchorAvailability(List<string> notes, Uri assetsBase)
     {
-        if (UpdateAnchor.TryLocate(assetsBase) is not null)
+        if (assetsBase.IsFile)
         {
-            if (_anchor is null)
-            {
-                throw new UpdateProtocolException(
-                    "更新源是 GitHub 但没有摘要锚点：拒绝自动更新（不能用自研清单自证）");
-            }
+            const string offline = "本地目录是离线来源，没有 GitHub 侧摘要可核对"
+                + "（没有 GitHub 对应物；请手动核对校验和）";
+            if (!notes.Any(note => note.Contains(offline, StringComparison.Ordinal)))
+                notes.Add(offline);
             return;
         }
-        const string marker = "没有 GitHub 侧摘要可核对";
-        if (notes.Any(note => note.Contains(marker, StringComparison.Ordinal))) return;
-        notes.Add($"更新源 {assetsBase.Host} 不是 GitHub，{marker}"
-                  + "（仍按清单摘要校验；镜像/自建源要补这一道，需手工核对校验和）");
+        if (_anchor is null)
+        {
+            throw new UpdateProtocolException(
+                "HTTP 更新源没有摘要锚点客户端：拒绝自动更新（不能用自研清单自证）");
+        }
     }
 
     private static bool SameVersion(string left, string right)

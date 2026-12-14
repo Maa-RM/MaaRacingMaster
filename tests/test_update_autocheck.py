@@ -196,24 +196,26 @@ def test_contract_probe_auto_assertions_actually_pass():
     assert output.count("[PASS]") >= 25, "行为断言数量不足以覆盖调度/并发/预算/锁/修订"
 
 
-def test_non_github_source_cannot_reach_one_click_update():
-    """非 GitHub 来源没有可比对的外部摘要：检查阶段就不许落 available，
-    只留手动下载入口。决定是「不引入自动更新开关」，把这条口径钉在结账处。"""
+def test_anchor_gate_git_hash_not_mirror_self_attestation():
+    """口径：传输归镜像、哈希归 GitHub。自研清单 sha256 是第一道，GitHub digest 是第二道；
+    HTTP 来源拿不到可比对摘要就退回手动下载，本地目录维持离线手动入口、不硬接 API。
+    决定钉在结账处：锚点分流排在落 available 之前，不许新增静默降级路径。"""
     src = COORD.read_text(encoding="utf-8")
     assert 'JsonPropertyName("manual_only")' in src, "快照未暴露手动下载标记"
-    assert (
-        "public static bool HasExternalDigest(Uri assets) => UpdateAnchor.TryLocate(assets) is not null;"
-        in src
-    ), "外部摘要判定不再是「GitHub 资产地址」"
-    assert "_anchoredSource = anchoredSource ?? HasExternalDigest" in src, "锚点判定默认值被改松"
-    check = _cs_method(src, "private async Task<UpdateSnapshot> DoPortableCheckAsync(CheckIntent intent,")
-    assert "!_anchoredSource(bestEndpoint.Assets)" in check, "检查结算未按外部摘要锚点分流"
-    assert "manualOnly: true" in check and "UpdateSnapshot.NoExternalDigest" in check, (
-        "非 GitHub 来源未落到「只能手动下载」态"
+    # 探针可注入锚点客户端；生产默认从端点集合解析同源 GitHub 仓坐标。
+    assert "Func<UpdateSourceEndpoint, UpdateAnchorClient?>? anchorFactory" in src, (
+        "锚点客户端接缝缺失"
     )
-    assert check.index("_anchoredSource(bestEndpoint.Assets)") < check.index(
-        "UpdateSnapshot.Available);"
-    ), "锚点判定排在落 available 之后，等于放行一键升级"
+    checker = _cs_method(src, "private async Task<UpdateSnapshot> DoPortableCheckAsync(CheckIntent intent,")
+    # 离线目录不调 API，直接手动入口；HTTP 来源无锚点 / 摘要不可得都不落 available。
+    assert "bestEndpoint.Marker.IsFile" in checker, "本地目录离线口径未判定"
+    assert "ResolveAnchor(intent.Endpoints, bestEndpoint)" in checker, "未按端点集合解析锚点"
+    assert "ProbeDigestAsync(bestRelease.Tag, bestRelease.Full.File, ct)" in checker, (
+        "检查阶段未核对 GitHub 摘要"
+    )
+    assert "EnterManualOnly(intent, bestRelease.Version," in checker, "未落到手动下载态"
+    # 锚点分流必须排在落 available 之前，等于先核对外部摘要再放行一键升级。
+    assert checker.index("ProbeDigestAsync") < checker.index("UpdateSnapshot.Available);")
     download = _cs_method(src, "public Task<UpdateSnapshot> StartDownloadAsync(long? expectedRevision = null)")
     assert "_manualOnly ? UpdateSnapshot.NoExternalDigest" in download, (
         "手动下载态的下载请求未给出明确理由"
