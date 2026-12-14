@@ -137,38 +137,62 @@ def archive_warnings(changes: tuple[tuple[str, str], ...]) -> list[str]:
     return [f"改动触及归档插件目录（{shown}{more}）；归档区是冻结史料，请在 PR 描述里说明为何必须改它"]
 
 
-def _skip_decorated(decorators: list[ast.expr]) -> bool:
+def _skip_kind(decorators: list[ast.expr]) -> str | None:
+    """装饰器是哪种跳过：`skip`（无条件）/ `skipif`（带运行时条件）/ 无。
+
+    这个区分是机检的准确性所在：带条件的 skipif（缺浏览器、缺 runtime 缓存这类）
+    在 CI 上照样执行并真跑用例，不是「测试上做减法」；只有无条件的 skip
+    才是把用例彻底移出执行面。
+    """
     for node in decorators:
         try:
             text = ast.unparse(node)
         except Exception:  # pragma: no cover - unparse 失败按未跳过处理
             continue
-        if "mark.skip" in text or text.endswith("skip") or text.endswith("skipif"):
-            return True
-    return False
+        if "skipif" in text:
+            return "skipif"
+        if "mark.skip" in text or text.endswith("skip"):
+            return "skip"
+    return None
+
+
+def _module_skip_kind(tree: ast.Module) -> str | None:
+    """模块级 `pytestmark` 的跳过种类（skipif 优先判为条件跳过）。"""
+    kind: str | None = None
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name) and target.id == "pytestmark":
+                try:
+                    text = ast.unparse(node.value)
+                except Exception:  # pragma: no cover
+                    continue
+                if "skipif" in text:
+                    kind = kind or "skipif"
+                elif "skip" in text:
+                    return "skip"  # 无条件跳过压过条件跳过
+    return kind
 
 
 def test_metrics(source: str) -> TestMetrics:
-    """解析测试源码，数「以 test_ 开头的函数」与「带 skip / skipif / pytestmark 的用例」。"""
+    """解析测试源码，数「以 test_ 开头的函数」与「被无条件跳过的用例」。
+
+    带运行时条件的 skipif 不计入：条件不成立时用例照跑，把它算成减法会让
+    「缺浏览器 / 缺缓存时跳过」这类诚实跳过变成门禁误判（审计 PR #140 就是被
+    模块级 skipif 的 6 条用例误伤）。
+    """
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return TestMetrics(tests=0, skipped=0)
 
-    module_skip = False
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == "pytestmark":
-                    try:
-                        module_skip = "skip" in ast.unparse(node.value)
-                    except Exception:  # pragma: no cover
-                        module_skip = False
+    module_skip = _module_skip_kind(tree) == "skip"
     tests = skipped = 0
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
             tests += 1
-            if module_skip or _skip_decorated(list(node.decorator_list)):
+            if module_skip or _skip_kind(list(node.decorator_list)) == "skip":
                 skipped += 1
     return TestMetrics(tests=tests, skipped=skipped)
 

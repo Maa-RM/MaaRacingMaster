@@ -193,7 +193,9 @@ def test_metrics_counts_plain_tests() -> None:
     assert (m.tests, m.skipped) == (1, 0)
 
 
-def test_metrics_counts_skip_decorators() -> None:
+def test_metrics_counts_unconditional_skip_only() -> None:
+    """无条件 skip 计入；带运行时条件的 skipif 不计入（条件不成立时用例照跑，
+    算成减法就是误判——审计 PR #140 的 6 条用例正是被模块级 skipif 误伤）。"""
     src = (
         "import pytest\n\n"
         "@pytest.mark.skip(reason='x')\n"
@@ -203,7 +205,31 @@ def test_metrics_counts_skip_decorators() -> None:
         "def test_c():\n    assert True\n"
     )
     m = count_metrics(src)
-    assert (m.tests, m.skipped) == (3, 2)
+    assert (m.tests, m.skipped) == (3, 1)
+
+
+def test_metrics_conditional_module_pytestmark_is_not_subtraction() -> None:
+    """模块级 pytestmark 是 skipif 时，整模块照跑（条件成立才跳），不算减法。"""
+    src = (
+        "import pytest\n\n"
+        "pytestmark = pytest.mark.skipif(not _RUNTIME_OK, reason='no runtime')\n\n"
+        "def test_a():\n    assert True\n\n"
+        "def test_b():\n    assert True\n"
+    )
+    m = count_metrics(src)
+    assert (m.tests, m.skipped) == (2, 0)
+
+
+def test_metrics_bare_skip_mark_still_counts() -> None:
+    """裸 `@pytest.mark.skip`（不带调用）与 `pytest.warns` 之外的写法不能漏判。"""
+    src = (
+        "import pytest\n\n"
+        "@pytest.mark.skip\n"
+        "def test_a():\n    assert True\n\n"
+        "pytestmark = pytest.mark.skip(reason='whole module')\n"
+    )
+    m = count_metrics(src)
+    assert (m.tests, m.skipped) == (1, 1)
 
 
 def test_metrics_counts_module_pytestmark() -> None:
@@ -295,6 +321,23 @@ def test_subtraction_counts_new_skip_in_plugin_dir(repo: Path) -> None:
     _commit(repo, "skip plugin tests")
     _, added_skip = count_subtraction(repo, "master", "topic", (("plugin/tests/test_p.py", "plugin/tests/test_p.py"),))
     assert added_skip == 2
+
+
+def test_subtraction_ignores_conditional_skip(repo: Path) -> None:
+    """条件跳过（skipif）不算减法：新增模块靠 skipif 在缺环境的机器上跳过，
+    改了门禁也不该被判成门禁自伤。"""
+    _branch(repo)
+    _write(
+        repo,
+        "tests/test_new.py",
+        "import pytest\n\npytestmark = pytest.mark.skipif(not _RUNTIME_OK, reason='x')\n\n"
+        "def test_a():\n    assert True\n",
+    )
+    _commit(repo, "add conditional skip")
+    _, added_skip = count_subtraction(
+        repo, "master", "topic", (("tests/test_new.py", "tests/test_new.py"),)
+    )
+    assert added_skip == 0
 
 
 def test_subtraction_sees_rename_with_deletion(repo: Path) -> None:
