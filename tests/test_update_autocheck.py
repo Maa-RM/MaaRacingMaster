@@ -196,6 +196,78 @@ def test_contract_probe_auto_assertions_actually_pass():
     assert output.count("[PASS]") >= 25, "行为断言数量不足以覆盖调度/并发/预算/锁/修订"
 
 
+def test_anchor_gate_git_hash_not_mirror_self_attestation():
+    """口径：传输归镜像、哈希归 GitHub。自研清单 sha256 是第一道，GitHub digest 是第二道；
+    HTTP 来源拿不到可比对摘要就退回手动下载，本地目录维持离线手动入口、不硬接 API。
+    决定钉在结账处：锚点分流排在落 available 之前，不许新增静默降级路径。"""
+    src = COORD.read_text(encoding="utf-8")
+    assert 'JsonPropertyName("manual_only")' in src, "快照未暴露手动下载标记"
+    # 探针可注入锚点客户端；生产默认从端点集合解析同源 GitHub 仓坐标。
+    assert "Func<UpdateSourceEndpoint, UpdateAnchorClient?>? anchorFactory" in src, (
+        "锚点客户端接缝缺失"
+    )
+    checker = _cs_method(src, "private async Task<UpdateSnapshot> DoPortableCheckAsync(CheckIntent intent,")
+    gate = _cs_method(
+        src,
+        "private async Task<(UpdateAnchorClient? Anchor, string? Problem)> CheckEndpointAnchorAsync(",
+    )
+    # 锚点**逐源**核：某个来源露出的高版本拿不到摘要，只能把它自己降成手动下载，
+    # 不许把整轮结果打成 manual_only 而遮蔽另一来源可装的版本。
+    assert "CheckEndpointAnchorAsync(" in checker, "检查阶段未逐源核锚点"
+    assert "manualReason" in checker, "锚点失败未分流到手动下载原因"
+    # 离线目录不调 API；HTTP 来源无锚点 / 摘要不可得都不落 available。
+    assert "endpoint.Marker.IsFile" in gate, "本地目录离线口径未判定"
+    assert "ResolveAnchor(intent.Endpoints, endpoint)" in gate, "未按端点集合解析锚点"
+    assert "ProbeReleaseAsync(release.Tag, ct)" in gate, "检查阶段未核对 GitHub 发布详情"
+    # 清单自身也要锚定：原始字节与 GitHub 上同名资产的 digest 比，堵住「改写清单
+    # 指向同发布另一份合法资产」这条路。
+    assert "VerifyManifestAsync(release.Tag," in gate, "清单自身未锚定"
+    assert "UpdateTree.HashText(manifestText)" in gate, "清单锚定未按拉回的原始字节算摘要"
+    assert "ProbeDigestAsync(release.Tag, release.Full.File, ct)" in gate, (
+        "检查阶段未核对整包摘要"
+    )
+    assert gate.index("ProbeReleaseAsync") < gate.index("VerifyManifestAsync"), (
+        "清单锚定必须复用同一次发布详情，不能另发一次 API 请求"
+    )
+    assert "ChannelProblem(github.Prerelease," in gate, "渠道与 prerelease 自洽未核"
+    assert "EnterManualOnly(intent, manualVersionText!, manualReason)" in checker, (
+        "未落到手动下载态"
+    )
+    # 锚点分流必须排在落 available 之前，等于先核对外部摘要再放行一键升级。
+    assert checker.index("CheckEndpointAnchorAsync(") < checker.index("UpdateSnapshot.Available);")
+    # 自动检查遇限流不清掉已确认的目标（GitHub 匿名限额 60/h，瞬断是常态）。
+    assert "UpdateCheckTrigger.Auto && _phase == UpdateSnapshot.Available" in checker, (
+        "自动检查未保留已确认的可升级目标"
+    )
+    download = _cs_method(src, "public Task<UpdateSnapshot> StartDownloadAsync(long? expectedRevision = null)")
+    assert "_manualOnly ? UpdateSnapshot.NoExternalDigest" in download, (
+        "手动下载态的下载请求未给出明确理由"
+    )
+
+
+def test_program_update_has_no_unattended_install_path():
+    """安装只有一条路：玩家点「升级」→ update_apply。后台自动检查只检查，不下载、
+    不安装；唯一的静默安装命令行属于 WebView2 运行时（用户点「更新运行时」才跑，先验签）。"""
+    rpc = RPC.read_text(encoding="utf-8")
+    assert '"update_apply" => await coordinator.ApplyAsync(' in rpc, "安装入口不再是 update_apply"
+    callers = sorted(
+        path.name
+        for path in SHELL.glob("*.cs")
+        if path.name != "RpcBridge.cs" and "coordinator.ApplyAsync(" in path.read_text(encoding="utf-8")
+    )
+    assert callers == [], f"存在非用户触发的安装入口: {callers}"
+    silent = sorted(
+        path.name
+        for path in SHELL.glob("*.cs")
+        if "/silent /install" in path.read_text(encoding="utf-8")
+    )
+    assert silent == ["WebView2RuntimeUpdater.cs"], f"静默安装命令行越界: {silent}"
+    webview = (SHELL / "WebView2RuntimeUpdater.cs").read_text(encoding="utf-8")
+    assert "VerifyAuthenticode(exe, out var signer, out var verifyError)" in webview, (
+        "运行时静默安装未先验签"
+    )
+
+
 def _cs_method(src: str, signature: str) -> str:
     start = src.index(signature)
     brace = src.index("{", start)

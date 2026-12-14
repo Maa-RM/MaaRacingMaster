@@ -82,10 +82,13 @@ public static class UpdateSourceCatalog
             new Uri(trimmed));
     }
 
+    /// <summary>清单文件名（发布脚本按版本命名，客户端与锚点核对共用这一处口径）。</summary>
+    public static string ManifestName(string version) => "MaaRacingMaster-" + version + "-update.json";
+
     /// <summary>清单地址：资产根 / tag / MaaRacingMaster-&lt;ver&gt;-update.json（名字由协议固定）。</summary>
     public static Uri ManifestUri(UpdateSourceEndpoint endpoint, string tag, string version)
         => new(endpoint.Assets.ToString().TrimEnd('/') + "/" + Uri.EscapeDataString(tag)
-               + "/MaaRacingMaster-" + Uri.EscapeDataString(version) + "-update.json");
+               + "/" + Uri.EscapeDataString(ManifestName(version)));
 
     /// <summary>资产地址：资产根 / tag / 文件名。</summary>
     public static Uri AssetUri(Uri assetsBase, string tag, string file)
@@ -143,6 +146,19 @@ public sealed class UpdateSourceClient
                                                           string version,
                                                           CancellationToken cancellationToken)
     {
+        var (release, _text) = await FetchManifestWithTextAsync(endpoint, tag, version, cancellationToken)
+            .ConfigureAwait(false);
+        return release;
+    }
+
+    /// <summary>
+    /// 同 <see cref="FetchManifestAtAsync"/>，但把清单**原始文本**一并返回：锚点要拿它的
+    /// 字节去比 GitHub 上同名资产的 digest（镜像可以改写清单让自研校验全对）。
+    /// </summary>
+    public async Task<(UpdateRelease Release, string Text)> FetchManifestWithTextAsync(
+        UpdateSourceEndpoint endpoint, string tag, string version,
+        CancellationToken cancellationToken)
+    {
         var manifestUri = UpdateSourceCatalog.ManifestUri(endpoint, tag, version);
         var manifestText = await _transport.GetStringAsync(manifestUri, cancellationToken)
             .ConfigureAwait(false);
@@ -153,7 +169,10 @@ public sealed class UpdateSourceClient
             throw new UpdateProtocolException(
                 $"清单与版本标记不一致（标记 {tag}/{version}，清单 {release.Tag}/{release.Version}）");
         }
-        return release;
+        // tag 必须就是 v+版本号：不绑这条，镜像能拿旧版的真包冒充「9.9.9」。
+        var binding = UpdateAnchor.TagVersionProblem(release.Tag, release.Version);
+        if (binding is not null) throw new UpdateProtocolException(binding);
+        return (release, manifestText);
     }
 
     private static ReleaseMarkers ParseMarkers(string json, string sourceName)

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace MaaRacingMaster.Shell;
 
@@ -18,6 +19,10 @@ public static class UpdateTree
         using var stream = File.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
     }
+
+    /// <summary>文本内容的 SHA-256（小写十六进制）：核清单自身字节时用。</summary>
+    public static string HashText(string text)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 
     /// <summary>扫描一棵程序树；发现符号链接、非法路径或大小写冲突时抛 <see cref="UpdateProtocolException"/>。</summary>
     public static Dictionary<string, UpdateFileEntry> Scan(string root)

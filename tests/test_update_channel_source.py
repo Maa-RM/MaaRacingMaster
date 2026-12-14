@@ -101,7 +101,7 @@ def test_epoch_guards_every_async_write():
     src = COORD.read_text(encoding="utf-8")
     setter = _cs_method(
         src,
-        "private UpdateSnapshot SetState(long epoch, string phase, int? progress = null, string? error = null)",
+        "private UpdateSnapshot SetState(long epoch, string phase, int? progress = null, string? error = null,",
     )
     assert "if (epoch != _epoch) return Snapshot();" in setter, "状态翻转出口未校验世代"
     back = _cs_method(src, "private void BackToAvailable(CheckIntent intent, string error)")

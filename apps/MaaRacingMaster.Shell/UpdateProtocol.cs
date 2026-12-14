@@ -40,7 +40,8 @@ public sealed record UpdateFull(
 /// <summary>
 /// 发布清单：<c>MaaRacingMaster-&lt;ver&gt;-update.json</c> 的强类型视图。
 /// 清单只描述「程序树」这一层（整包 ZIP + 直接增量 + 删除清单），不描述下载地址；
-/// 地址由来源端点按 tag 拼接，签名接入前以清单内容 + ZIP 摘要为信任根。
+/// 地址由来源端点按 tag 拼接。信任分两道：清单内容 + ZIP 摘要（与包同源，见
+/// <see cref="UpdateStager"/>），再由 GitHub 侧资产摘要做跨系统比对（见 <see cref="UpdateAnchor"/>）。
 /// </summary>
 public sealed record UpdateRelease(
     [property: JsonPropertyName("schema")] int Schema,
