@@ -7,8 +7,10 @@
 
 from __future__ import annotations
 
+import json
 import types
 
+import numpy as np
 import pytest
 
 from maaracing_master.core.ocr import OcrBlock
@@ -63,6 +65,163 @@ def test_free_attempts_readout_parses_remaining_and_total() -> None:
     assert m.free_attempts_readout(blocks) == (2, 6)
     paid = [OcrBlock("今日付费挑战次数:4/4", (0.70, 0.72, 0.90, 0.92))]
     assert m.free_attempts_readout(paid) is None
+
+
+# ---------------------------------------------------------------------------
+#  选对手：绿色优先 + 免费刷新（2026-12-11 真机标定）
+# ---------------------------------------------------------------------------
+
+def _row_blocks(powers, counter="免费刷新:6/6"):
+    """按真机行距造三行「总战力 + 挑战」，返回 (块表, {战力: 战力框})。"""
+    blocks: list[OcrBlock] = []
+    rects: dict[int, tuple[float, float, float, float]] = {}
+    for power, y in zip(powers, (0.39, 0.51, 0.63), strict=False):
+        rect = (0.54, y, 0.63, y + 0.03)
+        rects[power] = rect
+        blocks.append(OcrBlock(f"总战力|{power}", rect))
+        blocks.append(OcrBlock("挑战", (0.790, y - 0.014, 0.823, y + 0.021)))
+    if counter is not None:
+        blocks.append(OcrBlock(counter, (0.739, 0.283, 0.823, 0.315)))
+    return blocks, rects
+
+
+def test_refresh_readout_only_trusts_free_label() -> None:
+    free = [OcrBlock("免费刷新:3/6", (0.739, 0.283, 0.823, 0.315))]
+    assert m.refresh_readout(free) == (3, 6)
+    # 免费次数用完后按钮转付费口径：读不到就必须停，绝不能按固定坐标去点
+    assert m.refresh_block([OcrBlock("钻石刷新", (0.739, 0.283, 0.823, 0.315))]) is None
+    assert m.refresh_readout([OcrBlock("钻石刷新", (0.0, 0.0, 1.0, 1.0))]) is None
+
+
+def test_row_is_weaker_reads_green_text_pixels() -> None:
+    frame = np.full((200, 200, 3), 245, dtype=np.uint8)   # RGB 白底
+    frame[60:80, 60:140] = (40, 200, 60)                  # 绿字
+    assert m.row_is_weaker(frame, (0.25, 0.25, 0.75, 0.45)) is True
+    frame[60:80, 60:140] = (220, 40, 40)                  # 红字
+    assert m.row_is_weaker(frame, (0.25, 0.25, 0.75, 0.45)) is False
+    assert m.row_is_weaker(None, (0.25, 0.25, 0.75, 0.45)) is False
+
+
+def test_choose_opponent_prefers_green_row(env, monkeypatch):
+    """有绿就只打绿，且绿里挑战力最低的一行，不碰红名。"""
+    blocks, rects = _row_blocks([51975, 44670, 29700])
+    green = {rects[29700]}
+    monkeypatch.setattr(m.ManagerDailyModule, "_opponent_snapshot",
+                        lambda self: (object(), blocks))
+    monkeypatch.setattr(m, "row_is_weaker", lambda frame, rect: rect in green)
+    graph = _Graph(None)
+    assert m.ManagerDailyModule(_ctx())._choose_opponent(graph) is True
+    assert len(graph.clicks) == 1, "有绿时不该刷新，也不该点多行"
+    assert graph.clicks[0][2] == (0.790, 0.616, 0.823, 0.651)
+
+
+def test_choose_opponent_refreshes_until_green(env, monkeypatch):
+    """三行全红：先点免费刷新，刷出绿之后打绿。"""
+    red_frame, green_frame = object(), object()
+    red, _ = _row_blocks([53323, 58439, 74409])
+    green, rects = _row_blocks([29700, 44670, 51975], counter="免费刷新:5/6")
+    seq = [(red_frame, red), (green_frame, green)]
+
+    def snap(self):
+        return seq.pop(0) if seq else (green_frame, green)
+
+    monkeypatch.setattr(m.ManagerDailyModule, "_opponent_snapshot", snap)
+    monkeypatch.setattr(m, "_REFRESH_POLL_S", 0.0)
+    monkeypatch.setattr(
+        m, "row_is_weaker",
+        lambda frame, rect: frame is green_frame and rect == rects[29700])
+    graph = _Graph(None)
+    assert m.ManagerDailyModule(_ctx())._choose_opponent(graph) is True
+    assert graph.clicks[0][2] == (0.739, 0.283, 0.823, 0.315), "第一次点击应是免费刷新"
+    assert graph.clicks[1][2] == pytest.approx((0.790, 0.376, 0.823, 0.411)), \
+        "刷新后应打绿色那一行"
+
+
+def test_choose_opponent_skips_refresh_when_free_exhausted(env, monkeypatch):
+    """免费刷新 0/6：不点刷新，直接按最低战力打（全红也照打）。"""
+    blocks, _ = _row_blocks([53323, 58439, 74409], counter="免费刷新:0/6")
+    monkeypatch.setattr(m.ManagerDailyModule, "_opponent_snapshot",
+                        lambda self: (object(), blocks))
+    monkeypatch.setattr(m, "row_is_weaker", lambda frame, rect: False)
+    graph = _Graph(None)
+    assert m.ManagerDailyModule(_ctx())._choose_opponent(graph) is True
+    assert len(graph.clicks) == 1
+    assert graph.clicks[0][2] == pytest.approx((0.790, 0.376, 0.823, 0.411)), \
+        "应打最低战力那行"
+
+
+def test_choose_opponent_never_clicks_paid_refresh(env, monkeypatch):
+    """按钮转付费口径（读不到免费次数）：一次刷新都不点。"""
+    blocks, _ = _row_blocks([53323, 58439, 74409], counter="钻石刷新")
+    monkeypatch.setattr(m.ManagerDailyModule, "_opponent_snapshot",
+                        lambda self: (object(), blocks))
+    monkeypatch.setattr(m, "row_is_weaker", lambda frame, rect: False)
+    graph = _Graph(None)
+    assert m.ManagerDailyModule(_ctx())._choose_opponent(graph) is True
+    assert len(graph.clicks) == 1
+
+
+def test_refresh_list_requires_free_remaining_to_drop(env, monkeypatch):
+    """回归（P0-2 同类错判）：判据必须是「免费余量变小」。OCR 把 3/6 读成 4/6 说明
+    这一下没生效或读数飘了，不能因为「读数变了」就算刷新成功。"""
+    monkeypatch.setattr(m, "_REFRESH_POLL_S", 0.0)
+    monkeypatch.setattr(m, "_REFRESH_TIMEOUT_S", 0.0)
+    before, _ = _row_blocks([53323, 58439, 74409], counter="免费刷新:3/6")
+    drifted, _ = _row_blocks([53323, 58439, 74409], counter="免费刷新:4/6")
+    monkeypatch.setattr(m.ManagerDailyModule, "_opponent_snapshot",
+                        lambda self: (object(), drifted))
+    mod = m.ManagerDailyModule(_ctx())
+    assert mod._refresh_list(_Graph(None), before) is False
+
+
+def test_refresh_list_unreadable_counter_is_unverified(env, monkeypatch):
+    """末次免费刷新点完按钮转付费文案：读数读不到，判据不可核，不能算刷新成功。"""
+    monkeypatch.setattr(m, "_REFRESH_POLL_S", 0.0)
+    monkeypatch.setattr(m, "_REFRESH_TIMEOUT_S", 0.0)
+    before, _ = _row_blocks([53323, 58439, 74409], counter="免费刷新:1/6")
+    paid, _ = _row_blocks([29700, 44670, 51975], counter="钻石刷新")
+    monkeypatch.setattr(m.ManagerDailyModule, "_opponent_snapshot",
+                        lambda self: (object(), paid))
+    mod = m.ManagerDailyModule(_ctx())
+    assert mod._refresh_list(_Graph(None), before) is False
+
+
+def test_choose_opponent_repicks_after_unverifiable_refresh(env, monkeypatch):
+    """末次免费刷新（判据不可核）后必须重采列表再选对手：拿点击前的旧行去点屏幕上
+    已经换掉的新对手会点错行、日志战力也对不上。"""
+    monkeypatch.setattr(m, "_REFRESH_POLL_S", 0.0)
+    monkeypatch.setattr(m, "_REFRESH_TIMEOUT_S", 0.0)
+    red, _ = _row_blocks([53323, 58439, 74409], counter="免费刷新:1/6")
+    green, rects = _row_blocks([29700, 44670, 51975], counter="钻石刷新")
+    red_frame, green_frame = object(), object()
+    seq = [(red_frame, red), (green_frame, green)]
+
+    def snap(self):
+        return seq.pop(0) if seq else (green_frame, green)
+
+    monkeypatch.setattr(m.ManagerDailyModule, "_opponent_snapshot", snap)
+    monkeypatch.setattr(m, "row_is_weaker",
+                        lambda frame, rect: frame is green_frame and rect == rects[29700])
+    rec, _ = env
+    graph = _Graph(None)
+    assert m.ManagerDailyModule(_ctx())._choose_opponent(graph) is True
+    assert len(graph.clicks) == 2, "一次刷新 + 一次挑战"
+    assert graph.clicks[0][2] == (0.739, 0.283, 0.823, 0.315), "第一次点击是免费刷新"
+    assert graph.clicks[1][2] == pytest.approx((0.790, 0.376, 0.823, 0.411)), \
+        "刷新后必须点重采出来的绿色行，不能点旧列表的行"
+    said = "\n".join(msg for _level, msg in rec.lines)
+    assert "免费刷新 0 次" in said, "判据不可核的那一次不能记成刷新成功"
+
+
+def test_pipeline_handles_confront_dialog() -> None:
+    """失败局的「暂避锋芒」模态框必须有节点，否则会冻到比赛段时限。"""
+    graph = json.loads(
+        (PLUGIN_DIR / "resources/pipeline/manager_daily.json").read_text(encoding="utf-8"))
+    node = graph["manager_daily.race.暂避锋芒"]
+    assert "manager_daily.spec.confront_title" in node["recognition"]["param"]["all_of"]
+    assert "manager_daily.spec.confront_settle" in node["recognition"]["param"]["all_of"]
+    assert node["recognition"]["param"]["box_index"] == 1
+    assert "manager_daily.race.暂避锋芒" in graph["manager_daily.race_boot"]["next"]
 
 
 def test_daily_target_completed_skips_races(env, monkeypatch):
