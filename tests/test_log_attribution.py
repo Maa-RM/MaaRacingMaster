@@ -159,6 +159,10 @@ def looped():
 def grouped(gid):
     logger.log("有组", group_id=gid)
 
+def via_helper(self):
+    lg = self._logger()
+    lg.log("共用件形态")
+
 def dynamic_level(level):
     logger.log("动态级别", level)
 '''
@@ -186,6 +190,7 @@ def test_scanner_injection_matrix(tmp_path):
     assert by_func["grouped"][0].group == "group"
     assert by_func["dynamic_level"][0].level == "<dynamic>"
     assert L.needs_registration(by_func["dynamic_level"][0]), "动态级别按可能 INFO 处理"
+    assert by_func.get("via_helper"), "共用件形态 lg = self._logger() 必须被追踪"
 
 
 def test_scanner_discovers_new_directories(tmp_path):
