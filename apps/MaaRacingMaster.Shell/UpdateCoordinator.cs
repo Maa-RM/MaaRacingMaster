@@ -154,6 +154,7 @@ public sealed class UpdateCoordinator
     private CheckIntent? _activeIntent;            // 当前已验证目标所属的事务上下文
     private UpdateRelease? _release;               // 已验证的发布清单
     private UpdateSourceEndpoint? _endpoint;       // 便携模式：锁定的来源端点
+    private UpdateAnchorClient? _anchor;           // 锁定的锚点客户端：缓存发布详情，下载阶段复用
     private StagedUpdate? _staged;                 // 便携模式：已暂存完成的候选树
     private CancellationTokenSource? _downloadCts;
     private Task? _downloadTask;
@@ -384,7 +385,7 @@ public sealed class UpdateCoordinator
         var contentRoot = Path.Combine(installRoot, "program");
         var stageRoot = UpdateLauncher.StagingPath(installRoot);
         var cacheDir = Path.Combine(UpdateLauncher.UpdateDir(installRoot), "cache");
-        var anchor = ResolveAnchor(intent.Endpoints, endpoint);
+        var anchor = _anchor ?? ResolveAnchor(intent.Endpoints, endpoint);
         var stager = new UpdateStager(TransportForAssets(endpoint.Assets), cacheDir, anchor);
         var progress = new SyncProgress(value =>
         {
@@ -434,7 +435,7 @@ public sealed class UpdateCoordinator
                 {
                     continue;
                 }
-                var mirrorAnchor = ResolveAnchor(intent.Endpoints, candidate);
+                var mirrorAnchor = _anchor ?? ResolveAnchor(intent.Endpoints, candidate);
                 var mirrorStager = new UpdateStager(TransportForAssets(candidate.Assets), cacheDir,
                     mirrorAnchor);
                 return await mirrorStager
@@ -636,6 +637,7 @@ public sealed class UpdateCoordinator
         _activeIntent = null;
         _release = null;
         _endpoint = null;
+        _anchor = null;
         _staged = null;
         _targetVersion = null;
         _checkCts?.Cancel();
@@ -645,6 +647,7 @@ public sealed class UpdateCoordinator
         _epoch++;
         _phase = _portable ? UpdateSnapshot.Idle : UpdateSnapshot.Unavailable;
         _progress = 0;
+        _manualOnly = false;   // 新世代起手不是「只能手动」：旧世代的手动判定不跟过来
         if (_portable) _error = null;
         _revision++;
     }
@@ -942,11 +945,15 @@ public sealed class UpdateCoordinator
     {
         string? lastError = null;
         string? needsManual = null;
+        string? manualReason = null;      // 有新版、但拿不到可比对的 GitHub 摘要：只给手动下载
+        SemanticVersion? manualVersion = null;
+        string? manualVersionText = null;
         var anyResponded = false;
         var sawUnavailableNewer = false;   // 有源声称有新版但取不到可用清单：不能报「已是最新」
         UpdateSourceEndpoint? bestEndpoint = null;
         UpdateRelease? bestRelease = null;
         SemanticVersion? bestVersion = null;
+        UpdateAnchorClient? bestAnchor = null;
 
         foreach (var endpoint in intent.Endpoints)
         {
@@ -985,7 +992,8 @@ public sealed class UpdateCoordinator
                     continue;
                 }
 
-                var release = await client.FetchManifestAsync(endpoint, marker, budget.Token)
+                var (release, manifestText) = await client
+                    .FetchManifestWithTextAsync(endpoint, marker.Tag, marker.Version, budget.Token)
                     .ConfigureAwait(false);
                 if (!string.Equals(release.Channel, intent.Channel, StringComparison.Ordinal))
                 {
@@ -1007,13 +1015,33 @@ public sealed class UpdateCoordinator
                     lastError = $"{endpoint.Name}（版本号不合法）";
                     continue;
                 }
-                // 到这里本源确实有更高且可用的版本：全源都没找到时才允许判「已是最新」。
+
+                // 锚点在**逐源**核：镜像露出的高版本若拿不到 GitHub 摘要，只把它自己降级成
+                // 手动下载，不遮蔽另一个来源可装的版本；整包摘要也在这里一次取好（缓存复用），
+                // 下载阶段不再对 GitHub 发第二次请求。
+                var (anchor, anchorProblem) = await CheckEndpointAnchorAsync(
+                    intent, endpoint, release, manifestText, ct).ConfigureAwait(false);
+                if (anchorProblem is not null)
+                {
+                    sawUnavailableNewer = true;
+                    if (manualVersion is null || target.CompareTo(manualVersion.Value) > 0)
+                    {
+                        manualVersion = target;
+                        manualVersionText = release.Version;
+                        manualReason = $"{endpoint.Name}：{anchorProblem}";
+                    }
+                    lastError = $"{endpoint.Name}（{anchorProblem}）";
+                    continue;
+                }
+
+                // 到这里本源确实有更高、可装、且锚点比得上的版本：全源都没找到时才允许判「已是最新」。
                 anyResponded = true;
                 if (bestVersion is null || target.CompareTo(bestVersion.Value) > 0)
                 {
                     bestEndpoint = endpoint;
                     bestRelease = release;
                     bestVersion = target;
+                    bestAnchor = anchor;
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -1035,39 +1063,6 @@ public sealed class UpdateCoordinator
 
         if (bestRelease is not null && bestEndpoint is not null)
         {
-            // 离线目录：没有 GitHub 对应物，不调 API，直接给手动入口。
-            if (bestEndpoint.Marker.IsFile)
-            {
-                ShellLog.Append($"[update] 本地目录是离线来源；新版本 {bestRelease.Version} 只给手动下载入口");
-                return EnterManualOnly(intent, bestRelease.Version, OfflineSource);
-            }
-            // HTTP 来源：哈希锚点在 GitHub，传输可以走镜像。拿不到可比对的摘要就不进
-            // 一键升级态——自研清单只能自证，不能当外部锚点。
-            var anchor = ResolveAnchor(intent.Endpoints, bestEndpoint);
-            if (anchor is null)
-            {
-                ShellLog.Append($"[update] 配置里没有对应的 GitHub 仓库；新版本 {bestRelease.Version} 只给手动下载入口");
-                return EnterManualOnly(intent, bestRelease.Version, UpdateSnapshot.NoExternalDigest);
-            }
-            try
-            {
-                await anchor.ProbeDigestAsync(bestRelease.Tag, bestRelease.Full.File, ct)
-                    .ConfigureAwait(false);
-            }
-            catch (UpdateAnchorException ex)
-            {
-                ShellLog.Append($"[update] GitHub 摘要不可得，新版本 {bestRelease.Version} 只给手动下载: {ex.Message}");
-                return EnterManualOnly(intent, bestRelease.Version, ex.Message);
-            }
-            catch (Exception ex)
-            {
-                ShellLog.Append($"[update] 核对 GitHub 摘要时出错，新版本 {bestRelease.Version} 只给手动下载: {ex.Message}");
-                return EnterManualOnly(intent, bestRelease.Version, UpdateSnapshot.NoExternalDigest);
-            }
-        }
-
-        if (bestRelease is not null && bestEndpoint is not null)
-        {
             bool clearedAwaiting = false;
             UpdateSnapshot result;
             lock (_gate)
@@ -1077,6 +1072,7 @@ public sealed class UpdateCoordinator
                 _endpoint = bestEndpoint;
                 _activeIntent = intent;
                 _release = bestRelease;
+                _anchor = bestAnchor;
                 _targetVersion = bestRelease.Version;
                 if (_awaitingStable)
                 {
@@ -1088,6 +1084,20 @@ public sealed class UpdateCoordinator
             if (clearedAwaiting)
                 _savePreferences(_channel, _source, false);
             return result;
+        }
+
+        // 有更新的版本、但这次没拿到可比对的 GitHub 摘要（或离线目录）：不进一键升级态。
+        // 自动检查例外：已经确认过可升级目标时不清掉它——GitHub 限流或瞬断不该把
+        // 「有新版可装」变成「只能手动」。
+        if (manualReason is not null)
+        {
+            if (trigger == UpdateCheckTrigger.Auto && _phase == UpdateSnapshot.Available)
+            {
+                ShellLog.Append($"[update] 自动检查未能核对 GitHub 摘要，保留已确认的目标: {manualReason}");
+                return GetStatus();
+            }
+            ShellLog.Append($"[update] 新版本 {manualVersionText} 只给手动下载入口: {manualReason}");
+            return EnterManualOnly(intent, manualVersionText!, manualReason);
         }
 
         // 至少一个来源正常回应且都不高于本机：这才叫「已是最新」。全源失败仍按原语义
@@ -1139,6 +1149,54 @@ public sealed class UpdateCoordinator
                 error: sawUnavailableNewer
                     ? $"更新源暂时不可用，请稍后重试：{lastError}"
                     : $"所有更新源均不可达：{lastError}");
+        }
+    }
+
+    /// <summary>
+    /// 逐源核对锚点，返回（可复用的锚点客户端，问题说明）。一次 <c>/releases/tags/{tag}</c>
+    /// 响应同时核三件事：渠道与 prerelease 是否自相矛盾、清单**原始字节**是否就是 GitHub 上
+    /// 那份同名资产、整包资产是否有可比对的摘要。任何一条不过都只降级**这个来源**。
+    /// </summary>
+    private async Task<(UpdateAnchorClient? Anchor, string? Problem)> CheckEndpointAnchorAsync(
+        CheckIntent intent, UpdateSourceEndpoint endpoint, UpdateRelease release,
+        string manifestText, CancellationToken ct)
+    {
+        // 本地目录是离线来源：没有 GitHub 对应物，不调 API。
+        if (endpoint.Marker.IsFile) return (null, OfflineSource);
+
+        var anchor = ResolveAnchor(intent.Endpoints, endpoint);
+        if (anchor is null) return (null, UpdateSnapshot.NoExternalDigest);
+
+        try
+        {
+            var github = await anchor.ProbeReleaseAsync(release.Tag, ct).ConfigureAwait(false);
+            var channelProblem = UpdateAnchor.ChannelProblem(github.Prerelease, release.Channel,
+                release.Version);
+            if (channelProblem is not null) return (anchor, channelProblem);
+
+            // 清单自身也要锚定：镜像可以改写 full.file / full.files / tree_sha256 让自研
+            // 校验全对（指向同发布下的另一份合法资产、或删掉关键文件），但改不动 GitHub
+            // 上这份清单的 digest。零额外配额：复用同一次发布详情。
+            await anchor.VerifyManifestAsync(release.Tag,
+                    UpdateSourceCatalog.ManifestName(release.Version),
+                    UpdateTree.HashText(manifestText), ct)
+                .ConfigureAwait(false);
+
+            // 整包摘要的可用性在这里确认并缓存，下载阶段不再发第二次 GitHub 请求。
+            await anchor.ProbeDigestAsync(release.Tag, release.Full.File, ct).ConfigureAwait(false);
+            return (anchor, null);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (UpdateAnchorException ex)
+        {
+            return (anchor, ex.Message);
+        }
+        catch (Exception ex)
+        {
+            return (anchor, $"{UpdateSnapshot.NoExternalDigest}（{ex.Message}）");
         }
     }
 
@@ -1219,6 +1277,7 @@ public sealed class UpdateCoordinator
             _activeIntent = null;
             _release = null;
             _endpoint = null;
+            _anchor = null;
             _staged = null;
         }
         _revision++;

@@ -226,6 +226,34 @@ def test_manual_only_source_offers_download_not_install(app_src: str):
     assert "downloadUpdate" not in branch, "手动下载态出现了自动下载动作"
 
 
+def test_manual_only_keeps_a_recheck_way_back(app_src: str):
+    """手动下载常常只是瞬断（GitHub 限流、镜像抖动）：主按钮给下载页的同时，
+    卡片里要留一条「重新检查」，恢复后能就地回到一键升级，不必绕去改设置。"""
+    branch = _case(_js_function_body(app_src, "function describe(snapshot)"), "idle")
+    assert "detail: 'retry'" in branch, "手动下载态没留重新检查的附加区"
+    render = _js_function_body(app_src, "function renderDetail(kind, snapshot)")
+    assert "kind === 'retry'" in render, "附加区未渲染重新检查入口"
+    retry_block = render.split("kind === 'retry'", 1)[1].split("} else if", 1)[0]
+    assert "重新检查" in retry_block and "checkUpdate" in retry_block, (
+        "重新检查入口未接检查动作"
+    )
+
+
+def test_source_switch_only_toasts_a_new_failure(app_src: str):
+    """切下载源/渠道后弹提示只针对「这次带回的新失败」：旧快照残留的 error 不能再弹一遍，
+    否则切换成功也照样报错（同一件事卡片上已经写了一次）。"""
+    for signature in ("async function setUpdateSource(source)",
+                      "async function setUpdateChannel(channel)"):
+        body = _js_function_body(app_src, signature)
+        assert "const wasError = lastSnapshot && lastSnapshot.error;" in body, (
+            f"{signature} 未记住切换前的失败原因"
+        )
+        assert "d.error !== wasError" in body, f"{signature} 未按「新失败」过滤提示"
+        assert "if (d && d.error) showError(d.error);" not in body, (
+            f"{signature} 仍会把残留的旧 error 弹成新错误"
+        )
+
+
 def test_version_arrival_rerenders_the_card(app_src: str):
     """update_status 可能先于 get_initial_state 回包：版本落地后要重画一次卡片，
     否则标题栏已经有版本号、卡片却停在「当前版本」。"""

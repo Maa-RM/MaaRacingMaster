@@ -133,7 +133,7 @@ internal static class Program
         var installRoot = Path.Combine(root, "install");
         Directory.CreateDirectory(installRoot);
 
-        var permissiveAnchor = new UpdateAnchorClient(new StubAnchorTransport(),
+        var permissiveAnchor = new UpdateAnchorClient(new StubAnchorTransport(root: root),
             new GithubRepo("Maa-RM", "MaaRacingMaster"));
         var settingsServers = new List<SlowHttpServer>();
         string HttpOf(string feedDir)
@@ -155,7 +155,7 @@ internal static class Program
 
         // ① 渠道是用户设置：默认显式 stable，不依赖安装包烧录的渠道。
         var defaultFeed = MakePortableFeed(root, "default",
-            Ch("stable", "9.0.0"), Ch("preview", "2.0.0"));
+            Ch("stable", "9.0.0"), Ch("preview", "2.0.0-dev.1"));
         var defSnap = await Coord(HttpOf(defaultFeed)).CheckAsync();
         Check("默认构造 → 显式走稳定轨索引",
               defSnap.Phase == UpdateSnapshot.Available && defSnap.TargetVersion == "9.0.0"
@@ -164,11 +164,11 @@ internal static class Program
 
         // ② 切渠道：preview → stable，真的换索引。
         var channelFeed = MakePortableFeed(root, "channel",
-            Ch("stable", "9.0.0"), Ch("preview", "2.0.0"));
+            Ch("stable", "9.0.0"), Ch("preview", "2.0.0-dev.1"));
         var ch = Coord(HttpOf(channelFeed), channel: UpdateSnapshot.ChannelPreview);
         var chPreview = await ch.CheckAsync();
         Check("显式测试渠道 → 读 preview 索引",
-              chPreview.Phase == UpdateSnapshot.Available && chPreview.TargetVersion == "2.0.0",
+              chPreview.Phase == UpdateSnapshot.Available && chPreview.TargetVersion == "2.0.0-dev.1",
               $"phase={chPreview.Phase} target={chPreview.TargetVersion} error={chPreview.Error}");
         var chStable = await ch.SetChannelAsync(UpdateSnapshot.ChannelStable);
         Check("切回稳定轨 → 真的读 stable 索引",
@@ -178,7 +178,7 @@ internal static class Program
         // ③ 等待标记：stable 索引版本低于已装版本 → 不做降级安装、无目标，
         //    如实标记「等待稳定轨追上」，不假装「已是最新」。
         var downgradeFeed = MakePortableFeed(root, "downgrade",
-            Ch("stable", "0.5.0"), Ch("preview", "2.0.0"));
+            Ch("stable", "0.5.0"), Ch("preview", "2.0.0-dev.1"));
         var dg = Coord(HttpOf(downgradeFeed), channel: UpdateSnapshot.ChannelPreview);
         await dg.CheckAsync();
         var dgSwitch = await dg.SetChannelAsync(UpdateSnapshot.ChannelStable);
@@ -222,7 +222,7 @@ internal static class Program
         //    不得覆盖新渠道的结果。慢源按渠道给出不同版本（同 tag/version 不能同时
         //    属于两个渠道），切渠道后再换首选地址重查：快检查先落定，慢检查后返回被丢弃。
         var slowFeed = MakePortableFeed(root, "slow-epoch",
-            Ch("stable", "2.0.0"), Ch("preview", "1.5.0"));
+            Ch("stable", "2.0.0"), Ch("preview", "1.5.0-dev.1"));
         using var slow = new SlowHttpServer(slowFeed,
             TimeSpan.FromMilliseconds(1000), TimeSpan.FromSeconds(6));
         var epochFeed = $"cnb|http://127.0.0.1:{slow.Port}\ngithub|{cnbSource}";
@@ -305,7 +305,7 @@ internal static class Program
         Directory.CreateDirectory(Path.Combine(installRoot, "program"));
         var interval = TimeSpan.FromHours(1);
 
-        var permissiveAnchor = new UpdateAnchorClient(new StubAnchorTransport(),
+        var permissiveAnchor = new UpdateAnchorClient(new StubAnchorTransport(root: root),
             new GithubRepo("Maa-RM", "MaaRacingMaster"));
         UpdateCoordinator Coord(string feed, TimeProvider? clock = null, TimeSpan? timeout = null)
             => new(feed, installRoot: installRoot, currentVersion: "1.0.0",
@@ -383,7 +383,7 @@ internal static class Program
 
         // ② 同世代并发检查合并 + 切渠道取消旧请求
         var ccFeed = MakePortableFeed(root, "concurrent",
-            Ch("stable", "3.0.0"), Ch("preview", "4.0.0"));
+            Ch("stable", "3.0.0"), Ch("preview", "4.0.0-dev.1"));
         using (var slowIndex = new SlowHttpServer(ccFeed,
                    TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(3)))
         {
@@ -416,7 +416,7 @@ internal static class Program
             Check("切渠道：新渠道结果生效",
                   switched.Phase == UpdateSnapshot.Available
                   && switched.Channel == UpdateSnapshot.ChannelPreview
-                  && switched.TargetVersion == "4.0.0",
+                  && switched.TargetVersion == "4.0.0-dev.1",
                   $"phase={switched.Phase} channel={switched.Channel} target={switched.TargetVersion} error={switched.Error}");
         }
 
@@ -555,15 +555,13 @@ internal static class Program
         using var mirrorServer = new SlowHttpServer(mirrorFeed, TimeSpan.Zero, TimeSpan.Zero);
         var mirrorSource = $"cnb|http://127.0.0.1:{mirrorServer.Port}";
         var mirrorOk = new UpdateCoordinator(mirrorSource, installRoot: installRoot, currentVersion: "1.0.0",
-            anchorFactory: _ => new UpdateAnchorClient(new StubAnchorTransport(),
-                new GithubRepo("Maa-RM", "MaaRacingMaster")));
+            anchorFactory: _ => new UpdateAnchorClient(new StubAnchorTransport(root: root), new GithubRepo("Maa-RM", "MaaRacingMaster")));
         var mirrorOkSnap = await mirrorOk.CheckAsync().ConfigureAwait(false);
         Check("镜像来源：GitHub 摘要可取 → 允许一键升级",
               mirrorOkSnap.Phase == UpdateSnapshot.Available && mirrorOkSnap.TargetVersion == "5.0.0",
               $"phase={mirrorOkSnap.Phase} target={mirrorOkSnap.TargetVersion} error={mirrorOkSnap.Error}");
         var mirrorDown = new UpdateCoordinator(mirrorSource, installRoot: installRoot, currentVersion: "1.0.0",
-            anchorFactory: _ => new UpdateAnchorClient(new StubAnchorTransport(true),
-                new GithubRepo("Maa-RM", "MaaRacingMaster")));
+            anchorFactory: _ => new UpdateAnchorClient(new StubAnchorTransport(true, root), new GithubRepo("Maa-RM", "MaaRacingMaster")));
         var mirrorDownSnap = await mirrorDown.CheckAsync().ConfigureAwait(false);
         Check("镜像来源：GitHub 摘要不可得 → 退回手动下载",
               mirrorDownSnap.Phase == UpdateSnapshot.Idle && mirrorDownSnap.ManualOnly
@@ -611,20 +609,64 @@ internal static class Program
     private sealed class StubAnchorTransport : IUpdateTransport
     {
         private readonly bool _throwOnGet;
+        private readonly string? _root;
 
-        public StubAnchorTransport(bool throwOnGet = false) => _throwOnGet = throwOnGet;
+        /// <param name="root">夹具根：按 tag 现读清单原文，GitHub 侧的清单 digest 才能与
+        /// 客户端拉回的字节一致（清单自身也要锚定）。</param>
+        public StubAnchorTransport(bool throwOnGet = false, string? root = null)
+        {
+            _throwOnGet = throwOnGet;
+            _root = root;
+        }
+
+        public int Requests { get; private set; }
 
         public Task<string> GetStringAsync(Uri uri, CancellationToken cancellationToken)
         {
+            Requests++;
             if (_throwOnGet)
                 throw new HttpRequestException("connection refused");
             var tag = uri.Segments.Last().TrimEnd('/');
             var version = tag.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? tag[1..] : tag;
-            var assetName = $"MaaRacingMaster-{version}-win-x64.zip";
-            var digest = "sha256:" + new string('a', 64);
-            var json = "{\"tag_name\":\"" + tag + "\",\"assets\":[{\"name\":\"" + assetName
-                       + "\",\"size\":1,\"digest\":\"" + digest + "\"}]}";
+            var assets = new List<object>();
+            var manifestSha = ManifestSha(version);
+            if (manifestSha is not null)
+            {
+                assets.Add(new
+                {
+                    name = $"MaaRacingMaster-{version}-update.json",
+                    size = 1,
+                    digest = "sha256:" + manifestSha,
+                });
+            }
+            assets.Add(new
+            {
+                name = $"MaaRacingMaster-{version}-win-x64.zip",
+                size = 1,
+                digest = "sha256:" + new string('b', 64),
+            });
+            var json = JsonSerializer.Serialize(new
+            {
+                tag_name = tag,
+                prerelease = version.Contains('-'),
+                assets,
+            });
             return Task.FromResult(json);
+        }
+
+        /// <summary>在夹具根里找该版本的清单原文并算摘要；找不到返回 null。</summary>
+        private string? ManifestSha(string version)
+        {
+            if (_root is null || !Directory.Exists(_root)) return null;
+            string? sha = null;
+            foreach (var path in Directory.EnumerateFiles(_root,
+                         $"MaaRacingMaster-{version}-update.json", SearchOption.AllDirectories))
+            {
+                var current = UpdateTree.HashText(File.ReadAllText(path));
+                if (sha is null) sha = current;
+                else if (!string.Equals(sha, current, StringComparison.Ordinal)) return null;
+            }
+            return sha;
         }
 
         public Task DownloadAsync(Uri uri, string destination, IProgress<long>? bytes, CancellationToken cancellationToken)

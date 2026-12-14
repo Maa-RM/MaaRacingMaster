@@ -207,15 +207,38 @@ def test_anchor_gate_git_hash_not_mirror_self_attestation():
         "锚点客户端接缝缺失"
     )
     checker = _cs_method(src, "private async Task<UpdateSnapshot> DoPortableCheckAsync(CheckIntent intent,")
-    # 离线目录不调 API，直接手动入口；HTTP 来源无锚点 / 摘要不可得都不落 available。
-    assert "bestEndpoint.Marker.IsFile" in checker, "本地目录离线口径未判定"
-    assert "ResolveAnchor(intent.Endpoints, bestEndpoint)" in checker, "未按端点集合解析锚点"
-    assert "ProbeDigestAsync(bestRelease.Tag, bestRelease.Full.File, ct)" in checker, (
-        "检查阶段未核对 GitHub 摘要"
+    gate = _cs_method(
+        src,
+        "private async Task<(UpdateAnchorClient? Anchor, string? Problem)> CheckEndpointAnchorAsync(",
     )
-    assert "EnterManualOnly(intent, bestRelease.Version," in checker, "未落到手动下载态"
+    # 锚点**逐源**核：某个来源露出的高版本拿不到摘要，只能把它自己降成手动下载，
+    # 不许把整轮结果打成 manual_only 而遮蔽另一来源可装的版本。
+    assert "CheckEndpointAnchorAsync(" in checker, "检查阶段未逐源核锚点"
+    assert "manualReason" in checker, "锚点失败未分流到手动下载原因"
+    # 离线目录不调 API；HTTP 来源无锚点 / 摘要不可得都不落 available。
+    assert "endpoint.Marker.IsFile" in gate, "本地目录离线口径未判定"
+    assert "ResolveAnchor(intent.Endpoints, endpoint)" in gate, "未按端点集合解析锚点"
+    assert "ProbeReleaseAsync(release.Tag, ct)" in gate, "检查阶段未核对 GitHub 发布详情"
+    # 清单自身也要锚定：原始字节与 GitHub 上同名资产的 digest 比，堵住「改写清单
+    # 指向同发布另一份合法资产」这条路。
+    assert "VerifyManifestAsync(release.Tag," in gate, "清单自身未锚定"
+    assert "UpdateTree.HashText(manifestText)" in gate, "清单锚定未按拉回的原始字节算摘要"
+    assert "ProbeDigestAsync(release.Tag, release.Full.File, ct)" in gate, (
+        "检查阶段未核对整包摘要"
+    )
+    assert gate.index("ProbeReleaseAsync") < gate.index("VerifyManifestAsync"), (
+        "清单锚定必须复用同一次发布详情，不能另发一次 API 请求"
+    )
+    assert "ChannelProblem(github.Prerelease," in gate, "渠道与 prerelease 自洽未核"
+    assert "EnterManualOnly(intent, manualVersionText!, manualReason)" in checker, (
+        "未落到手动下载态"
+    )
     # 锚点分流必须排在落 available 之前，等于先核对外部摘要再放行一键升级。
-    assert checker.index("ProbeDigestAsync") < checker.index("UpdateSnapshot.Available);")
+    assert checker.index("CheckEndpointAnchorAsync(") < checker.index("UpdateSnapshot.Available);")
+    # 自动检查遇限流不清掉已确认的目标（GitHub 匿名限额 60/h，瞬断是常态）。
+    assert "UpdateCheckTrigger.Auto && _phase == UpdateSnapshot.Available" in checker, (
+        "自动检查未保留已确认的可升级目标"
+    )
     download = _cs_method(src, "public Task<UpdateSnapshot> StartDownloadAsync(long? expectedRevision = null)")
     assert "_manualOnly ? UpdateSnapshot.NoExternalDigest" in download, (
         "手动下载态的下载请求未给出明确理由"

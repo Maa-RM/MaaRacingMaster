@@ -134,13 +134,16 @@
 
   async function setUpdateSource(source) {
     const value = source === 'github' ? 'github' : 'cnb';
+    const wasError = lastSnapshot && lastSnapshot.error;
     updateSource = value;
     renderUpdateSettings();
     closeUpdateSettings();
     try {
       const d = await maarm.call('update_set_source', { value });
       renderSnapshot(d);
-      if (d && d.error) showError(d.error); // 临界区/当前运行方式不支持时被拒：别让设置看起来生效了
+      // 只有这次切换真的带回了**新的**失败原因才弹：切成功但锚点仍核不上时，
+      // 卡片说明行已经写了原因，再弹一遍等于同一件事报两遍（旧快照残留的 error 尤其如此）。
+      if (d && d.error && d.error !== wasError) showError(d.error);
     } catch (e) {
       showError('切换下载源失败：' + e.message);
       await refreshUpdateStatus();
@@ -149,13 +152,14 @@
 
   async function setUpdateChannel(channel) {
     const value = channel === 'preview' ? 'preview' : 'stable';
+    const wasError = lastSnapshot && lastSnapshot.error;
     updateChannel = value;
     renderUpdateSettings();
     closeUpdateSettings();
     try {
       const d = await maarm.call('update_set_channel', { value });
       renderSnapshot(d);
-      if (d && d.error) showError(d.error);
+      if (d && d.error && d.error !== wasError) showError(d.error);
     } catch (e) {
       showError('切换渠道失败：' + e.message);
       await refreshUpdateStatus();
@@ -228,6 +232,9 @@
                 title: snapshot.manual_only ? '请手动下载更新' : '自动升级当前不可用',
                 meta: snapshot.error,
                 action: { label: '前往下载', icon: 'arrow-up-right', run: openDownloadPage },
+                // 摘要拿不到常常是网络/限流这类瞬断：主按钮给下载页，副入口留一条
+                // 「重新检查」，恢复后能就地回到一键升级，不必去改设置绕一圈。
+                detail: 'retry',
               }
             : {
                 icon: 'alert', tone: 'err', title: '检查更新失败', meta: snapshot.error,
@@ -389,6 +396,12 @@
         if (meta) meta.textContent = '可在关于页随时重启升级';
       });
       detail.appendChild(later);
+    } else if (kind === 'retry') {
+      // 手动下载态的副入口：网络/限流恢复后就地重新检查，不必绕去改设置。
+      const retry = mkEl('button', 'upd-link', '重新检查');
+      retry.type = 'button';
+      retry.addEventListener('click', checkUpdate);
+      detail.appendChild(retry);
     } else if (kind === 'remind') {
       const target = snapshot.target_version;
       const dismissed = snapshot.dismissed_version === target;

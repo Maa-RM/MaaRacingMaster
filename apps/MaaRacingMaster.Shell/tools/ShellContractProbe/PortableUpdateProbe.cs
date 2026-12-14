@@ -142,6 +142,7 @@ internal static class PortableUpdateProbe
 
             await CheckGithubAnchorAsync(work, release, fullZip, tag, cleanOldRoot)
                 .ConfigureAwait(false);
+            await CheckManifestGateAsync(work, feed, release, cleanOldRoot).ConfigureAwait(false);
 
             // 正式发行 ZIP 的真实形状：根目录放稳定启动器，程序文件在 program\ 下。
             // 清单以 program\ 为根，暂存只取子树——启动器本身不参与替换。
@@ -250,7 +251,7 @@ internal static class PortableUpdateProbe
             // 协调器接入：HTTP 镜像源 + GitHub 摘要可取 → 检查 → 下载暂存 → 提交交接。
             // 回环 HTTP 服务喂同一份夹具；锚点桩按真实整包摘要返回 GitHub digest。
             using var mirrorServer = new LoopbackFeedServer(feed);
-            var anchorTransport = new AnchorDigestStub(UpdateTree.HashFile(fullZip));
+            var anchorTransport = new AnchorDigestStub(Path.Combine(feed, "assets"));
             var applyingFired = false;
             var coordinator = new UpdateCoordinator(
                 feedSource: $"cnb|http://127.0.0.1:{mirrorServer.Port}",
@@ -278,6 +279,18 @@ internal static class PortableUpdateProbe
                 ready.Phase == UpdateSnapshot.Ready
                 && UpdateTree.Verify(UpdateLauncher.StagingPath(installRoot), release.Full).Count == 0,
                 $"phase={ready.Phase} error={ready.Error}");
+            // 检查阶段已经拿到发布详情（含各资产摘要）并缓存：下载阶段不该再问一次 GitHub，
+            // 否则一次更新检查要花两次匿名配额，60 次/小时的限额会被无谓地啃掉。
+            Program.Check("下载阶段不再向 GitHub 发第二次请求",
+                anchorTransport.Requests == 1,
+                $"requests={anchorTransport.Requests} tags={string.Join(",", anchorTransport.Tags)}");
+            // 增量必须真跑到：桩里少了 delta 的 digest，增量验证会抛错后静默回退整包，
+            // 那时这条更新链看上去照样「通过」，其实增量路径一次都没执行。
+            var deltaName = release.AvailableDeltas.Count > 0 ? release.AvailableDeltas[0].File : null;
+            Program.Check("下载阶段真的取用增量资产（不是静默回退整包）",
+                deltaName is not null
+                && mirrorServer.Paths.Any(p => p.EndsWith(deltaName, StringComparison.Ordinal)),
+                $"delta={deltaName} paths={string.Join(",", mirrorServer.Paths)}");
 
             // 安装前的本地差异：程序目录里的玩家文件必须被识别；首版没有已装清单，
             // 只能报额外文件（BaselineKnown=false），不能假装识别了被改过的官方文件。
@@ -470,12 +483,19 @@ internal static class PortableUpdateProbe
         var realDigest = UpdateTree.HashFile(fullZip);
         var cache = Path.Combine(work, "anchor-cache");
 
-        static string ApiJson(string tagName, string assetName, string? digest)
+        static string ApiJson(string tagName, string assetName, string? digest,
+                              bool? prerelease = null)
         {
             var asset = digest is null
                 ? (object)new { name = assetName, size = 1 }
                 : new { name = assetName, size = 1, digest };
-            return JsonSerializer.Serialize(new { tag_name = tagName, assets = new[] { asset } });
+            // 真实 API 一定会带 prerelease；缺字段在新契约里等于拒绝（渠道自洽不能靠猜）。
+            return JsonSerializer.Serialize(new
+            {
+                tag_name = tagName,
+                prerelease = prerelease ?? tagName.Contains('-'),
+                assets = new[] { asset },
+            });
         }
 
         async Task<(bool Threw, string Message, StagedUpdate? Staged)> Stage(
@@ -519,7 +539,7 @@ internal static class PortableUpdateProbe
         var noDigest = await Stage(githubBase, For(_ => ApiJson(tag, assetName, null)), "anchor-c")
             .ConfigureAwait(false);
         Program.Check("资产没有 digest → 拒绝并提示手动核对",
-            noDigest.Threw && noDigest.Message.Contains("没有 digest", StringComparison.Ordinal)
+            noDigest.Threw && noDigest.Message.Contains("digest", StringComparison.Ordinal)
             && noDigest.Message.Contains("手动", StringComparison.Ordinal), noDigest.Message);
 
         // 4. 版本与资产对不上：API 回的 tag 不是本次要装的版本 → 拒绝（不拿别的版本的摘要比）。
@@ -592,6 +612,175 @@ internal static class PortableUpdateProbe
             Program.Check("镜像 HTTP 来源缺锚点客户端 → 拒绝",
                 ex.Message.Contains("没有摘要锚点", StringComparison.Ordinal), ex.Message);
         }
+
+        // 7b. 公开类型自己也不许静默放行：接上锚点客户端但解析不到仓库的 HTTP 来源，
+        // VerifyAsync 必须抛（只有本地目录才返回「离线」说明文本）。
+        try
+        {
+            var noRepo = new UpdateStager(For(_ => ""), cache, new UpdateAnchorClient(For(_ => "")));
+            await noRepo.StageAsync(release, mirrorBase, "1.0.0", contentRoot,
+                    Path.Combine(work, "anchor-h3"), null, CancellationToken.None)
+                .ConfigureAwait(false);
+            Program.Check("锚点客户端解析不到仓库的 HTTP 来源 → 抛错而非放行", false, "没有拒绝");
+        }
+        catch (UpdateAnchorException ex)
+        {
+            Program.Check("锚点客户端解析不到仓库的 HTTP 来源 → 抛错而非放行",
+                ex.Message.Contains("没有对应的 GitHub 仓库", StringComparison.Ordinal), ex.Message);
+        }
+
+        // 9. tag 与 version 必须成对、渠道与 prerelease 不能矛盾：口径本身单测一遍，
+        // 免得只靠上面那条「整链跑通」间接覆盖。
+        Program.Check("tag 与版本号绑定：v1.2.0 ↔ 1.2.0 通过、错位拒绝",
+            UpdateAnchor.TagVersionProblem("v1.2.0", "1.2.0") is null
+            && UpdateAnchor.TagVersionProblem("v1.2.0", "1.3.0") is not null
+            && UpdateAnchor.TagVersionProblem("1.2.0", "1.2.0") is not null,
+            UpdateAnchor.TagVersionProblem("v1.2.0", "1.3.0") ?? "（没有拒绝）");
+        Program.Check("渠道自洽：预发布冒充稳定版 / 稳定版标成预发布都拒绝",
+            UpdateAnchor.ChannelProblem(false, "stable", "1.2.0") is null
+            && UpdateAnchor.ChannelProblem(true, "preview", "1.2.0-dev.1") is null
+            && UpdateAnchor.ChannelProblem(true, "stable", "1.2.0") is not null
+            && UpdateAnchor.ChannelProblem(false, "preview", "1.2.0-dev.1") is not null
+            && UpdateAnchor.ChannelProblem(false, "stable", "1.2.0-dev.1") is not null,
+            UpdateAnchor.ChannelProblem(true, "stable", "1.2.0") ?? "（没有拒绝）");
+    }
+
+    /// <summary>
+    /// 清单自身也要锚定 + 逐源降级 + 自动检查不清已确认目标：都在协调器这一层验。
+    /// 夹具一律从正式 feed 复制后只改一处——GitHub 侧摘要取原件的，于是「改清单」这条
+    /// 路必须被清单字节比对拦住，而不是靠清单自洽性。
+    /// </summary>
+    private static async Task CheckManifestGateAsync(string work, string feed, UpdateRelease release,
+                                                     string oldRoot)
+    {
+        var servers = new List<LoopbackFeedServer>();
+        try
+        {
+            string Mirror(string feedDir, string name)
+            {
+                var server = new LoopbackFeedServer(feedDir);
+                servers.Add(server);
+                return $"http://127.0.0.1:{server.Port}";
+            }
+
+            UpdateCoordinator Coord(string sourceSpec, AnchorDigestStub anchor, string name)
+            {
+                var install = Path.Combine(work, "gate-" + name);
+                Directory.CreateDirectory(Path.Combine(install, "program"));
+                CopyTree(oldRoot, Path.Combine(install, "program"));
+                File.Copy(Environment.ProcessPath!,
+                    Path.Combine(install, "MaaRacingMaster.exe"), overwrite: true);
+                return new UpdateCoordinator(
+                    feedSource: sourceSpec,
+                    installRoot: install,
+                    currentVersion: "1.1.0",
+                    initialSource: sourceSpec.Contains('|') ? sourceSpec.Split('|')[0] : "cnb",
+                    savePreferences: (_, _, _) => { },
+                    saveDismissedVersion: _ => { },
+                    saveAutoCheck: _ => { },
+                    anchorFactory: _ => new UpdateAnchorClient(anchor,
+                        new GithubRepo("Maa-RM", "MaaRacingMaster")));
+            }
+
+            string CopyFeed(string name)
+            {
+                var dir = Path.Combine(work, "gate-feed-" + name);
+                CopyTree(feed, dir);
+                return dir;
+            }
+
+            string ManifestOf(string feedDir, string version)
+                => Path.Combine(feedDir, "assets", "v" + version,
+                                $"MaaRacingMaster-{version}-update.json");
+
+            var originalAssets = Path.Combine(feed, "assets");
+
+            // ① 镜像改写清单（把 full.file 指向同发布的另一份资产）：自研校验全过，
+            //    但清单原始字节与 GitHub 记录不符 → 只给手动下载。
+            var tamperFeed = CopyFeed("tamper");
+            var tamperManifest = ManifestOf(tamperFeed, release.Version);
+            var tamperText = File.ReadAllText(tamperManifest)
+                .Replace($"\"file\": \"{release.Full.File}\"",
+                         $"\"file\": \"MaaRacingMaster-{release.Version}-win-x64-alt.zip\"");
+            File.WriteAllText(tamperManifest, tamperText);
+            var tamperAnchor = new AnchorDigestStub(originalAssets);
+            var tamperSnap = await Coord($"cnb|{Mirror(tamperFeed, "tamper")}", tamperAnchor, "tamper")
+                .CheckAsync().ConfigureAwait(false);
+            Program.Check("镜像改写清单指向另一份合法资产 → 拒绝一键升级（清单字节不符）",
+                tamperSnap.Phase == UpdateSnapshot.Idle && tamperSnap.ManualOnly
+                && (tamperSnap.Error ?? "").Contains("清单的字节", StringComparison.Ordinal),
+                $"phase={tamperSnap.Phase} manualOnly={tamperSnap.ManualOnly} error={tamperSnap.Error}");
+
+            // ② 清单自称的版本与版本标记不一致（tag/版本号不成对的具体形态）→ 拒绝并说明原因。
+            var tagVerFeed = CopyFeed("tagver");
+            var tagVerManifest = ManifestOf(tagVerFeed, release.Version);
+            File.WriteAllText(tagVerManifest,
+                File.ReadAllText(tagVerManifest)
+                    .Replace($"\"version\": \"{release.Version}\"",
+                             $"\"version\": \"{release.Version}.9\""));
+            var tagVerSnap = await Coord($"cnb|{Mirror(tagVerFeed, "tagver")}",
+                    new AnchorDigestStub(originalAssets), "tagver")
+                .CheckAsync().ConfigureAwait(false);
+            Program.Check("清单版本与版本标记不成对 → 拒绝并说明原因",
+                tagVerSnap.Phase == UpdateSnapshot.Idle
+                && (tagVerSnap.Error ?? "").Contains("不一致", StringComparison.Ordinal),
+                $"phase={tagVerSnap.Phase} error={tagVerSnap.Error}");
+
+            // ③ 镜像把预发布版冒充稳定版：GitHub 上说 prerelease，清单写 stable → 拒绝。
+            var spoofAnchor = new AnchorDigestStub(originalAssets) { ForcePrerelease = true };
+            var spoofSnap = await Coord($"cnb|{Mirror(feed, "spoof")}", spoofAnchor, "spoof")
+                .CheckAsync().ConfigureAwait(false);
+            Program.Check("prerelease 冒充稳定版 → 拒绝一键升级",
+                spoofSnap.Phase == UpdateSnapshot.Idle && spoofSnap.ManualOnly
+                && (spoofSnap.Error ?? "").Contains("prerelease", StringComparison.Ordinal),
+                $"phase={spoofSnap.Phase} manualOnly={spoofSnap.ManualOnly} error={spoofSnap.Error}");
+
+            // ④ 镜像露出的高版本拿不到摘要，不许遮蔽另一来源可装的版本（逐源核，不整体降级）。
+            var shadowFeed = CopyFeed("shadow");
+            var shadowVersion = "1.3.0";
+            var shadowManifest = ManifestOf(shadowFeed, shadowVersion);
+            Directory.CreateDirectory(Path.GetDirectoryName(shadowManifest)!);
+            File.WriteAllText(shadowManifest,
+                File.ReadAllText(ManifestOf(shadowFeed, release.Version))
+                    .Replace($"\"tag\": \"{release.Tag}\"", $"\"tag\": \"v{shadowVersion}\"")
+                    .Replace($"\"version\": \"{release.Version}\"", $"\"version\": \"{shadowVersion}\""));
+            var shadowMarker = Path.Combine(shadowFeed, "latest_release.json");
+            File.WriteAllText(shadowMarker,
+                File.ReadAllText(shadowMarker)
+                    .Replace($"\"tag\": \"{release.Tag}\"", $"\"tag\": \"v{shadowVersion}\"")
+                    .Replace($"\"version\": \"{release.Version}\"", $"\"version\": \"{shadowVersion}\""));
+            var shadowAnchor = new AnchorDigestStub(originalAssets);
+            shadowAnchor.FailTags.Add("v" + shadowVersion);
+            var shadowSnap = await Coord(
+                    $"cnb|{Mirror(shadowFeed, "shadow")}\ngithub|{Mirror(feed, "shadow-gh")}",
+                    shadowAnchor, "shadow")
+                .CheckAsync().ConfigureAwait(false);
+            Program.Check("镜像高版本拿不到摘要 → 只降级该源，另一源的可装版本仍可用",
+                shadowSnap.Phase == UpdateSnapshot.Available
+                && shadowSnap.TargetVersion == release.Version,
+                $"phase={shadowSnap.Phase} target={shadowSnap.TargetVersion} error={shadowSnap.Error}");
+
+            // ⑤ 自动检查遇限流不清掉已确认的目标；手动检查才如实退回手动下载。
+            var flakyAnchor = new AnchorDigestStub(originalAssets);
+            var flaky = Coord($"cnb|{Mirror(feed, "flaky")}", flakyAnchor, "flaky");
+            var first = await flaky.CheckAsync().ConfigureAwait(false);
+            flakyAnchor.Fail = true;
+            var autoAfter = await flaky.CheckAsync(UpdateCheckTrigger.Auto).ConfigureAwait(false);
+            Program.Check("自动检查遇限流 → 保留已确认的可升级目标",
+                first.Phase == UpdateSnapshot.Available
+                && autoAfter.Phase == UpdateSnapshot.Available
+                && autoAfter.TargetVersion == release.Version,
+                $"first={first.Phase} auto={autoAfter.Phase}/{autoAfter.TargetVersion} error={autoAfter.Error}");
+            var manualAfter = await flaky.CheckAsync().ConfigureAwait(false);
+            Program.Check("手动检查遇限流 → 如实退回手动下载入口",
+                manualAfter.Phase == UpdateSnapshot.Idle && manualAfter.ManualOnly
+                && (manualAfter.Error ?? "").Length > 0,
+                $"phase={manualAfter.Phase} manualOnly={manualAfter.ManualOnly} error={manualAfter.Error}");
+        }
+        finally
+        {
+            foreach (var server in servers) server.Dispose();
+        }
     }
 
     /// <summary>探针用的更新传输桩：文本按闭包给，下载一律拷同一份真 ZIP。</summary>
@@ -625,23 +814,71 @@ internal static class PortableUpdateProbe
         }
     }
 
-    /// <summary>锚点桩：GitHub 侧摘要固定返回真实整包摘要；下载不产生副作用。</summary>
+    /// <summary>锚点桩：按 tag 从夹具资产目录现算每个资产的摘要（清单自身、整包、**全部增量**），
+    /// 模拟 GitHub 上传时给每个资产算 digest 的行为。少一份资产就会让那条路径静默回退——
+    /// 那等于没测到增量，所以这里的资产集合必须与清单声明的一致。</summary>
     private sealed class AnchorDigestStub : IUpdateTransport
     {
-        private readonly string _digest;
+        private readonly string _assetsRoot;
 
-        public AnchorDigestStub(string digest) => _digest = digest;
+        public AnchorDigestStub(string assetsRoot) => _assetsRoot = assetsRoot;
+
+        /// <summary>模拟 GitHub 不可达/限流。</summary>
+        public bool Fail { get; set; }
+
+        /// <summary>按 tag 模拟不可达：镜像露出的高版本拿不到摘要时，不许遮蔽另一来源。</summary>
+        public HashSet<string> FailTags { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>模拟「GitHub 把该发布标成 prerelease」，与清单渠道对不上。</summary>
+        public bool ForcePrerelease { get; set; }
+
+        /// <summary>请求过的 tag（一次检查只该出现一次）。</summary>
+        public List<string> Tags { get; } = new();
+
+        public int Requests => Tags.Count;
 
         public Task<string> GetStringAsync(Uri uri, CancellationToken cancellationToken)
         {
+            var tag = uri.Segments.Last().TrimEnd('/');
+            Tags.Add(tag);
+            if (Fail || FailTags.Contains(tag))
+                throw new HttpRequestException("api rate limit exceeded");
+
+            var version = tag.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? tag[1..] : tag;
+            var tagDir = Path.Combine(_assetsRoot, tag);
+            var manifestName = UpdateSourceCatalog.ManifestName(version);
+            var manifestText = File.ReadAllText(Path.Combine(tagDir, manifestName));
+            var release = UpdateProtocol.Parse(manifestText);
+
+            var assets = new List<object>
+            {
+                new
+                {
+                    name = manifestName,
+                    size = manifestText.Length,
+                    digest = "sha256:" + UpdateTree.HashText(manifestText),
+                },
+            };
+            void Add(string? file)
+            {
+                if (string.IsNullOrEmpty(file)) return;
+                var path = Path.Combine(tagDir, file);
+                if (!File.Exists(path)) return;
+                assets.Add(new
+                {
+                    name = file,
+                    size = new FileInfo(path).Length,
+                    digest = "sha256:" + UpdateTree.HashFile(path),
+                });
+            }
+            Add(release.Full.File);
+            foreach (var delta in release.AvailableDeltas) Add(delta.File);
+
             var json = JsonSerializer.Serialize(new
             {
-                tag_name = "v1.2.0",
-                assets = new[]
-                {
-                    new { name = "MaaRacingMaster-1.2.0-win-x64.zip", size = 1,
-                          digest = "sha256:" + _digest },
-                },
+                tag_name = tag,
+                prerelease = ForcePrerelease || version.Contains('-'),
+                assets,
             });
             return Task.FromResult(json);
         }
@@ -669,6 +906,11 @@ internal static class PortableUpdateProbe
 
         public int Port { get; }
 
+        /// <summary>收到过的请求路径：用来证明下载阶段真的取了哪个资产（增量还是整包）。</summary>
+        public IReadOnlyCollection<string> Paths => _paths.ToArray();
+
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _paths = new();
+
         private async Task AcceptLoopAsync()
         {
             while (!_cts.IsCancellationRequested)
@@ -692,6 +934,7 @@ internal static class PortableUpdateProbe
                 var m0 = text.IndexOf(' ') + 1;
                 var m1 = m0 > 0 ? text.IndexOf(' ', m0) : -1;
                 var path = m1 > m0 ? text[m0..m1] : "/";
+                _paths.Enqueue(path);
 
                 byte[]? body = null;
                 if (path.TrimEnd('/') == "/latest_release.json")

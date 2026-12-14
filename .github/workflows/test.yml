@@ -146,3 +146,11 @@ jobs:
       - name: 编译 Shell（含 XAML 生成）
         # 与 scripts/dev/run.ps1 同一条命令，避免"本地能编、CI 编不过"的口径分裂
         run: dotnet build apps/MaaRacingMaster.Shell/MaaRacingMaster.Shell.csproj -c Debug --nologo -v minimal
+
+      - name: 便携更新协议探针（清单锚定 / 增量路径 / 手动降级）
+        # 更新链的校验全在 C# 侧，pytest 与 ruff 看不见：清单被改写、增量摘要不对、
+        # 高版本源遮蔽低版本源这类回归只能靠这里挡住。常跑一组，禁止只在本地手动跑——
+        # 桩少一份资产就会静默回退整包，「看上去通过」而增量一次都没执行。
+        run: |
+          dotnet build apps/MaaRacingMaster.Shell/tools/ShellContractProbe/ShellContractProbe.csproj -c Debug --nologo -v minimal
+          dotnet run --project apps/MaaRacingMaster.Shell/tools/ShellContractProbe/ShellContractProbe.csproj -c Debug --no-build -- portable
