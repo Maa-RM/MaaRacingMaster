@@ -5,6 +5,8 @@ using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -116,7 +118,7 @@ internal static class Program
         {
             var tagDir = Path.Combine(assets, channel.Tag);
             Directory.CreateDirectory(tagDir);
-            File.WriteAllText(
+            ProbeSigning.WriteSignedManifest(
                 Path.Combine(tagDir, $"MaaRacingMaster-{channel.Version}-update.json"), text);
         }
     }
@@ -133,8 +135,6 @@ internal static class Program
         var installRoot = Path.Combine(root, "install");
         Directory.CreateDirectory(installRoot);
 
-        var permissiveAnchor = new UpdateAnchorClient(new StubAnchorTransport(root: root),
-            new GithubRepo("Maa-RM", "MaaRacingMaster"));
         var settingsServers = new List<SlowHttpServer>();
         string HttpOf(string feedDir)
         {
@@ -149,9 +149,8 @@ internal static class Program
             => new(feed, initialChannel: channel, initialSource: source,
                    initialDismissedVersion: dismissed, installRoot: installRoot,
                    currentVersion: "1.0.0", saveDismissedVersion: saveDismissed,
-                   // 探针用本地目录/本地 HTTP 源模拟来源；锚点桩一律返回可取的摘要。
-                   // 「离线目录 / GitHub 摘要不可得 → 手动下载」由本节末尾专用用例按默认判定验证。
-                   anchorFactory: _ => permissiveAnchor);
+                   // 探针夹具清单用临时测试私钥签名；协调器注入对应公钥。
+                   signingPublicKeyPem: ProbeSigning.PublicKeyPem);
 
         // ① 渠道是用户设置：默认显式 stable，不依赖安装包烧录的渠道。
         var defaultFeed = MakePortableFeed(root, "default",
@@ -305,12 +304,10 @@ internal static class Program
         Directory.CreateDirectory(Path.Combine(installRoot, "program"));
         var interval = TimeSpan.FromHours(1);
 
-        var permissiveAnchor = new UpdateAnchorClient(new StubAnchorTransport(root: root),
-            new GithubRepo("Maa-RM", "MaaRacingMaster"));
         UpdateCoordinator Coord(string feed, TimeProvider? clock = null, TimeSpan? timeout = null)
             => new(feed, installRoot: installRoot, currentVersion: "1.0.0",
                    timeProvider: clock, indexTimeout: timeout,
-                   anchorFactory: _ => permissiveAnchor);
+                   signingPublicKeyPem: ProbeSigning.PublicKeyPem);
 
         // ① 调度锚点（可控时钟）
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
@@ -531,47 +528,38 @@ internal static class Program
                   $"phase={loopSnap.Phase} target={loopSnap.TargetVersion}");
         }
 
-        // ⑧ 锚点口径：传输可以走镜像，哈希锚点在 GitHub。
-        Check("仓库坐标：GitHub 发布资产地址可反推仓",
-              UpdateAnchor.TryLocate(new Uri("https://github.com/Maa-RM/MaaRacingMaster/releases/download")) is not null,
-              "GitHub 资产地址反推不到仓库");
-        Check("仓库坐标：镜像与本地目录自身反推不到 GitHub 仓",
-              UpdateAnchor.TryLocate(new Uri("https://cnb.cool/Maa-RM/MaaRacingMaster/-/releases/download")) is null
-              && UpdateAnchor.TryLocate(new Uri(Path.Combine(root, "assets") + "/")) is null,
-              "非 GitHub 来源被反推出仓库");
-
-        // 离线目录：没有 GitHub 对应物，不调 API，只给手动下载入口。
+        // 离线目录：没有 GitHub 对应物，照样按清单签名放行。
         var offlineFeed = MakePortableFeed(root, "offline", Ch("stable", "5.0.0"));
-        var offline = new UpdateCoordinator(offlineFeed, installRoot: installRoot, currentVersion: "1.0.0");
+        var offline = new UpdateCoordinator(offlineFeed, installRoot: installRoot, currentVersion: "1.0.0",
+            signingPublicKeyPem: ProbeSigning.PublicKeyPem);
         var offlineSnap = await offline.CheckAsync().ConfigureAwait(false);
-        Check("离线目录：不落 available，只给手动下载入口",
-              offlineSnap.Phase == UpdateSnapshot.Idle && offlineSnap.ManualOnly
-              && offlineSnap.TargetVersion == "5.0.0"
-              && (offlineSnap.Error ?? "").Contains("离线", StringComparison.Ordinal),
+        Check("离线目录：签名正确 → 照常可用",
+              offlineSnap.Phase == UpdateSnapshot.Available && !offlineSnap.ManualOnly
+              && offlineSnap.TargetVersion == "5.0.0",
               $"phase={offlineSnap.Phase} manualOnly={offlineSnap.ManualOnly} error={offlineSnap.Error}");
 
-        // HTTP 镜像：GitHub 摘要可取 → 放行一键升级；摘要不可得 → 退回手动下载。
+        // HTTP 镜像：清单签名正确 → 允许一键升级；签名验不过（公钥不匹配）→ 退回手动下载。
         var mirrorFeed = MakePortableFeed(root, "mirror", Ch("stable", "5.0.0"));
         using var mirrorServer = new SlowHttpServer(mirrorFeed, TimeSpan.Zero, TimeSpan.Zero);
         var mirrorSource = $"cnb|http://127.0.0.1:{mirrorServer.Port}";
         var mirrorOk = new UpdateCoordinator(mirrorSource, installRoot: installRoot, currentVersion: "1.0.0",
-            anchorFactory: _ => new UpdateAnchorClient(new StubAnchorTransport(root: root), new GithubRepo("Maa-RM", "MaaRacingMaster")));
+            signingPublicKeyPem: ProbeSigning.PublicKeyPem);
         var mirrorOkSnap = await mirrorOk.CheckAsync().ConfigureAwait(false);
-        Check("镜像来源：GitHub 摘要可取 → 允许一键升级",
+        Check("镜像来源：签名正确 → 允许一键升级",
               mirrorOkSnap.Phase == UpdateSnapshot.Available && mirrorOkSnap.TargetVersion == "5.0.0",
               $"phase={mirrorOkSnap.Phase} target={mirrorOkSnap.TargetVersion} error={mirrorOkSnap.Error}");
         var mirrorDown = new UpdateCoordinator(mirrorSource, installRoot: installRoot, currentVersion: "1.0.0",
-            anchorFactory: _ => new UpdateAnchorClient(new StubAnchorTransport(true, root), new GithubRepo("Maa-RM", "MaaRacingMaster")));
+            signingPublicKeyPem: ProbeSigning.UnrelatedPublicKeyPem);
         var mirrorDownSnap = await mirrorDown.CheckAsync().ConfigureAwait(false);
-        Check("镜像来源：GitHub 摘要不可得 → 退回手动下载",
+        Check("镜像来源：签名验不过 → 退回手动下载",
               mirrorDownSnap.Phase == UpdateSnapshot.Idle && mirrorDownSnap.ManualOnly
-              && (mirrorDownSnap.Error ?? "").Contains("摘要", StringComparison.Ordinal)
-              && (mirrorDownSnap.Error ?? "").Contains("手动安装", StringComparison.Ordinal),
+              && (mirrorDownSnap.Error ?? "").Contains("签名", StringComparison.Ordinal)
+              && (mirrorDownSnap.Error ?? "").Contains("手动下载", StringComparison.Ordinal),
               $"phase={mirrorDownSnap.Phase} manualOnly={mirrorDownSnap.ManualOnly} error={mirrorDownSnap.Error}");
         var mirrorDownload = await mirrorDown.StartDownloadAsync().ConfigureAwait(false);
-        Check("手动下载态：下载请求被拒",
+        Check("手动下载态：下载请求被拒并给出理由",
               mirrorDownload.Phase == UpdateSnapshot.Idle
-              && (mirrorDownload.Error ?? "").Contains("外部摘要", StringComparison.Ordinal),
+              && (mirrorDownload.Error ?? "").Contains("未通过校验", StringComparison.Ordinal),
               $"phase={mirrorDownload.Phase} error={mirrorDownload.Error}");
     }
 
@@ -605,74 +593,6 @@ internal static class Program
     /// <summary>本地最小 HTTP 便携源（TcpListener，无 URL ACL 依赖）：
     /// latest_release.json 计索引请求，标记与清单共用 _indexDelay/Down/取消令牌，
     /// .zip 请求挂起模拟大文件下载。Dispose 即停服。</summary>
-    /// <summary>探针锚点桩：默认返回固定 sha256 摘要；throwOnGet 模拟 API 不可达。</summary>
-    private sealed class StubAnchorTransport : IUpdateTransport
-    {
-        private readonly bool _throwOnGet;
-        private readonly string? _root;
-
-        /// <param name="root">夹具根：按 tag 现读清单原文，GitHub 侧的清单 digest 才能与
-        /// 客户端拉回的字节一致（清单自身也要锚定）。</param>
-        public StubAnchorTransport(bool throwOnGet = false, string? root = null)
-        {
-            _throwOnGet = throwOnGet;
-            _root = root;
-        }
-
-        public int Requests { get; private set; }
-
-        public Task<string> GetStringAsync(Uri uri, CancellationToken cancellationToken)
-        {
-            Requests++;
-            if (_throwOnGet)
-                throw new HttpRequestException("connection refused");
-            var tag = uri.Segments.Last().TrimEnd('/');
-            var version = tag.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? tag[1..] : tag;
-            var assets = new List<object>();
-            var manifestSha = ManifestSha(version);
-            if (manifestSha is not null)
-            {
-                assets.Add(new
-                {
-                    name = $"MaaRacingMaster-{version}-update.json",
-                    size = 1,
-                    digest = "sha256:" + manifestSha,
-                });
-            }
-            assets.Add(new
-            {
-                name = $"MaaRacingMaster-{version}-win-x64.zip",
-                size = 1,
-                digest = "sha256:" + new string('b', 64),
-            });
-            var json = JsonSerializer.Serialize(new
-            {
-                tag_name = tag,
-                prerelease = version.Contains('-'),
-                assets,
-            });
-            return Task.FromResult(json);
-        }
-
-        /// <summary>在夹具根里找该版本的清单原文并算摘要；找不到返回 null。</summary>
-        private string? ManifestSha(string version)
-        {
-            if (_root is null || !Directory.Exists(_root)) return null;
-            string? sha = null;
-            foreach (var path in Directory.EnumerateFiles(_root,
-                         $"MaaRacingMaster-{version}-update.json", SearchOption.AllDirectories))
-            {
-                var current = UpdateTree.HashText(File.ReadAllText(path));
-                if (sha is null) sha = current;
-                else if (!string.Equals(sha, current, StringComparison.Ordinal)) return null;
-            }
-            return sha;
-        }
-
-        public Task DownloadAsync(Uri uri, string destination, IProgress<long>? bytes, CancellationToken cancellationToken)
-            => Task.CompletedTask;
-    }
-
     private sealed class SlowHttpServer : IDisposable
     {
         private readonly TcpListener _listener;

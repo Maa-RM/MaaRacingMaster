@@ -319,6 +319,79 @@ jobs:
           Get-ChildItem $rel -Filter "MaaRacingMaster-*-update.json" | Select-Object Name, Length
           Get-ChildItem $rel -Filter "MaaRacingMaster-*-delta.zip" | Select-Object Name, Length
 
+      - name: 为更新清单签名（发布侧私钥，公开前完成）
+        # 签名对象是清单**原始字节**（先签再解析）：同名 .sig 里存 ECDSA P-256 的
+        # IEEE P1363 定长签名（64 字节）base64。客户端内置公钥离线验签。
+        # 同 tag 重跑时 ECDSA 会产出不同字节：远端已有签名且能验证本地清单就直接复用，
+        # 避免触发后续「同 tag 资产内容不同即拒绝」。
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          $rel = "${{ github.workspace }}\build\release"
+          $manifest = "$rel\MaaRacingMaster-$env:VER-update.json"
+          $sigPath = "$manifest.sig"
+          if (-not (Test-Path $manifest)) { throw "缺少更新清单: $manifest" }
+          $manifestBytes = [System.IO.File]::ReadAllBytes($manifest)
+          $publicKey = Get-Content -Raw "${{ github.workspace }}\scripts\release\update_signing_public.pem"
+
+          function Test-Signature([byte[]]$data, [string]$base64, [string]$publicPem) {
+            try {
+              $raw = [Convert]::FromBase64String(($base64 -replace '\s', ''))
+              if ($raw.Length -ne 64) { return $false }
+              $ec = [System.Security.Cryptography.ECDsa]::Create()
+              try {
+                $ec.ImportFromPem($publicPem)
+                return $ec.VerifyData($data, $raw,
+                  [System.Security.Cryptography.HashAlgorithmName]::SHA256,
+                  [System.Security.Cryptography.DSASignatureFormat]::IeeeP1363FixedFieldConcatenation)
+              } finally { $ec.Dispose() }
+            } catch { return $false }
+          }
+
+          $sigName = "MaaRacingMaster-$env:VER-update.json.sig"
+          $reused = $false
+          $rels = gh api "repos/${{ github.repository }}/releases?per_page=100" | ConvertFrom-Json
+          $release = $rels | Where-Object { $_.tag_name -eq $env:TAGNAME } | Select-Object -First 1
+          if (-not $release) { throw "找不到本 tag 的 Release: $env:TAGNAME" }
+          $asset = $release.assets | Where-Object { $_.name -eq $sigName } | Select-Object -First 1
+          if ($asset) {
+            $tempSig = Join-Path $env:RUNNER_TEMP "remote-update.sig"
+            curl.exe -fsSL --retry 3 -o $tempSig `
+              -H "Authorization: Bearer $env:GH_TOKEN" `
+              -H "Accept: application/octet-stream" `
+              "https://api.github.com/repos/${{ github.repository }}/releases/assets/$($asset.id)"
+            if ($LASTEXITCODE -ne 0) { throw "下载已有签名失败: $sigName" }
+            $remoteText = [System.IO.File]::ReadAllText($tempSig)
+            if (-not (Test-Signature $manifestBytes $remoteText $publicKey)) {
+              throw "同 tag 已存在签名 $sigName 但验不过本地清单，拒绝继续发布"
+            }
+            [System.IO.File]::WriteAllBytes($sigPath, [System.IO.File]::ReadAllBytes($tempSig))
+            Remove-Item -Force $tempSig -ErrorAction SilentlyContinue
+            Write-Host "复用已有签名: $sigName"
+            $reused = $true
+          }
+          if (-not $reused) {
+            if ([string]::IsNullOrWhiteSpace($env:SIGNING_KEY)) {
+              throw "缺少 UPDATE_SIGNING_KEY secret，拒绝发布未签名版本"
+            }
+            $signer = [System.Security.Cryptography.ECDsa]::Create()
+            try {
+              $signer.ImportFromPem($env:SIGNING_KEY)
+              $sig = $signer.SignData($manifestBytes,
+                [System.Security.Cryptography.HashAlgorithmName]::SHA256,
+                [System.Security.Cryptography.DSASignatureFormat]::IeeeP1363FixedFieldConcatenation)
+            } finally { $signer.Dispose() }
+            $base64 = [Convert]::ToBase64String($sig)
+            if (-not (Test-Signature $manifestBytes $base64 $publicKey)) {
+              throw "签名与内置公钥不匹配：请检查 UPDATE_SIGNING_KEY secret 是否为当前发布密钥"
+            }
+            [System.IO.File]::WriteAllText($sigPath, $base64, [System.Text.Encoding]::ASCII)
+            Write-Host "已签名更新清单: $sigName"
+          }
+          Get-Item $sigPath | Select-Object Name, Length
+
       - name: 校验产物存在
         shell: pwsh
         run: |
@@ -339,7 +412,8 @@ jobs:
           $names = @(
             "MaaRacingMaster-$env:VER-win-x64.zip",
             "MaaRacingMaster-infinite_drive-models-$env:VER.zip",
-            "MaaRacingMaster-$env:VER-update.json"
+            "MaaRacingMaster-$env:VER-update.json",
+            "MaaRacingMaster-$env:VER-update.json.sig"
           )
           $names += @(Get-ChildItem $relDir -Filter "MaaRacingMaster-*-to-*-delta.zip" |
                       ForEach-Object { $_.Name })
@@ -369,7 +443,8 @@ jobs:
           $files = @(
             "$rel\MaaRacingMaster-$env:VER-win-x64.zip",
             "$rel\MaaRacingMaster-infinite_drive-models-$env:VER.zip",
-            "$rel\MaaRacingMaster-$env:VER-update.json"
+            "$rel\MaaRacingMaster-$env:VER-update.json",
+            "$rel\MaaRacingMaster-$env:VER-update.json.sig"
           )
           $files += @(Get-ChildItem $rel -Filter "MaaRacingMaster-*-to-*-delta.zip" |
                       ForEach-Object { $_.FullName })
@@ -434,7 +509,8 @@ jobs:
           $files = @(
             "$rel\MaaRacingMaster-$env:VER-win-x64.zip",
             "$rel\MaaRacingMaster-infinite_drive-models-$env:VER.zip",
-            "$rel\MaaRacingMaster-$env:VER-update.json"
+            "$rel\MaaRacingMaster-$env:VER-update.json",
+            "$rel\MaaRacingMaster-$env:VER-update.json.sig"
           )
           $files += @(Get-ChildItem $rel -Filter "MaaRacingMaster-*-to-*-delta.zip" |
                       ForEach-Object { $_.FullName })
@@ -472,7 +548,8 @@ jobs:
           $names = @(
             "MaaRacingMaster-$env:VER-win-x64.zip",
             "MaaRacingMaster-infinite_drive-models-$env:VER.zip",
-            "MaaRacingMaster-$env:VER-update.json"
+            "MaaRacingMaster-$env:VER-update.json",
+            "MaaRacingMaster-$env:VER-update.json.sig"
           )
           foreach ($delta in $manifest.deltas) { $names += $delta.file }
           foreach ($name in $names) {
@@ -514,10 +591,11 @@ jobs:
           ZIP="MaaRacingMaster-${VER}-win-x64.zip"
           MODELS="MaaRacingMaster-infinite_drive-models-${VER}.zip"
           UPDATE="MaaRacingMaster-${VER}-update.json"
+          SIG="MaaRacingMaster-${VER}-update.json.sig"
 
-          # 1) 先取完整包、模型包与更新清单，再按清单补齐增量资产名。
+          # 1) 先取完整包、模型包、更新清单与清单签名，再按清单补齐增量资产名。
           #    缺件即让本任务失败：镜像不完整时应由客户端走 GitHub 兜底，而不是静默少传。
-          ASSETS=("$ZIP" "$MODELS" "$UPDATE")
+          ASSETS=("$ZIP" "$MODELS" "$UPDATE" "$SIG")
           for f in "${ASSETS[@]}"; do
             curl -fsSL --retry 3 -o "$f" \
               "https://github.com/${GH_REPO}/releases/download/${TAG}/${f}"
@@ -525,7 +603,7 @@ jobs:
           while IFS= read -r name; do
             [ -n "$name" ] && ASSETS+=("$name")
           done < <(jq -r '.deltas[]?.file' "$UPDATE")
-          for f in "${ASSETS[@]:3}"; do
+          for f in "${ASSETS[@]:4}"; do
             curl -fsSL --retry 3 -o "$f" \
               "https://github.com/${GH_REPO}/releases/download/${TAG}/${f}"
           done

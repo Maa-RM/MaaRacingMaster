@@ -170,7 +170,7 @@ PEEP 帧消费有两个展示位：数据页预览卡与独立悬浮窗，共用
 dotnet run --project apps/MaaRacingMaster.Shell/tools/ShellContractProbe -c Debug -- settings
 # 自动检查：调度锚点、并发合并、切渠道取消、单镜像短预算、锁占用短路、修订准入、推送回调
 dotnet run --project apps/MaaRacingMaster.Shell/tools/ShellContractProbe -c Debug -- auto
-# 便携路径：清单/兼容闸门/树摘要/暂存/差异检测/交接（27 项）
+# 便携路径：清单签名/兼容闸门/树摘要/暂存/差异检测/交接
 dotnet run --project apps/MaaRacingMaster.Shell/tools/ShellContractProbe -c Debug -- portable
 # 原生启动器事务演练（换目录 / 无回执超时回滚 / 中断恢复；需管理员）
 scripts\release\update_drill.ps1 -PackageZip <真实包.zip> -StubDir <假壳目录> -WorkRoot <空临时目录>
