@@ -7,12 +7,15 @@ using System.Threading.Tasks;
 namespace MaaRacingMaster.Shell;
 
 /// <summary>
-/// 更新传输面的最小接口：只取文本（版本标记与清单）和下载文件（整包/增量）。
+/// 更新传输面的最小接口：取文本（版本标记）、取原始字节（清单与签名）和下载文件
+/// （整包/增量）。清单验签必须按原始字节，不能先解码成字符串再重编码。
 /// 抽出接口是为了让合同探针用本地目录走同一条代码路径，而不是另写一套假实现。
 /// </summary>
 public interface IUpdateTransport
 {
     Task<string> GetStringAsync(Uri uri, CancellationToken cancellationToken);
+
+    Task<byte[]> GetBytesAsync(Uri uri, CancellationToken cancellationToken);
 
     Task DownloadAsync(Uri uri, string destination, IProgress<long>? bytes,
                        CancellationToken cancellationToken);
@@ -37,6 +40,15 @@ public sealed class HttpUpdateTransport : IUpdateTransport, IDisposable
             .ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<byte[]> GetBytesAsync(Uri uri, CancellationToken cancellationToken)
+    {
+        using var response = await _http
+            .GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task DownloadAsync(Uri uri, string destination, IProgress<long>? bytes,
@@ -90,6 +102,11 @@ public sealed class FileUpdateTransport : IUpdateTransport
     public async Task<string> GetStringAsync(Uri uri, CancellationToken cancellationToken)
     {
         return await File.ReadAllTextAsync(uri.LocalPath, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<byte[]> GetBytesAsync(Uri uri, CancellationToken cancellationToken)
+    {
+        return await File.ReadAllBytesAsync(uri.LocalPath, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task DownloadAsync(Uri uri, string destination, IProgress<long>? bytes,

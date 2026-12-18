@@ -218,7 +218,7 @@ def test_unsupported_or_unconfigured_falls_back_to_manual_download(app_src: str)
 
 
 def test_manual_only_source_offers_download_not_install(app_src: str):
-    """来源没有可比对的外部摘要（非 GitHub）：卡片只给「前往下载」，
+    """清单签名校验未通过（manual_only）：卡片只给「前往下载」，
     标题写明要手动下载，不给自动下载/安装动作。"""
     branch = _case(_js_function_body(app_src, "function describe(snapshot)"), "idle")
     assert "snapshot.manual_only === true" in branch, "未按 manual_only 判手动下载"

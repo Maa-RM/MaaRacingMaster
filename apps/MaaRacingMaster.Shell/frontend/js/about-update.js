@@ -141,7 +141,7 @@
     try {
       const d = await maarm.call('update_set_source', { value });
       renderSnapshot(d);
-      // 只有这次切换真的带回了**新的**失败原因才弹：切成功但锚点仍核不上时，
+      // 只有这次切换真的带回了**新的**失败原因才弹：切成功但签名校验仍不通过时，
       // 卡片说明行已经写了原因，再弹一遍等于同一件事报两遍（旧快照残留的 error 尤其如此）。
       if (d && d.error && d.error !== wasError) showError(d.error);
     } catch (e) {
@@ -222,7 +222,7 @@
         };
       case 'idle':
         if (snapshot.error) {
-          // 当前运行方式不支持自动升级 / 来源未配置 / 来源没有外部摘要（只能手动下载）：
+          // 当前运行方式不支持自动升级 / 来源未配置 / 该来源的更新没通过校验（只能手动下载）：
           // 给手动入口而不是「重新检查」——后者只会把同一句错误再刷一遍，玩家找不到出口。
           const manual = snapshot.managed === false || snapshot.manual_only === true
             || /未配置/.test(snapshot.error);

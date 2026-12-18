@@ -196,53 +196,70 @@ def test_contract_probe_auto_assertions_actually_pass():
     assert output.count("[PASS]") >= 25, "行为断言数量不足以覆盖调度/并发/预算/锁/修订"
 
 
-def test_anchor_gate_git_hash_not_mirror_self_attestation():
-    """口径：传输归镜像、哈希归 GitHub。自研清单 sha256 是第一道，GitHub digest 是第二道；
-    HTTP 来源拿不到可比对摘要就退回手动下载，本地目录维持离线手动入口、不硬接 API。
-    决定钉在结账处：锚点分流排在落 available 之前，不许新增静默降级路径。"""
+def test_manifest_signature_gate_replaces_external_anchor():
+    """口径：清单必须在解析前通过发布侧签名校验（内置公钥离线验签）；缺失或验签失败
+    只降级该来源、全部不行就退手动下载。不再有 GitHub 摘要锚点，两个来源行为统一。"""
     src = COORD.read_text(encoding="utf-8")
     assert 'JsonPropertyName("manual_only")' in src, "快照未暴露手动下载标记"
-    # 探针可注入锚点客户端；生产默认从端点集合解析同源 GitHub 仓坐标。
-    assert "Func<UpdateSourceEndpoint, UpdateAnchorClient?>? anchorFactory" in src, (
-        "锚点客户端接缝缺失"
-    )
+    assert "string? signingPublicKeyPem" in src, "缺少测试公钥注入接缝"
+    assert "UpdateAnchor" not in src, "协调器仍残留 GitHub 摘要锚点"
     checker = _cs_method(src, "private async Task<UpdateSnapshot> DoPortableCheckAsync(CheckIntent intent,")
-    gate = _cs_method(
-        src,
-        "private async Task<(UpdateAnchorClient? Anchor, string? Problem)> CheckEndpointAnchorAsync(",
-    )
-    # 锚点**逐源**核：某个来源露出的高版本拿不到摘要，只能把它自己降成手动下载，
-    # 不许把整轮结果打成 manual_only 而遮蔽另一来源可装的版本。
-    assert "CheckEndpointAnchorAsync(" in checker, "检查阶段未逐源核锚点"
-    assert "manualReason" in checker, "锚点失败未分流到手动下载原因"
-    # 离线目录不调 API；HTTP 来源无锚点 / 摘要不可得都不落 available。
-    assert "endpoint.Marker.IsFile" in gate, "本地目录离线口径未判定"
-    assert "ResolveAnchor(intent.Endpoints, endpoint)" in gate, "未按端点集合解析锚点"
-    assert "ProbeReleaseAsync(release.Tag, ct)" in gate, "检查阶段未核对 GitHub 发布详情"
-    # 清单自身也要锚定：原始字节与 GitHub 上同名资产的 digest 比，堵住「改写清单
-    # 指向同发布另一份合法资产」这条路。
-    assert "VerifyManifestAsync(release.Tag," in gate, "清单自身未锚定"
-    assert "UpdateTree.HashText(manifestText)" in gate, "清单锚定未按拉回的原始字节算摘要"
-    assert "ProbeDigestAsync(release.Tag, release.Full.File, ct)" in gate, (
-        "检查阶段未核对整包摘要"
-    )
-    assert gate.index("ProbeReleaseAsync") < gate.index("VerifyManifestAsync"), (
-        "清单锚定必须复用同一次发布详情，不能另发一次 API 请求"
-    )
-    assert "ChannelProblem(github.Prerelease," in gate, "渠道与 prerelease 自洽未核"
-    assert "EnterManualOnly(intent, manualVersionText!, manualReason)" in checker, (
-        "未落到手动下载态"
-    )
-    # 锚点分流必须排在落 available 之前，等于先核对外部摘要再放行一键升级。
-    assert checker.index("CheckEndpointAnchorAsync(") < checker.index("UpdateSnapshot.Available);")
-    # 自动检查遇限流不清掉已确认的目标（GitHub 匿名限额 60/h，瞬断是常态）。
+    assert "FetchManifestAsync(endpoint, marker, budget.Token)" in checker, "取清单未走验签入口"
+    assert "catch (UpdateSignatureException ex)" in checker, "验签失败未单独分流"
+    assert "ChannelVersionProblem(release.Channel, release.Version)" in checker, "渠道自洽未核"
+    assert "manualReason = $\"{endpoint.Name}：{ex.Message}\"" in checker, "验签失败未记录手动下载原因"
+    assert "EnterManualOnly(intent, manualVersionText!, manualReason)" in checker, "未落到手动下载态"
+    # 自动检查遇签名异常不清掉已确认的目标。
     assert "UpdateCheckTrigger.Auto && _phase == UpdateSnapshot.Available" in checker, (
         "自动检查未保留已确认的可升级目标"
     )
     download = _cs_method(src, "public Task<UpdateSnapshot> StartDownloadAsync(long? expectedRevision = null)")
-    assert "_manualOnly ? UpdateSnapshot.NoExternalDigest" in download, (
+    assert "_manualOnly ? UpdateSnapshot.ManualOnlyReason" in download, (
         "手动下载态的下载请求未给出明确理由"
     )
+    # 标记请求单独短预算：进不了 GitHub 的用户不在第二个来源上白等整源预算。
+    assert "MarkerTimeout" in src and "markerCts.CancelAfter(markerBudget)" in checker, (
+        "标记请求未使用独立短预算"
+    )
+
+    # 取清单先按原始字节验签再解析；.sig 与清单同源、同名加后缀。
+    client = (SHELL / "UpdateSourceClient.cs").read_text(encoding="utf-8")
+    assert "GetBytesAsync(manifestUri" in client, "清单未按原始字节读取"
+    assert "GetBytesAsync(UpdateSourceCatalog.SignatureUri(manifestUri)" in client, "未取同名 .sig"
+    assert client.index("UpdateSignature.Verify(manifestBytes, signatureBytes") < client.index(
+        "UpdateProtocol.Parse(Encoding.UTF8.GetString(manifestBytes))"
+    ), "验签必须在解析 JSON 之前"
+    assert '/-/git/raw/master/docs/latest_release.json' in client, "CNB 标记未走原始文件路由"
+    assert '"/-/raw/master/docs/latest_release.json"' not in client, "CNB 标记仍在用网页路由"
+
+    # 验签模块：内置生产公钥、64 字节定长 ECDSA P-256 / SHA-256。
+    sig = (SHELL / "UpdateSignature.cs").read_text(encoding="utf-8")
+    assert "ProductionPublicKeyPem" in sig, "验签模块缺内置公钥"
+    assert "IeeeP1363FixedFieldConcatenation" in sig, "签名格式不是定长 P1363"
+    assert "SignatureBytes = 64" in sig, "未校验签名长度"
+    assert "VerifyData(manifestBytes, sig" in sig, "未按清单原始字节验签"
+    assert "UpdateAnchor" not in (SHELL / "UpdateStager.cs").read_text(encoding="utf-8"), (
+        "暂存器仍绑定旧锚点"
+    )
+    assert "UpdateAnchor" not in (SHELL / "UpdateProtocol.cs").read_text(encoding="utf-8"), (
+        "协议层仍引用旧锚点"
+    )
+
+    # 内置公钥与流水线读取的公钥文件必须一致（两处副本不得漂移）。
+    pem = (REPO / "scripts" / "release" / "update_signing_public.pem").read_text(encoding="utf-8")
+    for line in (raw_line.strip() for raw_line in pem.splitlines() if raw_line.strip()):
+        assert line in sig, f"内置公钥与公钥文件不一致: {line[:16]}…"
+
+    # 发布流水线：签名步骤 + GitHub 四处资产名单 + CNB 同步都包含 .sig。
+    rel = (REPO / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "为更新清单签名" in rel and "secrets.UPDATE_SIGNING_KEY" in rel, "流水线缺签名步骤"
+    assert "IeeeP1363FixedFieldConcatenation" in rel, "流水线签名格式与客户端不一致"
+    assert rel.count("MaaRacingMaster-$env:VER-update.json.sig") >= 4, (
+        "GitHub 资产名单未在四处都包含 .sig"
+    )
+    assert 'SIG="MaaRacingMaster-${VER}-update.json.sig"' in rel, "CNB 同步未声明签名资产"
+    assert 'ASSETS=("$ZIP" "$MODELS" "$UPDATE" "$SIG")' in rel, "CNB 同步未包含签名资产"
+    assert 'for f in "${ASSETS[@]:4}"' in rel, "CNB 同步增量下载切片未随签名资产调整"
 
 
 def test_program_update_has_no_unattended_install_path():

@@ -23,8 +23,8 @@
     <Compile Include="..\..\UpdateTransport.cs" Link="UpdateTransport.cs" />
     <Compile Include="..\..\UpdateSourceClient.cs" Link="UpdateSourceClient.cs" />
     <Compile Include="..\..\UpdateStager.cs" Link="UpdateStager.cs" />
-    <!-- GitHub 侧摘要锚点：探针要用桩传输验「拿不到摘要就拒绝」，所以链接正式实现 -->
-    <Compile Include="..\..\UpdateAnchor.cs" Link="UpdateAnchor.cs" />
+    <!-- 清单发布侧签名校验：探针注入测试公钥驱动正式实现 -->
+    <Compile Include="..\..\UpdateSignature.cs" Link="UpdateSignature.cs" />
     <Compile Include="..\..\UpdateLauncher.cs" Link="UpdateLauncher.cs" />
   </ItemGroup>
 

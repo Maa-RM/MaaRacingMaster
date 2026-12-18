@@ -40,8 +40,9 @@ public sealed record UpdateFull(
 /// <summary>
 /// 发布清单：<c>MaaRacingMaster-&lt;ver&gt;-update.json</c> 的强类型视图。
 /// 清单只描述「程序树」这一层（整包 ZIP + 直接增量 + 删除清单），不描述下载地址；
-/// 地址由来源端点按 tag 拼接。信任分两道：清单内容 + ZIP 摘要（与包同源，见
-/// <see cref="UpdateStager"/>），再由 GitHub 侧资产摘要做跨系统比对（见 <see cref="UpdateAnchor"/>）。
+/// 地址由来源端点按 tag 拼接。信任入口是发布侧签名（见 <see cref="UpdateSignature"/>：
+/// 先验签再解析，清单可信则所有资产受保护），之后按清单里的摘要逐个核对下载字节
+/// （见 <see cref="UpdateStager"/>）。
 /// </summary>
 public sealed record UpdateRelease(
     [property: JsonPropertyName("schema")] int Schema,
@@ -100,6 +101,36 @@ public static class UpdateProtocol
             return $"该版本需要启动器接口 {release.Compat.LauncherApi}"
                    + $"（当前支持 {SupportedLauncherApi}），请下载完整安装包";
         return null;
+    }
+
+    /// <summary>版本对应的发布 tag 口径（与发布脚本、<c>latest_release.json</c> 一致）。</summary>
+    public static string TagForVersion(string version) => "v" + version;
+
+    /// <summary>
+    /// tag 与 version 必须成对：`tag` 只能是 `v`+`version`。不绑这条，来源可以给出
+    /// `{tag: v0.32.0, version: 9.9.9}` 并配一份「自称 9.9.9」的清单指向旧版的真包。
+    /// 返回 null 表示通过。
+    /// </summary>
+    public static string? TagVersionProblem(string tag, string version)
+    {
+        if (string.Equals(tag, TagForVersion(version), StringComparison.Ordinal))
+            return null;
+        return $"清单的 tag（{tag}）与版本号（{version}）不成对：tag 必须是 v+版本号";
+    }
+
+    /// <summary>
+    /// 渠道自洽的本地判据：`preview` ↔ 版本号带预发布段，`stable` ↔ 不带。
+    /// 兜住「预发布版被塞进稳定渠道」。返回 null 表示通过。
+    /// </summary>
+    public static string? ChannelVersionProblem(string channel, string version)
+    {
+        // 与发布脚本同口径：构建元数据（+ 之后）不参与渠道判定。
+        var previewByVersion = version.Split('+')[0].Contains('-');
+        var previewByChannel = string.Equals(channel, UpdateSnapshot.ChannelPreview,
+            StringComparison.Ordinal);
+        if (previewByChannel == previewByVersion) return null;
+        return $"清单渠道 {channel} 与版本号 {version} 不一致"
+               + "（预发布版本只能走 preview 渠道，稳定渠道不能推预发布版）";
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new()

@@ -23,7 +23,7 @@ public sealed record UpdateSnapshot(
     [property: JsonPropertyName("awaiting_stable")] bool AwaitingStable,
     [property: JsonPropertyName("dismissed_version")] string? DismissedVersion,
     [property: JsonPropertyName("auto_check")] bool AutoCheck,
-    // 拿不到可比对的 GitHub 摘要（含离线目录）：只能手动下载安装包，
+    // 有更新的目标但清单签名校验未通过：只能手动下载安装包，
     // 不进入「可一键升级」态（界面据此只给「前往下载」，不给安装按钮）。
     [property: JsonPropertyName("manual_only")] bool ManualOnly = false)
 {
@@ -41,8 +41,8 @@ public sealed record UpdateSnapshot(
     public const string Preparing = "preparing";      // 冻结后端 + 退出确认中
     public const string Applying = "applying";        // 已交给更新器：等本进程退出后替换
 
-    /// <summary>HTTP 来源拿不到外部摘要时的固定口径：只能手动下载。</summary>
-    public const string NoExternalDigest = "未从 GitHub 取得可比对的外部摘要，请到发布页核对摘要后手动安装";
+    /// <summary>手动下载态的固定口径：这个来源提供的目标过不了本来源的核对。</summary>
+    public const string ManualOnlyReason = "该来源的更新未通过校验，请到发布页核对后手动安装";
 }
 
 /// <summary>检查发起方：手动检查允许在 ready（已下载）时刷新目标；后台自动检查
@@ -134,7 +134,7 @@ public sealed class UpdateCoordinator
     private readonly Action<bool> _saveAutoCheck;                   // 后台自动检查开关落盘
     private readonly TimeProvider _time;                            // 调度/修订计时（探针可注入）
     private readonly TimeSpan _indexTimeout;                        // 单镜像索引预算（含小写重试）
-    private readonly Func<UpdateSourceEndpoint, UpdateAnchorClient?>? _anchorFactory; // 探针接线
+    private readonly string? _signingPublicKeyPem;                  // 探针注入测试公钥；生产为 null（内置公钥）
     private readonly object _gate = new();
     private readonly SemaphoreSlim _checkGate = new(1, 1);          // 检查事务串行化（旧退出→新放行）
 
@@ -150,11 +150,10 @@ public sealed class UpdateCoordinator
     private int _progress;
     private string? _targetVersion;
     private string? _error;
-    private bool _manualOnly;                      // 目标只能手动下载（来源无外部摘要）
+    private bool _manualOnly;                      // 目标只能手动下载（本来源核对未通过）
     private CheckIntent? _activeIntent;            // 当前已验证目标所属的事务上下文
     private UpdateRelease? _release;               // 已验证的发布清单
     private UpdateSourceEndpoint? _endpoint;       // 便携模式：锁定的来源端点
-    private UpdateAnchorClient? _anchor;           // 锁定的锚点客户端：缓存发布详情，下载阶段复用
     private StagedUpdate? _staged;                 // 便携模式：已暂存完成的候选树
     private CancellationTokenSource? _downloadCts;
     private Task? _downloadTask;
@@ -166,7 +165,9 @@ public sealed class UpdateCoordinator
     private DateTimeOffset? _lastCheckCompletedUtc; // 本进程最近一次检查真正收尾（不含忙态拒绝）
     private DateTimeOffset? _autoAnchorUtc;         // 自动检查计时起点（收尾 或 忙态跳过）
 
-    private const string OfflineSource = "本地目录是离线来源，没有 GitHub 对应物，请到发布页手动核对摘要后安装";
+    /// <summary>标记请求的独立预算：标记是小文件，慢就是不通。实际取它与整源预算的较小者，
+    /// 这样进不了 GitHub 的用户不必等满整源预算（清单与资产仍用整源预算）。</summary>
+    private static readonly TimeSpan MarkerTimeout = TimeSpan.FromSeconds(5);
 
     public UpdateCoordinator(string? feedSource,
                              PrepareGateAsync? prepareGate = null,
@@ -183,7 +184,7 @@ public sealed class UpdateCoordinator
                              TimeSpan? indexTimeout = null,
                              string? installRoot = null,
                              string? currentVersion = null,
-                             Func<UpdateSourceEndpoint, UpdateAnchorClient?>? anchorFactory = null)
+                             string? signingPublicKeyPem = null)
     {
         _feedSource = feedSource;
         _portable = !string.IsNullOrWhiteSpace(installRoot) && Directory.Exists(installRoot);
@@ -198,9 +199,8 @@ public sealed class UpdateCoordinator
         _autoCheckEnabled = initialAutoCheck;
         _time = timeProvider ?? TimeProvider.System;
         _indexTimeout = indexTimeout ?? TimeSpan.FromSeconds(60);
-        // 默认口径：HTTP 来源按「同源 GitHub 仓」解析锚点；本地目录走离线口径。
-        // 探针用本地目录/本地 HTTP 源模拟来源，故允许注入锚点客户端（仅测试接线，默认恒严）。
-        _anchorFactory = anchorFactory;
+        // 验签默认用内置发布公钥；探针用本地目录/本地 HTTP 源模拟来源，可注入测试公钥覆盖。
+        _signingPublicKeyPem = signingPublicKeyPem;
         if (initialChannel == UpdateSnapshot.ChannelPreview) _channel = UpdateSnapshot.ChannelPreview;
         if (initialSource == UpdateSnapshot.SourceGithub) _source = UpdateSnapshot.SourceGithub;
         _awaitingStable = initialAwaitingStable && _channel == UpdateSnapshot.ChannelStable;
@@ -326,7 +326,7 @@ public sealed class UpdateCoordinator
             if (_phase == UpdateSnapshot.Ready)
                 return Task.FromResult(Snapshot()); // 已下载完成：重复调用幂等返回
             if (_phase != UpdateSnapshot.Available)
-                return Task.FromResult(Snapshot(_manualOnly ? UpdateSnapshot.NoExternalDigest : BusyReason()));
+                return Task.FromResult(Snapshot(_manualOnly ? UpdateSnapshot.ManualOnlyReason : BusyReason()));
             if (_activeIntent is null)
                 return Task.FromResult(Snapshot("没有可安装目标，请先检查更新"));
             release = _release;
@@ -385,8 +385,7 @@ public sealed class UpdateCoordinator
         var contentRoot = Path.Combine(installRoot, "program");
         var stageRoot = UpdateLauncher.StagingPath(installRoot);
         var cacheDir = Path.Combine(UpdateLauncher.UpdateDir(installRoot), "cache");
-        var anchor = _anchor ?? ResolveAnchor(intent.Endpoints, endpoint);
-        var stager = new UpdateStager(TransportForAssets(endpoint.Assets), cacheDir, anchor);
+        var stager = new UpdateStager(TransportForAssets(endpoint.Assets), cacheDir);
         var progress = new SyncProgress(value =>
         {
             lock (_gate)
@@ -425,7 +424,7 @@ public sealed class UpdateCoordinator
                 continue;
             try
             {
-                var client = new UpdateSourceClient(TransportForEndpoint(candidate));
+                var client = new UpdateSourceClient(TransportForEndpoint(candidate), _signingPublicKeyPem);
                 var mirror = await client
                     .FetchManifestAtAsync(candidate, release.Tag, release.Version, ct)
                     .ConfigureAwait(false);
@@ -435,9 +434,7 @@ public sealed class UpdateCoordinator
                 {
                     continue;
                 }
-                var mirrorAnchor = _anchor ?? ResolveAnchor(intent.Endpoints, candidate);
-                var mirrorStager = new UpdateStager(TransportForAssets(candidate.Assets), cacheDir,
-                    mirrorAnchor);
+                var mirrorStager = new UpdateStager(TransportForAssets(candidate.Assets), cacheDir);
                 return await mirrorStager
                     .StageAsync(mirror, candidate.Assets, _currentVersion, contentRoot, stageRoot,
                                 progress, ct)
@@ -637,7 +634,6 @@ public sealed class UpdateCoordinator
         _activeIntent = null;
         _release = null;
         _endpoint = null;
-        _anchor = null;
         _staged = null;
         _targetVersion = null;
         _checkCts?.Cancel();
@@ -945,7 +941,7 @@ public sealed class UpdateCoordinator
     {
         string? lastError = null;
         string? needsManual = null;
-        string? manualReason = null;      // 有新版、但拿不到可比对的 GitHub 摘要：只给手动下载
+        string? manualReason = null;      // 有新版、但清单签名校验未通过：只给手动下载
         SemanticVersion? manualVersion = null;
         string? manualVersionText = null;
         var anyResponded = false;
@@ -953,7 +949,6 @@ public sealed class UpdateCoordinator
         UpdateSourceEndpoint? bestEndpoint = null;
         UpdateRelease? bestRelease = null;
         SemanticVersion? bestVersion = null;
-        UpdateAnchorClient? bestAnchor = null;
 
         foreach (var endpoint in intent.Endpoints)
         {
@@ -964,27 +959,37 @@ public sealed class UpdateCoordinator
                 continue;
             }
             var markerAhead = false;
+            SemanticVersion? markerVersion = null;
+            string? markerVersionText = null;
             try
             {
                 // 每源预算覆盖「标记 + 清单」两次请求，也覆盖正文读取：HttpClient 的超时
                 // 在流式读下只到响应头，镜像回头后卡住正文会拖死整轮回退。
                 using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 budget.CancelAfter(_indexTimeout);
-                var client = new UpdateSourceClient(TransportForEndpoint(endpoint));
-                var marker = await client.FetchMarkerAsync(endpoint, intent.Channel, budget.Token)
+                // 标记单独再套一层短预算（取整源预算与它的较小者）：标记是小文件，慢就是
+                // 不通。进不了 GitHub 的用户不该在第二个来源上白等整源预算，而清单与资产
+                // 仍按整源预算走。
+                var markerBudget = _indexTimeout < MarkerTimeout ? _indexTimeout : MarkerTimeout;
+                using var markerCts = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
+                markerCts.CancelAfter(markerBudget);
+                var client = new UpdateSourceClient(TransportForEndpoint(endpoint), _signingPublicKeyPem);
+                var marker = await client.FetchMarkerAsync(endpoint, intent.Channel, markerCts.Token)
                     .ConfigureAwait(false);
                 if (marker is null)
                 {
                     lastError = $"{endpoint.Name}（没有 {intent.Channel} 渠道标记）";
                     continue;
                 }
-                if (!SemanticVersion.TryParse(marker.Version, out var markerVersion)
+                if (!SemanticVersion.TryParse(marker.Version, out var parsedMarker)
                     || !SemanticVersion.TryParse(_currentVersion, out var current))
                 {
                     lastError = $"{endpoint.Name}（版本号不合法）";
                     continue;
                 }
-                markerAhead = markerVersion.CompareTo(current) > 0;
+                markerVersion = parsedMarker;
+                markerVersionText = marker.Version;
+                markerAhead = parsedMarker.CompareTo(current) > 0;
                 if (!markerAhead)
                 {
                     // 本源确认没有更高版本；「标记说有新版但清单取不到」不算这一类。
@@ -992,13 +997,23 @@ public sealed class UpdateCoordinator
                     continue;
                 }
 
-                var (release, manifestText) = await client
-                    .FetchManifestWithTextAsync(endpoint, marker.Tag, marker.Version, budget.Token)
+                // 取清单时先验签再解析：清单缺失签名或签名无效直接抛 UpdateSignatureException。
+                var release = await client
+                    .FetchManifestAsync(endpoint, marker, budget.Token)
                     .ConfigureAwait(false);
                 if (!string.Equals(release.Channel, intent.Channel, StringComparison.Ordinal))
                 {
                     sawUnavailableNewer = true;
                     lastError = $"{endpoint.Name}（渠道不符：{release.Channel}）";
+                    continue;
+                }
+                // 渠道自洽的本地判据：「版本号带预发布段 ↔ preview 渠道」兜住
+                // 「预发布版被塞进稳定渠道」。
+                var channelProblem = UpdateProtocol.ChannelVersionProblem(release.Channel, release.Version);
+                if (channelProblem is not null)
+                {
+                    sawUnavailableNewer = true;
+                    lastError = $"{endpoint.Name}（{channelProblem}）";
                     continue;
                 }
                 var incompatible = UpdateProtocol.IncompatibleReason(release);
@@ -1016,32 +1031,13 @@ public sealed class UpdateCoordinator
                     continue;
                 }
 
-                // 锚点在**逐源**核：镜像露出的高版本若拿不到 GitHub 摘要，只把它自己降级成
-                // 手动下载，不遮蔽另一个来源可装的版本；整包摘要也在这里一次取好（缓存复用），
-                // 下载阶段不再对 GitHub 发第二次请求。
-                var (anchor, anchorProblem) = await CheckEndpointAnchorAsync(
-                    intent, endpoint, release, manifestText, ct).ConfigureAwait(false);
-                if (anchorProblem is not null)
-                {
-                    sawUnavailableNewer = true;
-                    if (manualVersion is null || target.CompareTo(manualVersion.Value) > 0)
-                    {
-                        manualVersion = target;
-                        manualVersionText = release.Version;
-                        manualReason = $"{endpoint.Name}：{anchorProblem}";
-                    }
-                    lastError = $"{endpoint.Name}（{anchorProblem}）";
-                    continue;
-                }
-
-                // 到这里本源确实有更高、可装、且锚点比得上的版本：全源都没找到时才允许判「已是最新」。
+                // 到这里本源确实有更高、可装、且签名通过的清单：全源都没找到时才允许判「已是最新」。
                 anyResponded = true;
                 if (bestVersion is null || target.CompareTo(bestVersion.Value) > 0)
                 {
                     bestEndpoint = endpoint;
                     bestRelease = release;
                     bestVersion = target;
-                    bestAnchor = anchor;
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -1052,6 +1048,19 @@ public sealed class UpdateCoordinator
             {
                 if (markerAhead) sawUnavailableNewer = true;
                 lastError = $"{endpoint.Name}（读取超时）";
+            }
+            catch (UpdateSignatureException ex)
+            {
+                // 签名缺失或验签失败：只把**这个来源**降成手动下载，不遮蔽另一个来源可装的版本。
+                sawUnavailableNewer = true;
+                if (markerVersion is SemanticVersion failedVersion && markerVersionText is not null
+                    && (manualVersion is null || failedVersion.CompareTo(manualVersion.Value) > 0))
+                {
+                    manualVersion = failedVersion;
+                    manualVersionText = markerVersionText;
+                    manualReason = $"{endpoint.Name}：{ex.Message}";
+                }
+                lastError = $"{endpoint.Name}（{ex.Message}）";
             }
             catch (Exception ex)
             {
@@ -1072,7 +1081,6 @@ public sealed class UpdateCoordinator
                 _endpoint = bestEndpoint;
                 _activeIntent = intent;
                 _release = bestRelease;
-                _anchor = bestAnchor;
                 _targetVersion = bestRelease.Version;
                 if (_awaitingStable)
                 {
@@ -1086,14 +1094,14 @@ public sealed class UpdateCoordinator
             return result;
         }
 
-        // 有更新的版本、但这次没拿到可比对的 GitHub 摘要（或离线目录）：不进一键升级态。
-        // 自动检查例外：已经确认过可升级目标时不清掉它——GitHub 限流或瞬断不该把
-        // 「有新版可装」变成「只能手动」。
+        // 有更新的版本、但这次没通过清单签名校验：不进一键升级态。
+        // 自动检查例外：已经确认过可升级目标时不清掉它——偶发的签名资产读取失败
+        // 不该把「有新版可装」变成「只能手动」。
         if (manualReason is not null)
         {
             if (trigger == UpdateCheckTrigger.Auto && _phase == UpdateSnapshot.Available)
             {
-                ShellLog.Append($"[update] 自动检查未能核对 GitHub 摘要，保留已确认的目标: {manualReason}");
+                ShellLog.Append($"[update] 自动检查未通过清单签名校验，保留已确认的目标: {manualReason}");
                 return GetStatus();
             }
             ShellLog.Append($"[update] 新版本 {manualVersionText} 只给手动下载入口: {manualReason}");
@@ -1152,54 +1160,6 @@ public sealed class UpdateCoordinator
         }
     }
 
-    /// <summary>
-    /// 逐源核对锚点，返回（可复用的锚点客户端，问题说明）。一次 <c>/releases/tags/{tag}</c>
-    /// 响应同时核三件事：渠道与 prerelease 是否自相矛盾、清单**原始字节**是否就是 GitHub 上
-    /// 那份同名资产、整包资产是否有可比对的摘要。任何一条不过都只降级**这个来源**。
-    /// </summary>
-    private async Task<(UpdateAnchorClient? Anchor, string? Problem)> CheckEndpointAnchorAsync(
-        CheckIntent intent, UpdateSourceEndpoint endpoint, UpdateRelease release,
-        string manifestText, CancellationToken ct)
-    {
-        // 本地目录是离线来源：没有 GitHub 对应物，不调 API。
-        if (endpoint.Marker.IsFile) return (null, OfflineSource);
-
-        var anchor = ResolveAnchor(intent.Endpoints, endpoint);
-        if (anchor is null) return (null, UpdateSnapshot.NoExternalDigest);
-
-        try
-        {
-            var github = await anchor.ProbeReleaseAsync(release.Tag, ct).ConfigureAwait(false);
-            var channelProblem = UpdateAnchor.ChannelProblem(github.Prerelease, release.Channel,
-                release.Version);
-            if (channelProblem is not null) return (anchor, channelProblem);
-
-            // 清单自身也要锚定：镜像可以改写 full.file / full.files / tree_sha256 让自研
-            // 校验全对（指向同发布下的另一份合法资产、或删掉关键文件），但改不动 GitHub
-            // 上这份清单的 digest。零额外配额：复用同一次发布详情。
-            await anchor.VerifyManifestAsync(release.Tag,
-                    UpdateSourceCatalog.ManifestName(release.Version),
-                    UpdateTree.HashText(manifestText), ct)
-                .ConfigureAwait(false);
-
-            // 整包摘要的可用性在这里确认并缓存，下载阶段不再发第二次 GitHub 请求。
-            await anchor.ProbeDigestAsync(release.Tag, release.Full.File, ct).ConfigureAwait(false);
-            return (anchor, null);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (UpdateAnchorException ex)
-        {
-            return (anchor, ex.Message);
-        }
-        catch (Exception ex)
-        {
-            return (anchor, $"{UpdateSnapshot.NoExternalDigest}（{ex.Message}）");
-        }
-    }
-
     /// <summary>本地目录源要确认标记文件在位；网络源交给请求异常区分。</summary>
     private static bool EndpointReachable(UpdateSourceEndpoint endpoint)
     {
@@ -1209,20 +1169,6 @@ public sealed class UpdateCoordinator
     }
 
     private static readonly IUpdateTransport LocalTransport = new FileUpdateTransport();
-
-    /// <summary>
-    /// 解析所选来源的锚点客户端：优先探针注入；否则从端点集合解析同源 GitHub 仓，
-    /// 解析不到返回 null（离线目录/只配了镜像的来源）。锚点 API 始终走 HTTP 传输。
-    /// </summary>
-    private UpdateAnchorClient? ResolveAnchor(IReadOnlyList<UpdateSourceEndpoint> all,
-                                              UpdateSourceEndpoint chosen)
-    {
-        if (_anchorFactory is not null) return _anchorFactory(chosen);
-        var repo = UpdateAnchor.ResolveRepo(all, chosen.Assets);
-        return repo is null
-            ? null
-            : new UpdateAnchorClient(new HttpUpdateTransport(TimeSpan.FromSeconds(30)), repo);
-    }
 
     /// <summary>来源端点对应的传输：file:// 用于本地演练，其余走 HTTP。</summary>
     private static IUpdateTransport TransportForEndpoint(UpdateSourceEndpoint endpoint)
@@ -1277,7 +1223,6 @@ public sealed class UpdateCoordinator
             _activeIntent = null;
             _release = null;
             _endpoint = null;
-            _anchor = null;
             _staged = null;
         }
         _revision++;
