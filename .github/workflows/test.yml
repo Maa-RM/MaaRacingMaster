@@ -45,8 +45,7 @@ jobs:
         # 留出余量给后续版本的增量 blob。
         # 例外：resources/models/** 下的运行时模型是随包分发的既定产品资产
         # （见 maaracing_master/plugins/infinite_drive/resources/models/README.md），
-        # 单文件上限放宽到 100 MB；归档插件保留自己的模型资产，同一份模型在不同
-        # 插件目录下是同一个 blob，不额外增加仓库体积。其余路径仍按 5 MB 拦截。
+        # 单文件上限放宽到 100 MB；其余路径仍按 5 MB 拦截。
         # 口径用 git ls-tree -l 的对象大小：文本按 .gitattributes 归一（LF）后的
         # 实际入库体积计，不受 runner 上 core.autocrlf 影响。
         run: |
@@ -55,7 +54,7 @@ jobs:
           git ls-tree -r -l HEAD \
             | awk -v max="$LIMIT" -v mmax="$MODEL_LIMIT" '
                 $4 ~ /^[0-9]+$/ {
-                  model = ($NF ~ /^maaracing_master\/plugins\/(_archive\/)?[^/]+\/resources\/models\/.*\.onnx$/)
+                  model = ($NF ~ /^maaracing_master\/plugins\/[^/]+\/resources\/models\/.*\.onnx$/)
                   limit = model ? mmax : max
                   if ($4 + 0 > limit) printf "%12d  %s\n", $4, $NF
                 }' \
@@ -76,8 +75,6 @@ jobs:
       - name: 校验节点真源自洽（图闭合 + 几何 + 分层红线）
         # truth 为纯标准库工具，本步骤零依赖直接运行。
         # 资源读取路径由 truth 自身扫 plugins/ 顶层插件承担：路径断裂即本步红。
-        # 归档区（plugins/_archive）不注册、不列出；其鉴宝套件自声明 retired，本门禁不跑
-        # （需要时显式执行：pytest <归档目录> -m retired）。
         run: python tools/pipeline/truth.py
 
       - name: 仓库卫生检查（实验/计划生命周期契约，AGENTS 红线 6）
@@ -105,7 +102,7 @@ jobs:
         # ctypes.windll / WINFUNCTYPE 是 Windows-only，不声明会在 Linux runner 上
         # 凭空报 51 个 reportAttributeAccessIssue）。依赖只装轻量集，maa /
         # windows-capture 等 Windows-only 包缺失时按 reportMissingImports=warning
-        # 降级，不阻塞。treasure 域冻结豁免声明在 module.py/detector.py 文件头。
+        # 降级，不阻塞。
         #
         # tools/ 与 scripts/ 曾长期不在这条检查面内（一次纳入会同时曝光历史写法与
         # 真实缺陷，没法评审）。现按目录纳入、把此刻的错误数钉成基线，此后只拦新增；
