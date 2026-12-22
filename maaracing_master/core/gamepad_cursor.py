@@ -478,11 +478,6 @@ class GamepadClicker:
         self._gpad.left_joystick(x_value=0, y_value=0)
         gpad_update(self._gpad)
 
-    @property
-    def confirm_button(self):
-        """当前确认按钮对象；未注入时的默认值。"""
-        return self._confirm_btn
-
     def set_confirm_button(self, button):
         """注入确认按钮对象（如 vg.XUSB_BUTTON.XUSB_GAMEPAD_A）。"""
         self._confirm_btn = button

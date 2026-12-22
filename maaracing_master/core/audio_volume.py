@@ -79,9 +79,7 @@ def _guid(hexs: str) -> GUID:
 # ---- 关键 GUID ----
 CLSID_MMDeviceEnumerator = _guid("{BCDE0395-E52F-467C-8E3D-C4579291692E}")
 IID_IMMDeviceEnumerator = _guid("{A95664D2-9614-4F35-A746-DE8DB63617E6}")
-IID_IMMDevice = _guid("{D666063F-1587-4E43-81F1-B948E807363F}")
 IID_IAudioSessionManager2 = _guid("{77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F}")
-IID_IAudioSessionEnumerator = _guid("{E2F5BB11-0570-40CA-ACDD-3AA01277DEE8}")
 # 权威值（Microsoft win32metadata RecompiledIdlHeaders/um/audiopolicy.h）：
 #   BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D —— 之前误记为 ...-6799-4530-91E7-096F1B8C2E85，
 #   导致 QI 全部 E_NOINTERFACE（2026-09-01 实测踩坑）。
@@ -96,7 +94,6 @@ class COM(ctypes.Structure):
 
 # ---- vtable 原型（HRESULT = long，stdcall） ----
 _IUnknown_QI = WINFUNCTYPE(HRESULT, ctypes.POINTER(COM), ctypes.POINTER(GUID), ctypes.POINTER(c_void_p))
-_IUnknown_AddRef = WINFUNCTYPE(c_ulong, ctypes.POINTER(COM))
 _IUnknown_Release = WINFUNCTYPE(c_ulong, ctypes.POINTER(COM))
 
 # IMMDeviceEnumerator: GetDefaultAudioEndpoint 在索引 4

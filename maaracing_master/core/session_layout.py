@@ -86,20 +86,6 @@ def fresh_session_dir(root: Path, token: str) -> Path:
         seq += 1
 
 
-def session_token_label(token: str) -> str:
-    """会话编号 → 给人看的 `2026-11-03 14:22:33`；带撞名后缀时追加 ` (2)`。
-
-    不合规的编号（人工改过、带阶段后缀）原样返回——宁可给难读的真名，不猜内容。
-    """
-    name = str(token or "")
-    if not SESSION_TOKEN_RE.match(name):
-        return name
-    day, clock, *rest = name.split("_")
-    label = (f"{day[0:4]}-{day[4:6]}-{day[6:8]} "
-             f"{clock[0:2]}:{clock[2:4]}:{clock[4:6]}")
-    return f"{label} ({rest[0]})" if rest else label
-
-
 def _check_part(value: str, pattern: re.Pattern, what: str) -> str:
     text = str(value or "")
     if not pattern.match(text):

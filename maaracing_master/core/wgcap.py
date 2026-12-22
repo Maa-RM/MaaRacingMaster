@@ -69,7 +69,6 @@ class WgcCapture:
         self._latest_frame: np.ndarray | None = None
         self._frame_id = 0
         self._capture_ts_ns = 0          # callback 到达时间，perf_counter_ns
-        self._source_timespan = 0        # WGC frame 的 SystemRelativeTime（原始值）
 
         # 客户区裁剪（启动时计算一次；窗口经 controller 统一 720p，边框固定）
         self._client_offset: tuple[int, int] | None = None  # 客户区在窗口帧中的偏移 (dx, dy)
@@ -88,10 +87,6 @@ class WgcCapture:
         # 运行状态
         self._started = False
         self._stopped = False
-
-        # metrics（仅统计，不保存 ndarray）
-        self._callback_intervals: list[float] = []
-        self._last_callback_ts_ns = 0
 
     # ---- 公开接口 ----
 
@@ -192,33 +187,6 @@ class WgcCapture:
     @property
     def is_running(self) -> bool:
         return self._started and not self._stopped
-
-    @property
-    def source_timespan(self) -> int:
-        """WGC frame 的原始 SystemRelativeTime，可用于分析 native pipeline 延迟。"""
-        with self._lock:
-            return self._source_timespan
-
-    # ---- metrics ----
-
-    def get_metrics(self):
-        """返回回调间隔统计（ms）。"""
-        intervals = self._callback_intervals
-        if not intervals:
-            return {}
-        arr = np.array(intervals)
-        return {
-            "callback_interval_p50": float(np.median(arr)),
-            "callback_interval_p95": float(np.percentile(arr, 95)),
-            "callback_interval_p99": float(np.percentile(arr, 99)),
-            "callback_count": len(intervals),
-            "client_offset": self._client_offset,
-            "client_size": self._client_size,
-        }
-
-    def reset_metrics(self):
-        """重置统计。"""
-        self._callback_intervals.clear()
 
     # ---- 客户区裁剪 ----
 
@@ -331,14 +299,7 @@ class WgcCapture:
                 self._latest_frame = img
                 self._frame_id += 1
                 self._capture_ts_ns = now_ns
-                self._source_timespan = frame.timespan
             self._last_accept_ts_ns = now_ns
-
-            # metrics：回调间隔
-            if self._last_callback_ts_ns != 0:
-                interval_ms = (now_ns - self._last_callback_ts_ns) / 1_000_000
-                self._callback_intervals.append(interval_ms)
-            self._last_callback_ts_ns = now_ns
 
         except Exception as e:
             # 逐帧回调：首次异常是状态跃迁（ERROR），其后同类重复只留文件（DEBUG），

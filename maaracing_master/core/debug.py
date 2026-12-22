@@ -36,7 +36,6 @@ from maaracing_master.core.session_layout import (
 
 # 运行级调试流的节拍与容量（目录按会话优先布局组织，见 core/session_layout.py）
 RUN_SAMPLE_HZ = 10.0
-MAX_SAMPLE_HZ = 20.0
 FRAME_QUEUE_MAX = 30          # 约 3 秒 @10Hz
 CONTROL_HIGH_WATER = 4096     # 控制事件高水位：到达即判定 IO 线程失速
 DRAIN_TIMEOUT_S = 1.0

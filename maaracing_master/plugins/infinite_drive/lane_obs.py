@@ -163,7 +163,6 @@ class LaneObsConfig:
     provider: str = "cpu"      # cpu=独立线程不抢 GPU 锁；dml=控制拍槽位排队
     threads: int = 4           # 仅 CPU：4 线程实测约 23ms/帧，仍在控制拍内
     detect_every: int = 1      # 每 N 帧做一次完整检测；1=逐拍检测，中间帧只预测
-    model_input: tuple[int, int] = (384, 640)
     # 近/中/远三段的米制边界（真源 ranges.py）。行号与扫描起点按当拍焦距、
     # 相机高、灭点反算；改这三个数 = 改分段。
     near_max_m: float = NEAR_MAX_M

@@ -54,7 +54,7 @@ DEFAULT_RECTS = (Path(__file__).resolve().parents[4] / "maaracing_master" / "plu
                  / "infinite_drive" / "resources" / "policy" / "hud_regions.json")
 
 # OCR 前预处理：PP-OCR rec 输入高固定 48px，先超采样到冗余像素再让它降采样，识别率更优；
-# gamma 1.15 轻度提亮文字边缘。口径与 treasure 侧同源（那边有完整解释），此处最小自建。
+# gamma 1.15 轻度提亮文字边缘。此处最小自建，不依赖插件代码。
 TARGET_ROI_HEIGHT = 96
 CONTRAST_GAMMA = 1.15
 OCR_INTRA_OP_THREADS = 4
@@ -547,16 +547,6 @@ def pair_sides(rgb: np.ndarray, rect_a, rect_b) -> tuple[str, str]:
     if a is None or b is None or abs(a - b) < 40.0:
         return "?", "?"
     return ("本机(蓝)", "对手(红)") if a > b else ("对手(红)", "本机(蓝)")
-
-
-def block_side(rgb: np.ndarray, rect) -> str:
-    """**单块**颜色倾向（离线逐格标注用）；强公共偏色下会两块同判，故**不是**权威判据。
-
-    为什么必须判归属：两块比分面板会**上下互换**（实测一段内至少 3 次），所以**位置不等于
-    敌我**——按位置命名的 ROI 会把两家的分数混成一条序列。运行时归属走 `pair_sides()`。
-    """
-    bias = band_blue_bias(rgb, rect)
-    return "?" if bias is None else ("本机(蓝)" if bias > 0 else "对手(红)")
 
 
 def resolve_session(name: str) -> Path:

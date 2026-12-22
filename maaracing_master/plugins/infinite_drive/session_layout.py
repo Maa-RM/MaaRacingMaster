@@ -43,7 +43,6 @@ from pathlib import Path
 SCHEMA_VERSION = 5
 
 RAW_DIR = "raw"
-HUD_DIR = "hud"
 DRIVE_BEHAVIOR = "drive"
 
 # 两种会话来源（meta.source）：人工驾驶语料 / 程序控制取证

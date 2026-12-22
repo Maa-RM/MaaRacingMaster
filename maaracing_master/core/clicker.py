@@ -75,20 +75,6 @@ class Clicker:
                         "label": label}
         return True
 
-    def submit_move(self, cx: float, cy: float, *,
-                    box=None, tol_px=None,
-                    down_up_gap_ms: int = 30, move_pause_s: float = 0.4,
-                    label: str | None = None) -> bool:
-        """提交一次只移动（光标移到位但不点击）。语义同 submit_click，但 intent 恒 True。"""
-        prev = self.intent
-        self.intent = True
-        try:
-            ok = self._click_real(cx, cy, down_up_gap_ms, move_pause_s)
-        finally:
-            self.intent = prev
-        self._result = {"type": "move", "ok": ok, "intent": True, "label": label}
-        return True
-
     def submit_drag(self, from_cx: float, from_cy: float,
                     to_cx: float, to_cy: float, *,
                     duration_ms: int = 400, label: str | None = None,

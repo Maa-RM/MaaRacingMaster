@@ -3,7 +3,7 @@
 
 覆盖：
 - 端点解析：带/不带时区偏移、非法类型、非法格式、字段缺省；
-- 过期与窗口判定：闭区间两端、未声明 = 永久有效、当前时刻注入。
+- 过期判定与时刻归一：闭区间上界、未声明 = 永不过期、当前时刻注入。
 
 只依赖 core/module_validity（纯函数）：不 import registry / sidecar——它们会触发
 plugins/* 的重依赖扫描（原因见 tests/conftest.py 顶部说明）。
@@ -15,13 +15,11 @@ from datetime import UTC, datetime, timedelta
 from maaracing_master.core.module_validity import (
     GAME_TZ,
     game_now,
-    in_window,
     is_expired,
     parse_endpoint,
 )
 
-# 样本窗口（游戏服时间 UTC+8）：2026-08-06 05:00 — 2026-09-23 04:59
-_WINDOW_START = datetime(2026, 8, 6, 5, 0, 0, tzinfo=GAME_TZ)
+# 样本有效期端点（游戏服时间 UTC+8）：2026-09-23 04:59:59
 _WINDOW_END = datetime(2026, 9, 23, 4, 59, 59, tzinfo=GAME_TZ)
 
 
@@ -71,23 +69,9 @@ class TestExpiryPredicate:
         assert is_expired(_WINDOW_END, utc_next) is True
 
 
-class TestWindowPredicate:
-    def test_both_endpoints_included(self):
-        assert in_window(_WINDOW_START, _WINDOW_END, _WINDOW_START) is True
-        assert in_window(_WINDOW_START, _WINDOW_END, _WINDOW_END) is True
-
-    def test_before_start_not_available(self):
-        assert in_window(_WINDOW_START, _WINDOW_END, _WINDOW_START - timedelta(seconds=1)) is False
-
-    def test_after_end_not_available(self):
-        assert in_window(_WINDOW_START, _WINDOW_END, _WINDOW_END + timedelta(seconds=1)) is False
-
-    def test_unbounded_sides(self):
-        far_future = datetime(2050, 1, 1, tzinfo=UTC)
-        assert in_window(None, None, far_future) is True
-        assert in_window(None, _WINDOW_END, _WINDOW_END) is True
-        assert in_window(_WINDOW_START, None, _WINDOW_START) is True
-
-    def test_game_now_normalizes_naive_to_game_tz(self):
+class TestGameNow:
+    def test_naive_reads_as_game_tz(self):
         assert game_now(datetime(2026, 9, 23, 4, 0, 0)).utcoffset() == timedelta(hours=8)
+
+    def test_aware_in_utc_unchanged(self):
         assert game_now(_WINDOW_END.astimezone(UTC)) == _WINDOW_END

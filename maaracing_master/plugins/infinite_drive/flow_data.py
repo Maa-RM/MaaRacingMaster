@@ -17,31 +17,13 @@ PVE_STAGE_TARGETS: dict[int, int] = {
     5: 40000,
 }
 
-# 阶段时长（秒）：PVE 阶段1 / 阶段2。总限时 = 两者之和（准备页按此显示）。
+# 阶段时长（秒）：PVE 阶段1 / 阶段2。
 STAGE1_DURATION_S = 25
 STAGE2_DURATION_S = 65
-ROUND_TOTAL_S = STAGE1_DURATION_S + STAGE2_DURATION_S
-# PVP 阶段2 与 PVE 不同（300s），且无目标分、比血量；本骨架只跑 PVE。
-PVP_STAGE2_DURATION_S = 300
-
-# 阶段2特殊事件时长（秒）按关变化：雷霆追击 / 重卡危机（二选一，客户端缺省雷霆追击）。
-EVENT_DURATION_S: dict[int, dict[str, int]] = {
-    1: {"chase": 50, "truck": 50},
-    2: {"chase": 50, "truck": 60},
-    3: {"chase": 65, "truck": 60},
-    4: {"chase": 65, "truck": 65},
-    5: {"chase": 65, "truck": 65},
-}
 
 # 驾驶阶段等待结束信号的余量（秒）：计时归零到结算/选卡画面落地有转场延迟。
 DRIVE_END_MARGIN_S = 8
 
-# 选卡槽位（归一化中心）：三槽位置固定，点击不需要 OCR。
-CARD_SLOT_CENTERS: tuple[tuple[float, float], ...] = (
-    (0.3125, 0.6611),
-    (0.5, 0.6611),
-    (0.6875, 0.6611),
-)
 # 槽内能力名字 ROI（归一化）：OCR 读卡面名用于排优先级；点击仍走固定槽位坐标。
 CARD_NAME_ROIS: tuple[tuple[float, float, float, float], ...] = (
     (0.2656, 0.3972, 0.3594, 0.4250),

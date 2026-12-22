@@ -36,7 +36,7 @@ from pathlib import Path
 from maaracing_master.core import achievement
 from maaracing_master.core.base import ActivityContext, ActivityModule, declares_dashboard
 from maaracing_master.core.logger import logger
-from maaracing_master.core.module_validity import in_window, is_expired, parse_endpoint
+from maaracing_master.core.module_validity import is_expired, parse_endpoint
 from maaracing_master.core.paths import user_data_dir
 
 MODULE_REGISTRY: dict[str, type[ActivityModule]] = {}
@@ -282,20 +282,6 @@ def module_expired(module_id: str, now: datetime | None = None) -> bool:
     """模块是否已过有效期（未声明 VALID_UNTIL = 永不过期）。"""
     _, until = module_validity(module_id)
     return is_expired(until, now)
-
-
-def module_available(module_id: str, now: datetime | None = None) -> bool:
-    """模块当前是否处于有效期内（未声明的一端不构成限制）。"""
-    start, until = module_validity(module_id)
-    return in_window(start, until, now)
-
-
-def first_available_module_id(now: datetime | None = None) -> str | None:
-    """注册顺序里第一个仍在有效期内的模块 id；全部不可用时返回 None。"""
-    for mid in MODULE_REGISTRY:
-        if module_available(mid, now):
-            return mid
-    return None
 
 
 def get_module_info(module_id: str) -> dict:

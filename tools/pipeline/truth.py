@@ -13,9 +13,6 @@
    空间，core/plugin 的分离只能靠引用方向单向守住。"引用"包括 next/on_error、
    And/Or 子项与 anchor 对象 value。
 
-归档鉴宝时期的 policy 交叉校验助手（cross_checks / anchor_face_checks /
-stage_face_checks / page_checks）保留给离线工具做历史数据核对，主入口不再扫描策略表。
-
 用法：python tools/pipeline/truth.py    （纯标准库，CI 零依赖直接运行）
 """
 from __future__ import annotations
@@ -175,19 +172,6 @@ def plugin_prefix_checks(graph: dict, origin: dict) -> list[str]:
                 f"{name}（{_display(f)}）: 节点名必须写成 <manifest.ID>.<节点>，"
                 f"前缀取 {want!r}（目录名与他人 ID 都不行）")
     return problems
-
-
-def module_policy_path(module: str, plugins_dir: Path = PLUGINS_DIR) -> Path:
-    """模块 policy 表路径约定：<plugins>/<module>/resources/policy/<module>.policy.json。"""
-    return plugins_dir / module / "resources" / "policy" / f"{module}.policy.json"
-
-
-def scope_by_plugin(graph: dict, origin: dict, plugin_dir: Path) -> dict:
-    """按 origin 圈出属于某插件目录的节点子图。
-
-    多模块合并图中各模块的面互不相干：模板集比对、页面等集、spec 引用都只能在
-    本模块的子图上做（policy_checks 与测试同用这一份圈定口径）。"""
-    return {n: graph[n] for n, f in origin.items() if plugin_dir in f.parents}
 
 
 def att(n: dict) -> dict:
@@ -632,111 +616,6 @@ def _load(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def cross_checks(graph: dict, policy: dict) -> list[str]:
-    """图↔policy 数据面交叉一致（errors 语义：引用不存在的名字 = 运行期静默失效）。"""
-    problems: list[str] = []
-    spec = policy["perception"]["spec"]
-    defs = policy["perception"]["stages"]["definitions"]
-    for s, d in defs.items():
-        for a in d.get("active") or []:
-            if a not in spec:
-                problems.append(f"stages.{s}.active 引用不存在锚点 {a}")
-        for o in d.get("ocr") or []:
-            if o not in spec:
-                problems.append(f"stages.{s}.ocr 引用不存在锚点 {o}")
-    for tr in policy["perception"].get("transitions") or []:
-        if tr.get("on") not in spec:
-            problems.append(f"transitions.on 引用不存在锚点 {tr.get('on')}")
-    for g in policy["perception"]["stages"].get("global_anchors") or []:
-        if g not in spec:
-            problems.append(f"global_anchors 引用不存在锚点 {g}")
-    # P4c：spec 锚点 colorspace 只认引擎实现的三值（缺省=rgb 合法）
-    for a_name, a in spec.items():
-        cs = a.get("colorspace")
-        if cs is not None and cs not in ("gray", "rgb"):
-            problems.append(f"spec.{a_name}.colorspace 非法值 {cs!r}（可选 gray/rgb）")
-    # 图 dwell 的 attach._signals（合格式锚点名）必须能在对应数据面或图中解释
-    for name, n in graph.items():
-        for sig in att(n).get("_signals") or []:
-            short = sig.split(".", 1)[-1]
-            if short not in spec and sig not in graph:
-                problems.append(f"{name}.attach._signals 引用不存在锚点 {sig}")
-    return problems
-
-
-# 两面同义字段的配对（图侧 Custom 识别参数键 ↔ spec 锚点键）
-FACE_FIELDS = (("rect", "rect"), ("threshold", "threshold"),
-               ("arbitration", "arbitration"), ("mode", "kind"),
-               ("colorspace", "colorspace"))
-
-
-def _face_norm(field: str, val: Any) -> Any:
-    """两面同义值归一：rect 收 6 位小数；colorspace 缺省两侧同为 rgb（图侧引擎读
-    `p.get("colorspace", "rgb")`，spec 侧本校验器第 4 条认缺省 rgb 合法）。"""
-    if field == "rect" and isinstance(val, list) and len(val) == 4:
-        return tuple(round(float(x), 6) for x in val)
-    if field == "colorspace" and val is None:
-        return "rgb"
-    return val
-
-
-def anchor_face_checks(graph: dict, policy: dict) -> tuple[list[str], list[str]]:
-    """图 ↔ 数据面「同一条识别规格必须同一张照片」。
-
-    连接键 = templates 集合，不靠节点名与 spec 名的字面巧合（图侧节点名带
-    `.r<路线>.<序号>` 链复制后缀，spec 侧是裸锚点名）。同一条规格在图侧会被多处持有
-    （互斥模板族由五个回合 dwell 共享、入口锚点与其 dwell 各持一份），本闸先保证
-    "抄的都是同一张"，收敛重复是下一步的事。
-
-    分级：rect/threshold/arbitration/mode/colorspace 任一面不等 = 双真源已分叉 → error；
-    图侧有、spec 查无此模板集 → error（从此无从比对，等于新开一条无闸规格）。
-    colorspace 的口径 2026-09-11 从告警升为拦：定案「默认 gray，灰度拉不开差距才转
-    rgb」，盘上两处不一致（round_big_banner、result_banner）已按此统一，两面零分叉。
-
-    例外：attach._graph_only 的节点声明「这条识别规格只在图侧跑、检测面没有对应物」，
-    不参与比对。页面/障碍态判据（待机聊天框、控制器弹窗前景）属于此类——它们进检测面
-    反而会被阶段裁剪与优先级抢判。豁免靠显式声明，不靠模板恰好查无。
-    """
-    spec = policy["perception"]["spec"]
-    by_tpl: dict[frozenset, list[str]] = {}
-    for a_name, a in spec.items():
-        tpls = a.get("templates")
-        if isinstance(tpls, list) and tpls:
-            by_tpl.setdefault(frozenset(tpls), []).append(a_name)
-
-    graph_face: dict[frozenset, list[tuple[str, dict]]] = {}
-    for n_name, node in sorted(graph.items()):
-        if att(node).get("_graph_only"):
-            continue
-        for _cn, p in custom_recognitions(node):
-            tpls = p.get("templates")
-            if isinstance(tpls, list) and tpls:
-                graph_face.setdefault(frozenset(tpls), []).append((n_name, p))
-
-    errs: list[str] = []
-    warns: list[str] = []
-    for tpls, holders in sorted(graph_face.items()):
-        label = "+".join(sorted(tpls))
-        matched = by_tpl.get(tpls, [])
-        if not matched:
-            errs.append(f"图侧规格 {label} 在 policy spec 无登记（持有节点 "
-                        f"{sorted(h for h, _ in holders)}）→ 两面无从比对")
-            continue
-        if len(matched) > 1:
-            warns.append(f"WARN 模板集 {label} 对应多个 spec 锚点 {sorted(matched)}，"
-                         "跳过逐字段比对")
-            continue
-        a_name, a = matched[0], spec[matched[0]]
-        for n_name, p in holders:
-            for g_key, a_key in FACE_FIELDS:
-                g_v = _face_norm(g_key, p.get(g_key))
-                a_v = _face_norm(g_key, a.get(a_key))
-                if g_v != a_v:
-                    errs.append(f"{a_name} 两面不一致: 图({n_name}).{g_key}={g_v!r} "
-                                f"spec.{a_key}={a_v!r}")
-    return errs, warns
-
-
 def rect_checks(graph: dict, policy: dict | None = None) -> list[str]:
     """校验器第 3 条：两面一切 `rect`/`roi`/`box` 几何字段——4 元数值、值域
     [0,1]、x1<x2 / y1<y2（归一化矩形统一形；越界 rect 运行时静默错区）。
@@ -856,118 +735,6 @@ def template_fit_checks(graph: dict, origin: dict) -> list[str]:
                         f"≥{ROI_MIN_MARGIN_PX}px/侧容纳模板 {t} {tw}x{th}"
                         "（截断边距会让模板在窗内凑不出来，见本条 docstring 实证）")
     return errs
-
-
-def stage_face_checks(graph: dict, policy: dict) -> list[str]:
-    """页面清单三方等集（防脱钩机检，2026-09-13）。
-
-    同一条「这张图有哪些页面」的事实有三处声明：dwell 的 `attach._stage`（图侧声明位）、
-    policy stages.order（清单与显示顺序）、stages.definitions（每页的感知配置）。
-    协议层不校验它们一致，漏改任一处都是静默漂移——实证：a1a6424 新增两条 dwell
-    （待机/控制器指引弹窗）时阶段表仍是 13 项，新页面在 GUI 无处可显。
-
-    闸口径：
-    1. 每个 `_dwell` 节点必须有非空 `attach._stage`，且值全局唯一——两页同名会让
-       阶段清单与图侧声明无法对应。
-    2. {dwell._stage} 与 stages.order 互为等集（多一页/少一页都判错）。
-    3. stages.definitions 键集 = stages.order（新页可 active 为空，但 active 为空 +
-       无 transitions 入边 = 该页运行时永远判不出，由第 4 条拦）。
-    4. order 里每一页都必须有至少一条 `transitions` 入边（`to` 指向它），否则它是
-       「清单上有、检测器认不出」的死格——阶段显示会永远跳过这一格。
-
-    注：`_stage` 只是声明位，运行期的阶段真源是 detector 的锚点判定；本闸防的是
-    声明与清单脱钩，不是让图侧参与判定。
-    """
-    problems: list[str] = []
-    stages = policy["perception"]["stages"]
-    order = list(stages.get("order") or [])
-    defs = stages.get("definitions") or {}
-    rounds = tuple(s for s in order if s.startswith("第") and "回合" in s)
-    declared_targets: set[str] = set()
-    for tr in policy["perception"].get("transitions") or []:
-        to = tr.get("to")
-        if to in ("$round", "same"):
-            declared_targets.update(rounds)   # 回合页由 detector 按横幅号实例化
-        elif to is not None:
-            declared_targets.add(to)
-
-    seen: dict[str, str] = {}
-    for name, node in sorted(graph.items()):
-        if not att(node).get("_dwell"):
-            continue
-        stage = att(node).get("_stage")
-        if not isinstance(stage, str) or not stage.strip():
-            problems.append(f"{name} 是 dwell 但缺非空 attach._stage（图侧页面声明位）")
-            continue
-        if stage in seen:
-            problems.append(f"_stage 重名：{name} 与 {seen[stage]} 都声明「{stage}」")
-        seen[stage] = name
-
-    if len(order) != len(set(order)):
-        problems.append("stages.order 含重复项")
-    declared = set(seen)
-    if declared != set(order):
-        problems.append(
-            "dwell _stage 与 stages.order 不等集"
-            f"（只在图: {sorted(declared - set(order))}；只在 order: {sorted(set(order) - declared)}）"
-        )
-    if set(defs) != set(order):
-        problems.append(
-            "stages.definitions 键集与 stages.order 不等"
-            f"（只在 definitions: {sorted(set(defs) - set(order))}；"
-            f"只在 order: {sorted(set(order) - set(defs))}）"
-        )
-    undetectable = sorted(s for s in order if s not in declared_targets)
-    if undetectable:
-        problems.append(
-            f"order 这些页面无 transitions 入边，运行时永远判不出: {undetectable}"
-        )
-    return problems
-
-
-def page_checks(policy: dict) -> list[str]:
-    """页面归属闭合（校验器第 9 条，2026-09-15）。
-
-    口径：锚点与阶段的 `page` 是 ROI Studio 编辑器侧的**视觉页分组**真源
-    （分组展示 + 新增锚点 E09 校验消费）；运行时的「阶段 → 信号/锚点」归属
-    唯一真源是 stages.definitions[*].active/ocr（真源单一）。
-    两条语义轴允许交叉——同一视觉页可服务多个语义阶段（实证：中标结算与
-    领取分红是同一张结算页的两个状态，共用 settle_* 信号族），所以本闸不要求
-    「信号 page == 所在阶段 page」，只锁分组闭合三件事：
-
-    1. 每个 spec 锚点必须有非空 page（Studio 侧 E09 的事后回锁：E09 只拦新增，
-       不锁历史数据与手改 JSON）；
-    2. 每个 stage definition 必须有非空 page；
-    3. 凡被阶段表（active/ocr）、global_anchors 或 transitions.on 引用的锚点，
-       其 page 必须落在 stage page 集内——引用不得逃逸到未定义页面。
-       不被任何阶段表/转移引用的惰性锚点（module 直读 spec，如 egg_task 族）
-       可用独立页面，不受 3 约束。
-    """
-    problems: list[str] = []
-    spec = policy["perception"]["spec"]
-    stages = policy["perception"]["stages"]
-    defs = stages.get("definitions") or {}
-    stage_pages = {d.get("page") for d in defs.values() if d.get("page")}
-    for s, d in defs.items():
-        if not d.get("page"):
-            problems.append(f"stages.definitions.{s}：缺 page（stage 侧页面声明位）")
-    for a_name, a in spec.items():
-        if not a.get("page"):
-            problems.append(f"spec.{a_name}：缺 page（Studio 分组/E09 依赖）")
-    referenced: set[str] = set(stages.get("global_anchors") or [])
-    for d in defs.values():
-        referenced |= set(d.get("active") or []) | set(d.get("ocr") or [])
-    for tr in policy["perception"].get("transitions") or []:
-        if tr.get("on"):
-            referenced.add(tr["on"])
-    for a_name in sorted(referenced & set(spec)):
-        p = spec[a_name].get("page")
-        if p and p not in stage_pages:
-            problems.append(
-                f"spec.{a_name}：被阶段表/转移引用，但 page {p!r} 不在 stage page 集 "
-                f"{sorted(stage_pages)}（引用不得逃逸到未定义页面）"
-            )
-    return problems
 
 
 def and_or_shape_checks(graph: dict) -> list[str]:
