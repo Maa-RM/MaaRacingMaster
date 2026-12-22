@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """无限驾驶插件测试的本地配置。
 
-插件自包含：回归锁随插件目录走（形态同归档插件 tests/）。本目录在默认收集面内
+插件自包含：回归锁随插件目录走。本目录在默认收集面内
 （`pyproject.toml` 的 `testpaths` 与 CI 均含本路径）；单独运行：
 
     .venv/Scripts/python.exe -m pytest maaracing_master/plugins/infinite_drive/tests

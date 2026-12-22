@@ -88,7 +88,6 @@ def test_source_copy_excludes_development_material_and_keeps_runtime(tmp_path, w
         "maaracing_master/plugins/alpha/tools/training/train.py",
         "maaracing_master/plugins/alpha/tests/test_strategy.py",
         "maaracing_master/plugins/alpha/data/labels.json",
-        "maaracing_master/plugins/_archive/old/module.py",
         "maaracing_master/plugins/infinite_drive/resources/models/depth/research.onnx",
     ]
     lane_model = "maaracing_master/plugins/infinite_drive/resources/models/lane/model.onnx"

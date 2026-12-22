@@ -11,9 +11,8 @@
 漂移报警器，识别率优劣由 `tools/experiments/` 的探针另行判定，别在此处"顺手纠正"。
 
 **素材来源**：`tests/fixtures/claim_popup_0609.png` 是仓库里
-仅有的入库真帧（720p 录屏帧），既有测试（`test_treasure_egg_claim`）已按「缺失即
-skip」用它；ROI 取生产 policy 的 ocr 锚点 rect（值抄自归档鉴宝的
-`treasure.policy.json`，搬迁时固化）。故本文件不新造任何资产。
+仅有的入库真帧（720p 录屏帧）；ROI 取生产 policy 的 ocr 锚点 rect（搬迁时固化）。
+故本文件不新造任何资产。
 """
 from __future__ import annotations
 
@@ -28,7 +27,7 @@ from maaracing_master.core import ocr as core_ocr
 REPO = pathlib.Path(__file__).resolve().parents[1]
 FIXTURE = REPO / "tests" / "fixtures" / "claim_popup_0609.png"
 
-# {ROI 名: (归一化 rect, 实测文本)}；rect 抄自 treasure.policy.json 的 ocr 锚点
+# {ROI 名: (归一化 rect, 实测文本)}；rect 抄自旧 policy 的 ocr 锚点（搬迁时固化）
 GOLDEN = {
     "settle_profit": (
         [0.68, 0.4895473251028807, 0.8992592592592593, 0.5592592592592592], "×250000"),

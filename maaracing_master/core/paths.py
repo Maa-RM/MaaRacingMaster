@@ -6,7 +6,7 @@
 
 目录结构（各归其位）：
     config/     配置类（profile.json、maa_option.json）
-    data/       运行时数据与用户资产（data/treasure/ 业务库、data/speedrush/macros/ 用户宏、模型权重）
+    data/       运行时数据与用户资产（模块业务库、用户宏、模型权重）
     logs/       会话记录（logs/<会话>/MaaRM_*.log + trace/ + perf.jsonl，共用「日志记录」开关）
     framework/  MAA 框架自产物（debug/maafw.log、debug/on_error 失败截图，跟随两项调试开关）
     debug/      调试产物与录制语料（debug/<会话>/<模块>/<行为>/，会话优先布局 v5）

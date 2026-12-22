@@ -15,7 +15,7 @@
 | `policy_in_pipeline_test.py` | 布局红线实证：policy 数据混进 pipeline 目录时，递归加载是否整目录失败 |
 | `v1_duplicate_register.py` | 自定义识别/动作命名空间的实际行为（当前按安装版本实测，升版后重跑） |
 
-A0 复核脚本（`Context.run_recognition` 只读链路）已随极速插件归档，历史见 git；现役审计不再依赖归档。
+A0 复核脚本（`Context.run_recognition` 只读链路）已随极速插件退役删除，历史见 git；现役审计不依赖旧归档。
 
 ## 用法
 

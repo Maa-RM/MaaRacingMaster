@@ -15,7 +15,8 @@ body:
       label: 建议范围
       description: 这个建议属于哪一部分？
       options:
-        - 巅峰鉴宝模块
+        - 极速狂飙模块
+        - 车队经营 / 经理日常 / 每日奖励领取模块
         - 平台能力 / 能力接口
         - 图形界面（GUI）
         - 文档 / 教程
@@ -28,7 +29,7 @@ body:
     attributes:
       label: 要解决的问题 / 使用场景
       description: 你想达成什么目标？现在卡在哪里？
-      placeholder: "例如：鉴宝活动期间希望能自动化 XXXX，因为每天手动做太重复……"
+      placeholder: "例如：极速狂飙活动期间希望能自动化 XXXX，因为每天手动做太重复……"
     validations:
       required: true
 

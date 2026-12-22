@@ -29,8 +29,7 @@ REPO = Path(__file__).resolve().parents[2]
 PACK = REPO / "maaracing_master"
 # 真源按目录发现（不再硬编码文件名/模块名）：core 目录缺席是合法状态（尚无跨模块
 # 共用链）；插件侧同理——每个带 module.py 的插件目录自动进校验范围，插件增删、
-# 单插件退役都不需要回头改本文件。分层面（policy 表）是模块可选物：只对本域有
-# policy 表的插件做两面交叉校验（如 speedrush 的线性玩法无 policy，只进图侧校验）。
+# 单插件退役都不需要回头改本文件。
 CORE_PIPELINE_DIR = PACK / "core" / "resources" / "pipeline"
 # MaaFW 共享默认值文件（顶层 "Default" 键装节点级字段默认值）。键是字段名不是节点名，
 # 不是节点图——校验器跳过；套用由 core/nav_graph 的加载边界负责（maafw 5.12.3 无
@@ -93,7 +92,7 @@ for _plugin_dir in _module_dirs():
         PLUGIN_IDS[_plugin_dir] = _pid
 
 MODULE_NS = frozenset(PLUGIN_IDS.values())
-# 退役插件命名空间冻结名单：归档区不参与默认扫描，但其命名空间仍属「业务层」——
+# 退役插件命名空间冻结名单：命名空间仍属「业务层」——
 # core 真源占用或点名这些前缀同样是分层红线违规。随插件退役/复活维护。
 RETIRED_MODULE_NS = frozenset({"treasure", "speedrush"})
 KNOWN_MODULE_NS = MODULE_NS | RETIRED_MODULE_NS
@@ -565,7 +564,7 @@ def validate_graph(full: dict) -> tuple[list[str], list[str]]:
     # 纯锚点节点（attach._anchor_only）= 只被引用的识别规格容器，自身不参与路由。
     # 「沿 next 可达」和「有出口」两条对它没有意义，故豁免；取而代之硬要求它**必须
     # 被消费到**——消费通道有两种：① 图内按名引用（And/Or 子项 / anchor value /
-    # next 表）；② 模块代码按节点名直驱（post_task/等待，如 speedrush 驾驶页锚点），
+    # next 表）；② 模块代码按节点名直驱（post_task/等待），
     # 这条通道图级分析不可见，靠 attach._module_driven 显式声明。两样都没有就是
     # 孤儿真源（历史上那张 hall_race_btn.png 就是这么躺着的）。
     anchors = {n for n, d in full.items() if att(d).get("_anchor_only")}
@@ -1087,9 +1086,9 @@ def template_admission_checks(
 
 
 def _resource_json_files() -> list[Path]:
-    """资源目录下的全部 JSON（归档区除外——默认发现也不扫归档）。"""
+    """资源目录下的全部 JSON。"""
     return [p for p in sorted(PACK.rglob("*.json"))
-            if "resources" in p.parts and "_archive" not in p.parts]
+            if "resources" in p.parts]
 
 
 def _display_path(p: Path) -> str:

@@ -45,26 +45,21 @@ tools = [
 include = ["maaracing_master*"]
 
 [tool.pytest.ini_options]
-# 默认收集 = 根测试（宿主协议/双根/跨层护栏）+ 各现役插件自己的 tests/。
-# 归档插件不参与默认收集：`-m 'not retired'` 只过滤标记，目录仍会被递归扫描，
-# 所以用 norecursedirs 排除 _archive（需要复跑时显式指定目录，见下方注释）。
+# 默认收集 = 根测试（宿主协议/双根/跨层护栏）+ 各插件自己的 tests/。
 testpaths = ["tests", "maaracing_master/plugins"]
-norecursedirs = ["_archive", "*.egg", ".*", "build", "CVS", "dist", "node_modules", "venv", "{arch}"]
+norecursedirs = ["*.egg", ".*", "build", "CVS", "dist", "node_modules", "venv", "{arch}"]
 # 单测只覆盖纯逻辑模块，避免拉入 maa/opencv 等重量级依赖
-# retired：归档插件的回归锁。需要复跑时显式指定目录：
-# `pytest maaracing_master/plugins/_archive/<插件>/tests -m retired`。
-addopts = "-ra -m 'not retired'"
+addopts = "-ra"
 markers = [
-    "retired: 已退役活动模块的回归锁，CI 默认不跑",
     "local_asset: 依赖本机金标数据/模型/硬件的用例，资产缺失即跳过，不计入 CI 保护面",
 ]
 python_files = ["test_*.py", "*_test.py"]
 
 [tool.ruff]
 # 门禁规则集：错误级（E4/E7/E9）+ Pyflakes（F）+ import 排序（I）+ 语法现代化（UP）。
-# 存量已全量清零，新增违规即 CI 红。tools/experiments/ 与归档插件下的 experiments/ 为一次性探针
+# 存量已全量清零，新增违规即 CI 红。tools/experiments/ 为一次性探针
 # （负结果也是证据），不在门禁内——它们的价值在可复跑，不在风格。
-extend-exclude = ["tools/experiments", "maaracing_master/plugins/_archive/*/experiments", "build", "archive"]
+extend-exclude = ["tools/experiments", "build", "archive"]
 line-length = 120
 target-version = "py311"
 
@@ -72,10 +67,6 @@ target-version = "py311"
 select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
 # UP009（文件头 utf-8 声明）是纯噪声：全仓保留编码声明，不为它制造大面积无意义 diff
 ignore = ["UP009"]
-
-[tool.ruff.lint.per-file-ignores]
-# 归档插件是冻结史料：新增规则只约束现役代码，不改写归档文件
-"maaracing_master/plugins/_archive/**/*.py" = ["I", "UP", "B"]
 
 [tool.setuptools_scm]
 write_to = "maaracing_master/_version.py"

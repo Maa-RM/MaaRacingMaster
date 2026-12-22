@@ -220,14 +220,9 @@ def iter_calls(path: Path) -> list[CallSite]:
 
 
 def scan_package(root: Path = PACKAGE) -> list[CallSite]:
-    """按目录发现（插件增删自动伸缩），不依赖 cwd。
-
-    归档区（`_archive/`）不是活跃树：已退役插件冻结，不参与日志归属门禁。
-    """
+    """按目录发现（插件增删自动伸缩），不依赖 cwd。"""
     out: list[CallSite] = []
     for path in sorted(Path(root).rglob("*.py")):
-        if "_archive" in path.parts:
-            continue
         out.extend(iter_calls(path))
     return out
 
