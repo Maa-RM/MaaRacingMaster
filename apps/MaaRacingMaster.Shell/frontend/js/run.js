@@ -1023,22 +1023,40 @@
     if (window.StatusOrb) window.StatusOrb.setState(mode);
   }
 
+  // 点停止后的本地乐观标记：抹平 RPC 在途与下一次轮询的间隙，轮次退出或发送失败时清掉
+  let _stopRequested = false;
+  let _lastStatus = null;
+
+  function _renderStopButton(stopping, runState) {
+    const btn = $('btn-stop');
+    btn.disabled = !runState || stopping;
+    btn.classList.toggle('is-stopping', stopping);
+    const label = $('btn-stop-label');
+    if (label) label.textContent = stopping ? '正在停止' : '停止';
+  }
+
   function renderStatus(d) {
+    _lastStatus = d;
+    const runState = !!(d.is_running || d.worker_active);
+    const phase = window.MaaRMStatusLabel.runPhase(d, _stopRequested);
+    if (phase === 'idle') _stopRequested = false;
     state.is_running = d.is_running;
     state.queueRun = d.queue_run || null;
     state.currentModule = d.current_module || '';
     state.currentStage = d.current_stage || '';
     if (d.module_assets) state.moduleAssets = d.module_assets;
     if (d.round_result !== undefined) state.roundResult = d.round_result;
-    $('btn-start').disabled = d.is_running || d.worker_active;
-    $('btn-stop').disabled = !(d.is_running || d.worker_active);
+    $('btn-start').disabled = runState;
+    _renderStopButton(phase === 'stopping', runState);
     // 「当前」只认阶段名与运行项名（内置步骤没有阶段，显示步骤名而不是导航图在试的
     // 节点名）；规则与 PEEP 标题栏同源，见 js/status-label.js。
     const activeLabel = window.MaaRMStatusLabel.activeLabel(d);
-    if (activeLabel) {
-      setStatus('运行中 · 当前: ' + activeLabel, 'running');
-    } else if (d.queue_run || d.is_running || d.worker_active) {
+    if (phase === 'stopping') {
       setStatus('停止中...', 'stopping');
+    } else if (activeLabel) {
+      setStatus('运行中 · 当前: ' + activeLabel, 'running');
+    } else if (phase === 'running' || d.queue_run || d.is_running || d.worker_active) {
+      setStatus('运行中...', 'running');
     } else if (d.model_ok === false) {
       // 资源缺失由轮询字段持续点亮（get_status.model_ok），资源恢复后自然回到就绪
       setStatus('插件资源缺失', 'error');
@@ -1112,11 +1130,19 @@
   };
 
   $('btn-stop').onclick = async () => {
+    const btn = $('btn-stop');
+    if (btn.disabled || _stopRequested) return;
+    // 0 毫秒本地反馈：不等 RPC 回包与 250ms 轮询，立即切「正在停止」与状态球「--」动画
+    _stopRequested = true;
+    _renderStopButton(true, true);
+    setStatus('停止中...', 'stopping');
     try {
       await maarm.call('stop');
     } catch (e) {
+      _stopRequested = false;
       console.error(e);
-      showError('后台已断开，停止指令没能送达');
+      showError('停止指令发送失败: ' + (e && e.message ? e.message : e));
+      if (_lastStatus) renderStatus(_lastStatus);
     }
   };
 
