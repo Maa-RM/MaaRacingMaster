@@ -155,10 +155,6 @@ class DriveRecorder:
         """已锁定的手柄槽位（None=尚未锁定/自动探测中）。"""
         return self._pad_sampler.slot
 
-    @property
-    def hud_pairs_enabled(self) -> bool:
-        return self._hud_render is not None
-
     def _log(self, msg: str, level: str = "INFO") -> None:
         """阶段正文日志：派发时捕获的组号在 worker 线程里显式透传。"""
         logger.log(msg, level, group_id=self._group_id)

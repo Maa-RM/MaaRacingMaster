@@ -37,9 +37,6 @@ GATE0_FILE = CALIB_DIR / "gate0.json"
 # models/README.md 与 THIRD_PARTY_LICENSES「模型权重」节。运行时由 model_assets
 # 解析：用户数据目录优先、安装包兜底，带尺寸 + SHA256 校验）
 PERCEPTION_MODEL_REL = "resources/models/perception/model.onnx"
-PERCEPTION_MODEL_FILE = MODELS_DIR / "perception" / "model.onnx"
 LANE_MODEL_REL = "resources/models/lane/plus_small_384x640.onnx"
-LANE_MODEL_FILE = MODELS_DIR / "lane" / "plus_small_384x640.onnx"
 # DML 专用半精度版本（同一权重转 FP16，keep_io_types）：仅 DML 使用，CPU 回退用 fp32
 LANE_FP16_MODEL_REL = "resources/models/lane/plus_small_fp16_384x640.onnx"
-LANE_FP16_MODEL_FILE = MODELS_DIR / "lane" / "plus_small_fp16_384x640.onnx"

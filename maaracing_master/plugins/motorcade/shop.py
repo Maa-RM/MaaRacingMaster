@@ -98,8 +98,6 @@ SKIP_UNREADABLE = "读数残缺"
 SKIP_LIMIT_UNKNOWN = "上限未读到"
 SKIP_SOLD_OUT = "已售罄"
 SKIP_OUT_OF_SCOPE = "超出范围"
-# 余额不足只由「购买弹窗的消耗 vs 余额」判定，货架价格不参与（实测会误读成 10 倍）
-SKIP_NO_FUNDS = "余额不足"
 
 
 @dataclass(frozen=True)
@@ -795,6 +793,8 @@ def _could_be_buyable(item: ShopItem, allowed: set[str], params: dict) -> bool:
 
 
 def _skip_reason(item: ShopItem, allowed: set[str], params: dict) -> str | None:
+    """货架侧跳过原因；「余额不足」不在此判定——只由购买弹窗的消耗 vs 余额判定
+    （货架价格不参与，实测会误读成 10 倍）。"""
     for word in params["text"]["skip_words"]:
         if str(word) in item.name:
             return SKIP_SKIP_WORD

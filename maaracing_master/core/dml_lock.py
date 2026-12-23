@@ -29,10 +29,6 @@ from typing import NamedTuple
 LOCK = threading.Lock()
 
 
-class Busy(RuntimeError):
-    """DML 已被其他线程占用；调用方应放弃本次推理（让锁），不得等待。"""
-
-
 class InFlight(NamedTuple):
     """一次在飞 DML 调用的取证身份（停顿哨据此取线程 CPU 时间）。"""
 

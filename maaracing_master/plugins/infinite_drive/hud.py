@@ -39,6 +39,11 @@
 （色条本身），让色条而非背景主导。逐格记 ``side_source``（``pair``/``abstain``）留痕——
 单块兜底已不在运行期：成对判不可用即整拍弃权。
 
+**速度行是识别本机槽位的判据**：速度行只在本机卡上出现（对手侧是背景假读），有 rate
+的槽位才是本机槽位。速度行缺失即整拍弃权：2026-11-05 第二局段 1 实测到一条双方 ``score``
+都 ``trusted`` 却串位的假读（我方 283 / 对手 22840），那一条正好没有速度行；按槽位猜
+会把假分写进战绩库。
+
 **区域真源**：``resources/policy/hud_regions.json``（本插件内唯一一份，离线探针读同一份）。
 本模块不复制任何 rect 常量；真源里的键**按角色三分**（读格 / 判色带 / 跳过），角色之外没有
 第四种，缺角或半改名都会在加载期 fail loud。
@@ -62,8 +67,7 @@ import queue
 import re
 import threading
 import time
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
@@ -81,8 +85,6 @@ __all__ = [
     "SIDE_EGO",
     "SIDE_OPPONENT",
     "SIDE_PAIR_MIN_DELTA",
-    "HudScores",
-    "read_hud_scores",
     "SKIPPED_FIELDS",
     "band_blue_bias",
     "load_hud_regions",
@@ -318,52 +320,6 @@ def pair_sides(frame_rgb: Any, rect_a, rect_b) -> tuple[str, str]:
     if a > b:
         return SIDE_EGO, SIDE_OPPONENT
     return SIDE_OPPONENT, SIDE_EGO
-
-
-@dataclass(frozen=True)
-class HudScores:
-    """一行 HUD 读数的双方比分与本方速度（不可读字段为 None）。"""
-
-    ego_score: int | None
-    ego_rate: int | None
-    opponent_score: int | None
-
-
-def read_hud_scores(fields: Mapping[str, Any] | None) -> HudScores:
-    """从一行 HUD 字段读本方/对手比分；本方槽位由速度行判定。
-
-    速度行只在本机卡上出现（对手侧是背景假读），故"有 rate 的槽位 = 本机槽位"
-    与 ``_ego_hud_readout`` 同一判据。速度行缺失即整拍弃权：2026-11-05 第二局
-    段 1 实测到一条双方 ``score`` 都 ``trusted`` 但串位的假读（我方 283 /
-    对手 22840），那一条正好没有速度行；按槽位猜会把假分写进战绩库。
-
-    对手格只读另一槽的 ``score_*``，要求 ``trusted`` 且 ``side`` 为对手；
-    不满足即 None，不猜。
-    """
-    if not isinstance(fields, Mapping):
-        return HudScores(None, None, None)
-
-    def _cell(name: str) -> Mapping[str, Any]:
-        cell = fields.get(name)
-        return cell if isinstance(cell, Mapping) else {}
-
-    ego_slot = next(
-        (slot for slot in _SLOTS if _cell(f"rate_{slot}").get("value") is not None),
-        None,
-    )
-    if ego_slot is None:
-        return HudScores(None, None, None)
-    other = next(slot for slot in _SLOTS if slot != ego_slot)
-    ego_score = _cell(f"score_{ego_slot}").get("value")
-    ego_rate = _cell(f"rate_{ego_slot}").get("value")
-    opp_cell = _cell(f"score_{other}")
-    opponent = (
-        opp_cell.get("value")
-        if opp_cell.get("trusted") is True
-        and opp_cell.get("side") == SIDE_OPPONENT
-        else None
-    )
-    return HudScores(ego_score, ego_rate, opponent)
 
 
 def parse_int(text: str | None) -> int | None:

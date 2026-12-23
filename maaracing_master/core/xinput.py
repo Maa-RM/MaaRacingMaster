@@ -166,12 +166,3 @@ def connected_indices() -> list[int]:
         if read_state(i) is not None:
             found.append(i)
     return found
-
-
-def read_first_connected() -> PadState | None:
-    """读第一个已连接手柄的状态；无手柄返回 None。"""
-    for i in range(_MAX_SLOTS):
-        st = read_state(i)
-        if st is not None:
-            return st
-    return None

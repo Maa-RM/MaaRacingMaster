@@ -24,7 +24,6 @@ import argparse
 import ast
 import json
 from pathlib import Path
-from typing import TypeGuard
 
 REPO = Path(__file__).resolve().parent.parent
 TEST_ROOTS = (
@@ -80,11 +79,6 @@ def _pytest_call(node: ast.AST, names: tuple[str, ...]) -> ast.Call | None:
     if isinstance(holder, ast.Attribute) and holder.attr == "mark":
         return node
     return None
-
-
-def _is_skipif_decorator(node: ast.AST) -> TypeGuard[ast.Call]:
-    """既是判据也是类型窄化：命中后调用方拿到的就是 ast.Call，不必再断言。"""
-    return _pytest_call(node, ("skipif",)) is not None
 
 
 def _mark_kind(call: ast.Call) -> str:
