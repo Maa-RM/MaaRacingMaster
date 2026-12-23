@@ -21,7 +21,6 @@
 | 活动插件图 | `maaracing_master/plugins/<id>/resources/pipeline/*.json` |
 | 启动步骤自有链 | `maaracing_master/core/resources/startup/pipeline.json` + `image/` |
 | 跨模块共用链 | `maaracing_master/core/resources/pipeline/`——**当前不存在**；出现第二个真实使用者再建 |
-| 归档插件（如鉴宝）的图与策略表 | 只作史料；默认发现不扫归档区，现役装配不使用 |
 
 - **分层红线**：节点名全城唯一、无命名空间；core 真源不得占用、也不得引用
   `<module>.` 节点名（`truth.namespace_checks` 机检）。想加“跨模块共用链”先读
@@ -31,7 +30,7 @@
   只索引名为 `pipeline` 的目录或 `interface.json`。不要改成别的名字。
 
 - **policy 表不放在 pipeline 目录**：MaaFW 递归加载会把它当 pipeline 解析，导致整目录失败。
-  策略表只属于模块自有的 policy 目录（现役 infinite_drive 已有）；是否引入 policy 数据面按模块需要决定，不要照搬归档结构，也不要把 policy 放进 pipeline 目录。
+  策略表只属于模块自有的 policy 目录（现役 infinite_drive 已有）；是否引入 policy 数据面按模块需要决定，不要照搬旧插件结构，也不要把 policy 放进 pipeline 目录。
 
 ## 2. agent 编辑真源的正确姿势
 
@@ -44,7 +43,6 @@
 
    - 节点元数据一律放官方扩展位 `attach` 内、键名带 `_` 前缀（`attach:{_page,_route,_dwell,_boot,_park…}`）——
      框架保留可经 `get_node_data` 回读；**节点顶层 `_xxx` 会被框架解析器静默丢弃（5.12.3 实测），禁止再写**。
-     归档鉴宝的 policy 数据面 JSON 不受此规约束（框架不解析该文件）。
 
    - custom 识别/动作：`type:"Custom"` + `param:{custom_recognition/custom_action, *_param}`（MPE 归一化形态，协议标准）。
 
@@ -71,7 +69,7 @@
 
 - 不要直接在真源里手写非标准字段冒充 MPE 配置。
 - 不要让 MPE 用「分离导出」（会生成 `.xxx.mpe.json`，不在 pipeline 目录、不被加载）。
-- 不要在归档鉴宝的 policy 规则里重复发明 MaaFW 已有概念；新模块不要复制 policy 数据面。
+- 不要在 policy 规则里重复发明 MaaFW 已有概念；新模块不要复制 policy 数据面。
 
 ## 5. mpelb 本地服务运维要点（机器本地，重装即丢）
 
@@ -90,8 +88,7 @@
   不配则原生 OCR 不可用（前端 OCR 仍可用）。
 
 - **索引范围**：mpelb 只索引 `pipeline` 目录下的 json/jsonc，且 `config.json` 的
-  `file.exclude` 默认含 `build`/`.venv` 等但**不含** `_archive` → 需手工加入 `_archive`，
-  否则退役图会混进文件面板。索引文件数随真源变化，不在文档里记。
+  `file.exclude` 默认含 `build`/`.venv` 等。索引文件数随真源变化，不在文档里记。
 
 - **改 config.json 严禁带 UTF-8 BOM**：mpelb（Go/viper）遇 BOM 直接退出，只留一句
   `invalid character 'ï' looking for beginning of value`，端口不监听、无更多线索。

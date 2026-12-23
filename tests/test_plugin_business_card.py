@@ -32,8 +32,6 @@ def _plugin_entries() -> list[tuple[str, Path]]:
     out: list[tuple[str, Path]] = []
     for manifest in sorted(PLUGINS.glob("*/manifest.py")):
         pid = manifest.parent.name
-        if pid.startswith("_"):          # _archive 是归档区，不是插件
-            continue
         tree = ast.parse(manifest.read_text(encoding="utf-8"))
         module_class = next(
             (n.value.value for n in tree.body

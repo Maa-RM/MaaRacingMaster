@@ -10,7 +10,6 @@
 
     python tools/skip_inventory.py            # Markdown 表格（默认按文件聚合）
     python tools/skip_inventory.py --json     # 机器可读，便于比对两年后的漂移
-    python tools/skip_inventory.py --all      # 连归档区（_archive/retired）也列
 
 口径：认四种写法——`@pytest.mark.skipif(...)`、`@pytest.mark.skip(...)`、
 别名装饰器（文件内 `needs_model = pytest.mark.skipif(...)` 之后 `@needs_model`）、
@@ -170,15 +169,13 @@ def scan_file(path: Path) -> list[dict]:
     return hits
 
 
-def collect(include_archive: bool) -> list[dict]:
+def collect() -> list[dict]:
     rows: list[dict] = []
     for root in TEST_ROOTS:
         if not root.exists():
             continue
         for path in sorted(root.rglob("*.py")):
             rel = path.relative_to(REPO).as_posix()
-            if not include_archive and "_archive" in rel:
-                continue
             hits = scan_file(path)
             if hits:
                 rows.append({"file": rel, "hits": hits})
@@ -201,10 +198,9 @@ def as_table(rows: list[dict]) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="列出测试里的跳过点（静态视图）")
     ap.add_argument("--json", action="store_true", help="输出 JSON 而不是 Markdown 表")
-    ap.add_argument("--all", action="store_true", help="连归档区（_archive）也列")
     args = ap.parse_args(argv)
 
-    rows = collect(args.all)
+    rows = collect()
     if args.json:
         payload = {
             "files": len(rows),

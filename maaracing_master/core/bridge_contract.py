@@ -90,7 +90,7 @@ BRIDGES: dict[str, dict[str, Any]] = {
                         "kind": "value_map",
                         "desc": (
                             "逐模板独立阈值；现役桥只认这一个子键。"
-                            "归档鉴宝真源里的 margin / round_from_template 属退役检测器私有，"
+                            "旧检测器时代的 margin / round_from_template 属退役私有键，"
                             "写进现役节点会被 truth.py 判未知键，不要照抄"
                         ),
                         "values": {"kind": "num", "min": 0, "max": 1},

@@ -22,7 +22,7 @@ from tools import skip_inventory as inv  # noqa: E402
 
 
 def _rows():
-    return inv.collect(include_archive=False)
+    return inv.collect()
 
 
 def test_inventory_scans_current_suite():

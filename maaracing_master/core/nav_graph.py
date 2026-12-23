@@ -30,11 +30,11 @@
     检测侧（`DetectionPlan`）绝不并入共用锚点：运行时阶段检测只扫 policy.json
     装配的模块自有锚点集，共用图节点不进每帧检测环——共用锚点无 `order`（默认
     `stage_priority=1000`），一旦并入会在局内帧抢先短路、破坏逐帧等价回归。
-    图节点经 MaaFW Resource 原生执行；数据面由各插件在 Python 侧自行装载（归档鉴宝仍用
-    其插件内 `core/v4_source.load_nav_source`）。校验走 `tools/pipeline/truth.py`。
+    图节点经 MaaFW Resource 原生执行；数据面由各插件在 Python 侧自行装载。
+    校验走 `tools/pipeline/truth.py`。
 
 本文件提供 MAA Pipeline 执行通路（`Resource.post_pipeline` + 自定义识别/动作桥）
-与 `NavGraph` 跳转图宿主；v4 常驻图宿主已随鉴宝插件下沉到归档区。
+与 `NavGraph` 跳转图宿主；v4 常驻图宿主已随鉴宝插件退役删除（历史见 git）。
 新模块接入导航请走上面的 v4 真源，不要再另建一套手写入口链。
 
 资源一律留在程序目录内（便携包解压在哪资源就在哪），不往 C 盘复制。

@@ -14,7 +14,6 @@ runs/
 tools/*.pt
 
 # 标注工作区与训练索引（本机数据，不进发布包；打包侧另有 robocopy 排除）
-/maaracing_master/plugins/_archive/speedrush/data/
 /maaracing_master/plugins/infinite_drive/data/
 
 # 日志
@@ -23,7 +22,7 @@ logs/
 debug.txt
 /debug/
 
-# 运行时数据（鉴宝结构化落盘数据库 data/treasure/treasure.db）
+# 运行时数据
 /data/
 
 # IDE 交换文件（IDE 目录本身由上面「本机面」白名单覆盖）
@@ -41,7 +40,6 @@ debug.txt
 /.*
 !/.gitattributes
 !/.gitignore
-!/.ignore
 !/.zcodeignore
 !/.github/
 # .vscode 只放行团队共用的 settings.json（解释器/诊断口径），其余本机文件仍忽略
@@ -54,8 +52,7 @@ debug.txt
 AGENTS.local.md
 # 隐私扫描本地词表（check_repo_hygiene R7 的补充正则；只留本机，不上云）
 tools/repo_privacy_terms.local.txt
-# 嵌套的本机状态目录（上面白名单只锚顶层，插件与子系统里落盘的按需显式列出；
-# .mimosa 账本会落在 apps/* 与 _archive 插件目录，现已存在五处）
+# 嵌套的本机状态目录（上面白名单只锚顶层，插件与子系统里落盘的按需显式列出）
 .mimosa/
 
 # AI 生成的 plan 文档（过程产物，不入库）
@@ -127,11 +124,3 @@ tools/experiments/**/*_out/
 # 工具源码真源仍随目录入库，清理走回收站）
 tools/experiments/**/bin/
 tools/experiments/**/obj/
-
-# 随插件归档的实验目录（plugins/_archive/<插件>/experiments/）沿用实验区同款忽略口径
-maaracing_master/plugins/_archive/*/experiments/**/weights/
-maaracing_master/plugins/_archive/*/experiments/**/upstream/
-maaracing_master/plugins/_archive/*/experiments/**/teachers/
-maaracing_master/plugins/_archive/*/experiments/**/*_out/
-maaracing_master/plugins/_archive/*/experiments/**/bin/
-maaracing_master/plugins/_archive/*/experiments/**/obj/

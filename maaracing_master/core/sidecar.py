@@ -449,8 +449,8 @@ def _parse_module_config_slots(mc: object) -> dict[str, dict]:
     """把 profile 的 module_config 段解析成「模块 id → 配置 dict」的多槽形态。
 
     兼容两种格式，判别依据是段内是否存在**字符串值**的 ``module_id`` 键：
-      - 新：``{"treasure": {"max_daily_loops": 50}, "speedrush": {...}}``
-      - 旧（单槽 flat）：``{"module_id": "treasure", "max_daily_loops": 50}``
+      - 新：``{"module_a": {"max_daily_loops": 50}, "module_b": {...}}``
+      - 旧（单槽 flat）：``{"module_id": "module_a", "max_daily_loops": 50}``
 
     无法归槽的内容（类型不符、键不是字符串）一律丢弃：多槽下"猜一个模块替它收下"
     会把 A 模块的字段名塞进 B 模块的槽，不收比收错好。
@@ -1616,8 +1616,8 @@ class SidecarService:
                 if start_from is not None and start_from not in stages:
                     return (False, None, f"断点 {start_from} 不属于模块 {module_id} 的阶段")
                 module_cls = MODULE_REGISTRY[module_id]
-                # 启动约束按**本次配置**求值：模块可因模式不同放宽。比如 speedrush 的演示录制
-                # 模式不操纵车辆（不创建虚拟设备），而维护者正要用物理手柄驾驶——不能要求
+                # 启动约束按**本次配置**求值：模块可因模式不同放宽。比如某模式的演示录制
+                # 不操纵车辆（不创建虚拟设备），而维护者正要用物理手柄驾驶——不能要求
                 # 他断开手柄。
                 if module_cls.requires_exclusive_gamepad(cfg) and has_physical_controller():
                     return (False, None, f"{module_id}: 请断开所有物理手柄后再运行")

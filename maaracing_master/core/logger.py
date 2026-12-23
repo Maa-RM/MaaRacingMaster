@@ -5,7 +5,7 @@
 
 磁盘写入默认关闭（GUI 内存缓冲不受影响）；由设置页「日志记录」开关或
 sidecar 启动时的 profile 回读启用。每次开启新建一个**会话目录**
-`user_data_dir()/logs/<YYYYMMDD_HHMMSS>/`，日志与伴随产物（鉴宝决策流水
+`user_data_dir()/logs/<YYYYMMDD_HHMMSS>/`，日志与伴随产物（模块决策流水
 `trace.jsonl`，与本开关共用）同放其中，取证时整个目录打包即可；开发版与
 发行版位置一致（%APPDATA%/MaaRacingMaster/logs）。
 
@@ -209,7 +209,7 @@ class Logger:
     def session_dir(self) -> Path | None:
         """当前写盘会话目录（logs/<ts>/）；未启用写盘时为 None。
 
-        伴随产物（如鉴宝决策流水 trace.jsonl）与日志共用同一个开关、同放这个目录：
+        伴随产物（如模块决策流水 trace.jsonl）与日志共用同一个开关、同放这个目录：
         取到 None 即表示本次不落盘。
         """
         return self._session_dir

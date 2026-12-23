@@ -649,12 +649,9 @@ foreach ($rel in @(
         Copy-Item $src $dest -Recurse -Force
     } else { $errors.Add('missing source path: ' + $rel) }
 }
-# 归档区（maaracing_master/plugins/_archive/）整体不进发布包：归档模块已退役，
-# 目录位置即判据，不参与下方按 VALID_UNTIL 的剔除判定（那套只覆盖 plugins/ 顶层现役插件）。
-# 下方 §3.5 末尾有反向守卫：stage 里若出现该目录即报错，防静默带出。
 # 插件内工具与内部知识文档同样不分发；用户安装说明、许可和运行资源继续随插件复制。
 $researchDepth = Join-Path $RepoRoot 'maaracing_master\plugins\infinite_drive\resources\models\depth'
-robocopy (Join-Path $RepoRoot 'maaracing_master') (Join-Path $StageRoot 'maaracing_master') /E /XD __pycache__ _archive .mimosa data tools tests $researchDepth /XJ /NFL /NDL /NJH /NJS /NP | Out-Null
+robocopy (Join-Path $RepoRoot 'maaracing_master') (Join-Path $StageRoot 'maaracing_master') /E /XD __pycache__ .mimosa data tools tests $researchDepth /XJ /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { $errors.Add('robocopy source package failed') }
 Get-ChildItem (Join-Path $StageRoot 'maaracing_master') -Recurse -File |
     Where-Object { $_.Name -in @('CODE_WIKI.md', 'RULES.md') } |
@@ -753,10 +750,6 @@ foreach ($k in $keptDirs) {
 }
 if ($keptDirs.Count -eq 0) {
     $errors.Add('SHIP-EXCLUSION-FAIL: 全部活动模块均被剔除，拒绝发出空壳包')
-}
-# 归档区守卫：robocopy 的 /XD _archive 一旦失效（改名、路径变化），退役代码会静默进包
-if (Test-Path (Join-Path $StageRoot 'maaracing_master\plugins\_archive')) {
-    $errors.Add('SHIP-ARCHIVE-FAIL: 归档区 plugins\_archive 出现在 stage，拒绝发布')
 }
 # 标注数据守卫：infinite_drive 的 data/（标注图 + 训练索引）是本机数据，robocopy 的 /XD data
 # 一旦失效会把几百 MB 图片带进发布包——stage 里出现即报错。
