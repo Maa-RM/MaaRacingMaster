@@ -1,7 +1,7 @@
 {
-  "tag": "v0.34.0",
-  "version": "0.34.0",
-  "published_at": "2026-12-15",
+  "tag": "v0.34.1-dev.1",
+  "version": "0.34.1-dev.1",
+  "published_at": "2026-12-24",
   "download_url": "https://cnb.cool/MaaRacingMaster/MAIN/-/releases",
   "channels": {
     "stable": {
@@ -9,8 +9,8 @@
       "version": "0.34.0"
     },
     "preview": {
-      "tag": "v0.34.0-dev.2",
-      "version": "0.34.0-dev.2"
+      "tag": "v0.34.1-dev.1",
+      "version": "0.34.1-dev.1"
     }
   }
 }
