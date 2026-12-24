@@ -232,16 +232,20 @@ Chromium 不提供待编译清单，漏登记只影响该弹窗首次打开的�
 
 ## 底栏状态行与 PEEP 标题栏（`js/status-label.js`）
 
-两个窗口显示同一句话（`运行中 · 当前: X`），取词规则只此一份：`activeLabel(d)` 吃 `get_status`
-载荷，返回模块自报的阶段名；没有阶段就返回运行项名（模块或内置步骤的 `NAME`，由
-`queue_run.current_name` 下发）。返回空串才落到「停止中...」——那是「有活干却取不到标签」的分支。
+两个窗口的运行阶段统一由 `runPhase(d, localStopping)` 判定（`stopping` / `running` / `idle`）：
+执行体或 worker 仍在跑、且后端 `get_status.stopping`（停止请求已置位、尚未收尾完）或本地点击
+停止的乐观标记 `localStopping` 为真时先落 `stopping`，界面显示「停止中...」与状态球 `stopping`；
+否则有运行态落 `running`。运行中文案取词由 `activeLabel(d)` 负责：先取模块自报阶段名，没有阶段
+就取运行项名（`queue_run.current_name`）；仍取不到则主底栏回落「运行中...」。主底栏「停止」按钮
+点击瞬间本地切「正在停止」并置灰（`.is-stopping` 保持警示色），发送失败清乐观标记并还原到最近一次
+状态快照；轮次退出（`idle`）后清乐观标记并回落「停止」禁用态。
 
 - **不显示调试流归属**：`debug_stage` 是导航图此刻在试的节点名（如
   `startup.popup.close_x`），读作「在匹配哪个控件」，界面上没有含义；它仍在 PEEP
   画面底带与调试索引 `index.jsonl` 里。
 - 没有细分阶段的运行项（内置步骤，以及 `STAGE_ORDER` 留空的模块）由卡片自己写明不分阶段，
   状态行给运行项名即可。
-- 回归锁：`tests/js/status_label.test.mjs`（node --test）。
+- 回归锁：`tests/js/status_label.test.mjs`（纯逻辑）与 `tests/js/run_stop_feedback.test.mjs`（驱动正式 `run.js` 的点击与轮询时序），由 `tests/test_frontend_js_logic.py` 统一经 node --test 运行。
 
 ## 文字扫描光效（`.maarm-text-scan`）
 

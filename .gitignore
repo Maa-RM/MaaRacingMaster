@@ -13,8 +13,8 @@ venv/
 runs/
 tools/*.pt
 
-# 标注工作区与训练索引（本机数据，不进发布包；打包侧另有 robocopy 排除）
-/maaracing_master/plugins/infinite_drive/data/
+# 标注工作区与训练索引（点前缀本机目录，不入库也不进发布包）
+/maaracing_master/plugins/infinite_drive/.data/
 
 # 日志
 logs/

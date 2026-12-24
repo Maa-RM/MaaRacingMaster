@@ -179,8 +179,8 @@ def test_round_events_carry_run_identity_and_clocks():
 def test_queue_run_carries_run_item_name():
     """运行实况带运行项显示名：状态行在「没有阶段」时显示它（内置步骤没有阶段）。
 
-    名字取注册表里的 NAME，查不到回落 id——不能是空串，否则界面会掉进
-    「停止中...」，那正是「有活干却取不到标签」的误导分支。
+    名字取注册表里的 NAME，查不到回落 id——不能是空串，否则运行中界面只能落
+    回落文案「运行中...」，看不出当前在跑哪一项。
     """
     controller = _FakeController({})
     svc, sent = _svc(controller)

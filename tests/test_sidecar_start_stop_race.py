@@ -113,3 +113,46 @@ def test_stop_between_acceptance_and_worker_start_survives(monkeypatch):
     svc._worker.run_target()
     assert svc._round_result == {"a": "stopped"}
     assert c.active_module is None
+
+
+def test_get_status_reports_stopping_during_cleanup_not_running(monkeypatch):
+    """get_status.stopping：停止请求置位后、执行体/worker 收尾完之前必须为 True，
+    即便此时 is_running 与 queue_run.current_name 仍非空（前端据此切「停止中...」）；
+    收尾完成后落回 False。"""
+    c = _ctl()
+    c.debug = types.SimpleNamespace(status=lambda: {})
+    c._running = True  # 模拟模块/执行体仍在运行（收尾前 execution_active=True）
+    svc, _ = _svc(c)
+    svc._queue_run = {"index": 0, "total": 1, "current_module": "a", "current_name": "模块A"}
+
+    class _Worker:
+        alive = True
+        def is_alive(self):
+            return self.alive
+
+    w = _Worker()
+    svc._worker = w
+    svc._module_assets_map = lambda: {}
+    svc._enabled_assets_ok = lambda: True
+    svc._check_sampler_stall = lambda snap: None
+    monkeypatch.setattr(sc, "perf_sampler", types.SimpleNamespace(snapshot=lambda: {}))
+    monkeypatch.setattr(sc, "build_perf_payload", lambda domain, snap: {})
+
+    ok, d0, err = svc.get_status({})
+    assert ok, err
+    assert d0["stopping"] is False and d0["is_running"] is True
+
+    svc.stop({})  # 手动停止请求已受理，但模块还在跑收尾
+    ok, d1, err = svc.get_status({})
+    assert ok, err
+    assert d1["stopping"] is True
+    assert d1["is_running"] is True and d1["worker_active"] is True, (
+        "测试前提：收尾期间执行活跃与 worker 仍活跃，stopping 必须独立于它们报出"
+    )
+
+    # 收尾完成：执行体退出 + worker 线程结束 → 不再报停止中
+    c._running = False
+    w.alive = False
+    ok, d2, err = svc.get_status({})
+    assert ok, err
+    assert d2["stopping"] is False and d2["is_running"] is False

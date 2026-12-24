@@ -1351,13 +1351,20 @@ class SidecarService:
         self._check_sampler_stall(snap)
         perf = build_perf_payload(snap.get("domain"), snap)
         dbg = self._controller.debug.status()
+        worker_active = worker is not None and worker.is_alive()
+        execution_active = self._controller.execution_active
+        # 停止请求已置位、且执行体或 worker 线程仍在收尾：供界面在收尾期间明确显示「停止中」，
+        # 不必再从「运行项名还在不在」反推（运行项名要到最后才清，反推会让停止中分支永远走不到）。
+        stopping = bool(self._controller.manual_stop_requested
+                        and (worker_active or execution_active))
         return (True, {
             # 执行活跃：模块与内置步骤共用同一把“运行中”判据（前后端锁定/高亮同源）
-            "is_running": self._controller.execution_active,
+            "is_running": execution_active,
             "module_active": self._controller.module_active,
             "current_stage": self._controller.current_stage,
             "current_module": self._controller.current_module_id,
-            "worker_active": worker is not None and worker.is_alive(),
+            "worker_active": worker_active,
+            "stopping": stopping,
             # 运行实况：第几个/共几个、正在跑哪个模块（前端据此点亮对应任务卡）
             "queue_run": queue_run,
             # 运行身份：日志/调试/流水/性能共用（空闲时为 None）
