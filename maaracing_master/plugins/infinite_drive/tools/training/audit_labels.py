@@ -188,7 +188,7 @@ def main() -> int:
     parser.add_argument("--model", default=str(DEFAULT_MODEL))
     parser.add_argument("--manifest",
                         default=str(REPO / "maaracing_master" / "plugins" / "infinite_drive"
-                                     / "data" / "index" / "dataset_index.json"))
+                                     / ".data" / "index" / "dataset_index.json"))
     parser.add_argument("--split", default=None, help="只看某个集合（train/val/test）")
     parser.add_argument("--source", default=None,
                         help="只看某个来源（如 1108）：第三人称旧帧含未标注自车，会污染漏标统计")

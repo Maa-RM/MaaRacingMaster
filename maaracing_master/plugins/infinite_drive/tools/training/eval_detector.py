@@ -239,7 +239,7 @@ def main() -> int:
     parser.add_argument("--labels", default=None)
     parser.add_argument("--manifest",
                         default=str(REPO / "maaracing_master" / "plugins" / "infinite_drive"
-                                     / "data" / "index" / "dataset_index.json"),
+                                     / ".data" / "index" / "dataset_index.json"),
                         help="数据集索引 JSON（优先于 --images/--labels）")
     parser.add_argument("--split", default=None, help="配合 --manifest：train/val/test")
     parser.add_argument("--conf", type=float, default=0.35, help="生产置信度阈值")
@@ -255,7 +255,7 @@ def main() -> int:
     if not model.is_file():
         print(f"模型不存在: {model}", file=sys.stderr)
         return 2
-    # 显式给 --images 时优先用目录；否则用索引（缺省指向插件 data/index）
+    # 显式给 --images 时优先用目录；否则用索引（缺省指向插件 .data/index）
     manifest = Path(args.manifest) if args.manifest and args.images is None else None
     if args.images is None and (manifest is None or not manifest.is_file()):
         print(f"索引不存在且未给 --images: {args.manifest}", file=sys.stderr)
