@@ -208,6 +208,7 @@ powershell -File scripts\release\assemble.ps1 -Version <版本号> -RepoRoot <�
 - 自检：embedded Python import `maa/onnxruntime/cv2/numpy/rapidocr/windows_capture` + `maaracing_master` 打印 `__version__`
 - 注意 `-HostPython` 必须为 3.11（cp311）以匹配 embedded runtime；`-SkipPublish` 仅当 GUI 源指纹一致时复用缓存
 - 默认包不含深度/线观测权重，由可选模型包分发；要出离线全量包加 `-WithModels`
+- **源码进包命名约定**：插件不入包的本机数据与临时产物目录统一用**点前缀**命名（如插件根 `.data/`），打包复制源码时所有点目录、`__pycache__`、`tools`、`tests` 与研究深度模型目录不进包；业务运行资源放在 `resources/data/` 等普通目录随包分发。无限驾驶本地训练数据目录为插件根 `.data/`；插件根残留非点前缀的 `data/` 目录时，打包守卫报错并提示迁移到 `.data/`
 - **模块资产落点与版本绑定边界**：整目录替换式升级会整体替换程序内容目录，因此模块发起的下载资产（如模型权重）**严禁下进程序内容根**，一律落在用户数据根 `data/<manifest.ID>/`（经 `core/paths.py` 的 `module_data_dir()` 校验，禁止越界），已安装资产按内容摘要分目录跨程序版本复用。**禁止设置全局 `latest` 指针**（多版本程序共用用户目录会导致资产与程序版本不匹配）；文件清单、尺寸与 SHA256 归插件代码，发布 tag、资产文件名、包哈希与展开尺寸由构建生成的下载描述随主包分发（同 tag 资产不可变检查见 `.github/workflows/release.yml` 与 `tests/test_model_download_descriptor.py`）。
 - 本步需要 MSVC（编译 native Launcher）。没有本机 MSVC 时改用云端 `package-test.yml` 验证同一脚本（Windows runner + `mlocati/setup-msvc`），产物只上 artifact、不发布
 

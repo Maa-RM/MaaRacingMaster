@@ -5,7 +5,7 @@
 **数据布局**（都在插件内、不入库、不进发布包，见 `.gitignore` 与
 `scripts/release/assemble.ps1`）::
 
-    plugins/infinite_drive/data/
+    plugins/infinite_drive/.data/
       annotations/   <主干>.jpg + <主干>.txt 平铺（标注工具工作区，唯一图片真源）
       index/         dataset_index.json / exclude.txt / 划分统计（本脚本产物，不复制图片）
 
@@ -37,9 +37,9 @@ sys.path.insert(0, str(REPO))
 import cv2  # noqa: E402
 
 PLUGIN_DIR = REPO / "maaracing_master" / "plugins" / "infinite_drive"
-DEFAULT_ANNOTATIONS = PLUGIN_DIR / "data" / "annotations"
-DEFAULT_EXCLUDE = PLUGIN_DIR / "data" / "index" / "exclude.txt"
-DEFAULT_OUT = PLUGIN_DIR / "data" / "index" / "dataset_index.json"
+DEFAULT_ANNOTATIONS = PLUGIN_DIR / ".data" / "annotations"
+DEFAULT_EXCLUDE = PLUGIN_DIR / ".data" / "index" / "exclude.txt"
+DEFAULT_OUT = PLUGIN_DIR / ".data" / "index" / "dataset_index.json"
 
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png")
 
