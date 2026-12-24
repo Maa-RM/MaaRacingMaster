@@ -14,7 +14,7 @@
 偏保守的增强（关闭水平翻转——本玩法画面有固定车道语义）。
 
 用法：
-    python .../train.py --name mixed640_v1（缺省读插件 data/index/dataset_index.json）
+    python .../train.py --name mixed640_v1（缺省读插件 .data/index/dataset_index.json）
     python .../train.py --weights build/old/best.pt --name finetune_v2 --epochs 60
     python .../train.py --export-only --weights build/train_output/mixed640_v1/weights/best.pt
     python .../train.py --promote --weights .../best.pt
@@ -66,7 +66,7 @@ def main() -> int:
                         help="初始权重：官方 yolo11n.pt 或旧 best.pt")
     parser.add_argument("--manifest",
                         default=str(REPO / "maaracing_master" / "plugins" / "infinite_drive"
-                                     / "data" / "index" / "dataset_index.json"),
+                                     / ".data" / "index" / "dataset_index.json"),
                         help="数据集索引；与 --data 二选一")
     parser.add_argument("--data", default=None, help="直接给 Ultralytics data.yaml")
     parser.add_argument("--name", default="run", help="实验名（输出目录后缀）")
