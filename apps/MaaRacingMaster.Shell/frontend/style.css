@@ -2061,6 +2061,12 @@ footer .spacer { flex: 1; }
   color: var(--maarm-foreground-secondary);
 }
 #btn-stop:disabled { opacity: 0.5; cursor: not-allowed; }
+/* 正在停止收尾：保持可读不淡出成普通灰钮，警示色提示仍在收尾中 */
+#btn-stop.is-stopping:disabled {
+  opacity: 1;
+  color: var(--maarm-warning);
+  border-color: color-mix(in srgb, var(--maarm-warning) 45%, var(--maarm-border));
+}
 #btn-start {
   width: 120px; padding: 0; display: inline-grid;
   /* 双层滚动必须裁在按钮圆角内：出层上移 18px + 弹簧曲线回弹会过冲，不裁则文字越界浮到按钮外 */

@@ -9,8 +9,10 @@ namespace MaaRacingMaster.Shell;
 /// </summary>
 internal sealed class TaskbarProgress : IDisposable
 {
-    private const int TBPF_NOPROGRESS = 0x0;
-    private const int TBPF_INDETERMINATE = 0x2;
+    // Windows TBPFLAG：TBPF_NOPROGRESS=0、TBPF_INDETERMINATE=1、TBPF_NORMAL=2。
+    // 0x2 是按百分比的正常进度（未调 SetProgressValue 时按 0% 画，任务栏上看不见），不是流动进度。
+    internal const int TBPF_NOPROGRESS = 0x0;
+    internal const int TBPF_INDETERMINATE = 0x1;
 
     private readonly IntPtr _hwnd;
     private ITaskbarList3? _taskbar;
@@ -30,7 +32,7 @@ internal sealed class TaskbarProgress : IDisposable
                 try { Marshal.ReleaseComObject(_taskbar); } catch { }
                 _taskbar = null;
             }
-            Console.Error.WriteLine($"[shell] 任务栏进度初始化失败，本能力降级: {ex.Message}");
+            ShellLog.Append($"[shell] 任务栏进度初始化失败，本能力降级: {ex.Message}");
         }
     }
 
@@ -49,8 +51,9 @@ internal sealed class TaskbarProgress : IDisposable
         }
         catch (Exception ex)
         {
-            // 运行中单次失败只记诊断：状态迁移只以事件为准，不以接口调用结果为准
-            Console.Error.WriteLine($"[shell] 任务栏进度设置失败: {ex.Message}");
+            // 运行中单次失败只记诊断：状态迁移只以事件为准，不以接口调用结果为准。
+            // GUI 无控制台，走 ShellLog 落 logs/shell.log，不写不可见的控制台输出。
+            ShellLog.Append($"[shell] 任务栏进度设置失败: {ex.Message}");
         }
     }
 

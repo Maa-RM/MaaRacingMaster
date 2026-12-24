@@ -73,13 +73,14 @@
     const dot = $('peep-status-dot');
     const txt = $('peep-status-text');
     if (!dot || !txt) return;
+    const phase = MaaRMStatusLabel.runPhase(d, false);
     const label = MaaRMStatusLabel.activeLabel(d);
-    if (label) {
-      txt.textContent = '运行中 · 当前: ' + label;
-      dot.className = 'maarm-status-dot maarm-status-dot--running maarm-status-dot--pulse';
-    } else if (d.queue_run || d.is_running || d.worker_active) {
+    if (phase === 'stopping') {
       txt.textContent = '停止中...';
       dot.className = 'maarm-status-dot maarm-status-dot--stopping';
+    } else if (phase === 'running' || d.queue_run || d.is_running || d.worker_active) {
+      txt.textContent = label ? '运行中 · 当前: ' + label : '运行中...';
+      dot.className = 'maarm-status-dot maarm-status-dot--running maarm-status-dot--pulse';
     } else {
       txt.textContent = '系统就绪';
       dot.className = 'maarm-status-dot maarm-status-dot--ready';

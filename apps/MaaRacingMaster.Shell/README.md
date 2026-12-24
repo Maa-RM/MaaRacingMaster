@@ -126,7 +126,7 @@ PEEP 帧消费有两个展示位：数据页预览卡与独立悬浮窗，共用
 
 | 能力 | 实现 |
 |---|---|
-| 任务栏进度 | `ITaskbarList3`：轮次开始置不确定进度，轮次结束/后端退出/进入关窗即熄灭；不设百分比。初始化失败整体降级；运行中单次设置失败只记诊断，不改变轮次状态 |
+| 任务栏进度 | `ITaskbarList3`：轮次开始置不确定进度（`TBPF_INDETERMINATE`），轮次结束/后端退出/进入关窗即熄灭；不设百分比。初始化失败整体降级；运行中单次设置失败只记诊断（写 `logs/shell.log`，GUI 无控制台），不改变轮次状态。验证入口：`dotnet run --project apps/MaaRacingMaster.Shell/tools/ShellContractProbe -c Debug -- taskbar` |
 | 系统通知 | Windows 老版 Toast 通道（两行文本，首行加粗）。应用身份由 `HKCU\Software\Classes\AppUserModelId\MaaRacingMaster.Shell`（显示名/图标）+ 进程级 AUMID 承载；不建开始菜单快捷方式 |
 | 通知口径 | 正常完成、运行失败、需要更新（非用户点击的收停）、后端进程异常退出提示；用户主动停止、主动关窗不提示；启动前校验失败不提示（工作线程未启动，没有轮次事件） |
 | 点击通知 | 不唤起主窗口：通知标为 `background` 激活、不写 `launch`、不注册后台任务/激活器；身份注册不产生可启动目标 |

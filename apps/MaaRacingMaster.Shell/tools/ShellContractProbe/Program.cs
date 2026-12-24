@@ -36,6 +36,7 @@ internal static class Program
         {
             case "approot": CheckAppRoot(); break;
             case "sizing": CheckSizing(); break;
+            case "taskbar": CheckTaskbar(); break;
             case "sidecar": CheckSidecarAsync(args).GetAwaiter().GetResult(); break;
             case "cleanup": CheckCleanup(args); break;
             case "settings": CheckUpdateSettingsAsync().GetAwaiter().GetResult(); break;
@@ -44,7 +45,7 @@ internal static class Program
             case "stage": PortableUpdateProbe.StageRealPackage(args); break;
             default:
                 Console.Error.WriteLine(
-                    "用法: ShellContractProbe approot|sizing|sidecar|cleanup|settings|auto|portable|stage");
+                    "用法: ShellContractProbe approot|sizing|taskbar|sidecar|cleanup|settings|auto|portable|stage");
                 return 2;
         }
         Console.WriteLine(s_failures == 0 ? "ALL PASS" : $"FAILURES: {s_failures}");
@@ -982,6 +983,35 @@ internal static class Program
         Check("用户数据根:无 APPDATA 回退应用根旁 data",
               UserDataRoot.Resolve(@"AppRoot", "") == @"AppRoot\data",
               UserDataRoot.Resolve(@"AppRoot", "") ?? "<空>");
+    }
+
+    // ---------- 任务栏进度合同 ----------
+
+    /// <summary>任务栏进度（TaskbarProgress）合同：锁死 Windows TBPFLAG 常量值
+    /// （INDETERMINATE=0x1，0x2 是无数值的正常进度，画出来是 0% 宽不可见），
+    /// 并实际走通 SetRunning / Clear / Dispose 调用链。</summary>
+    private static void CheckTaskbar()
+    {
+        Check("TBPF_INDETERMINATE 常量值符合 Windows TBPFLAG（0x1，非 TBPF_NORMAL 的 0x2）",
+              TaskbarProgress.TBPF_INDETERMINATE == 0x1,
+              $"实际 0x{TaskbarProgress.TBPF_INDETERMINATE:X}");
+        Check("TBPF_NOPROGRESS 常量值为 0x0（熄灭进度）",
+              TaskbarProgress.TBPF_NOPROGRESS == 0x0,
+              $"实际 0x{TaskbarProgress.TBPF_NOPROGRESS:X}");
+
+        // 传空 HWND：Explorer 对无对应按钮的句柄直接返回 S_OK，不污染任何真实任务栏图标；
+        // 若接口抛异常（如 COM 初始化或 vtable 错位），异常会直接冒出让探针失败。
+        try
+        {
+            using var progress = new TaskbarProgress(IntPtr.Zero);
+            progress.SetRunning();
+            progress.Clear();
+            Check("TaskbarProgress SetRunning / Clear / Dispose 调用链正常执行", true, "");
+        }
+        catch (Exception ex)
+        {
+            Check("TaskbarProgress SetRunning / Clear / Dispose 调用链正常执行", false, ex.ToString());
+        }
     }
 
     // ---------- 窗口尺寸合同 ----------
