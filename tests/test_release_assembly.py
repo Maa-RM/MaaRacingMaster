@@ -79,6 +79,7 @@ def test_source_copy_excludes_development_material_and_keeps_runtime(tmp_path, w
         "maaracing_master/plugins/alpha/resources/models/README.md",
         "maaracing_master/plugins/alpha/resources/models/LICENSE.txt",
         "maaracing_master/plugins/alpha/resources/pipeline/main.json",
+        "maaracing_master/plugins/alpha/resources/data/tasks.json",
     ]
     exclude = [
         "apps/MaaRacingMaster.Shell/frontend/README.md",
@@ -87,7 +88,8 @@ def test_source_copy_excludes_development_material_and_keeps_runtime(tmp_path, w
         "maaracing_master/plugins/alpha/RULES.md",
         "maaracing_master/plugins/alpha/tools/training/train.py",
         "maaracing_master/plugins/alpha/tests/test_strategy.py",
-        "maaracing_master/plugins/alpha/data/labels.json",
+        "maaracing_master/plugins/alpha/.data/labels.json",
+        "maaracing_master/plugins/alpha/resources/.cache/tmp.json",
         "maaracing_master/plugins/infinite_drive/resources/models/depth/research.onnx",
     ]
     lane_model = "maaracing_master/plugins/infinite_drive/resources/models/lane/model.onnx"
@@ -103,6 +105,24 @@ def test_source_copy_excludes_development_material_and_keeps_runtime(tmp_path, w
     assert not [rel for rel in exclude if (stage / rel).exists()]
     assert all((stage / rel).is_file() for rel in keep)
     assert all((source / rel).is_file() for rel in exclude), "不能修改源码树"
+
+
+@pytest.mark.parametrize("data_rel,expect_fail", [
+    ("maaracing_master/plugins/infinite_drive/data/annotations/1.jpg", True),
+    ("maaracing_master/plugins/infinite_drive/.data/annotations/1.jpg", False),
+    ("maaracing_master/plugins/manager_daily/resources/data/manager_daily_tasks.json", False),
+])
+def test_training_dataset_path_guard(tmp_path, data_rel, expect_fail):
+    """旧路径本机训练数据宁可报错也不入包；点前缀 .data 与业务 resources/data 不受影响。"""
+    stage = tmp_path / "stage"
+    _put(stage, data_rel, "x")
+    result = _run(
+        f"$StageRoot={_ps(stage)}",
+        _section("# 标注数据迁移守卫", "# ---------- 4. _version.py")
+        + "\nWrite-Host ('ERRCOUNT=' + $errors.Count)\n$errors | ForEach-Object { Write-Host $_ }",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"ERRCOUNT={1 if expect_fail else 0}" in result.stdout, result.stdout
 
 
 def test_dependency_pruning_keeps_runtime_bindings_and_models(tmp_path):

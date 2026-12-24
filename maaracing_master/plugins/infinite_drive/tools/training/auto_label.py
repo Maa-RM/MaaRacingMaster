@@ -26,7 +26,7 @@ from maaracing_master.core.yolo_detector import YOLODetector  # noqa: E402
 
 def main():
     # ── 配置 ──
-    img_dir = repo_root / "maaracing_master" / "plugins" / "infinite_drive" / "data" / "annotations"
+    img_dir = repo_root / "maaracing_master" / "plugins" / "infinite_drive" / ".data" / "annotations"
     model_path = (repo_root / "maaracing_master" / "plugins" / "infinite_drive"
                   / "resources" / "models" / "perception" / "model.onnx")
 

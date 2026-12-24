@@ -650,8 +650,10 @@ foreach ($rel in @(
     } else { $errors.Add('missing source path: ' + $rel) }
 }
 # 插件内工具与内部知识文档同样不分发；用户安装说明、许可和运行资源继续随插件复制。
+# 本机不入包目录统一用点前缀命名（/.* 全层级排除）；__pycache__/tools/tests 为固定开发目录名。
+# 不按 data 等通用名排除：插件 resources/data/ 是合法运行资源，必须随包分发。
 $researchDepth = Join-Path $RepoRoot 'maaracing_master\plugins\infinite_drive\resources\models\depth'
-robocopy (Join-Path $RepoRoot 'maaracing_master') (Join-Path $StageRoot 'maaracing_master') /E /XD __pycache__ .mimosa data tools tests $researchDepth /XJ /NFL /NDL /NJH /NJS /NP | Out-Null
+robocopy (Join-Path $RepoRoot 'maaracing_master') (Join-Path $StageRoot 'maaracing_master') /E /XD .* __pycache__ tools tests $researchDepth /XJ /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { $errors.Add('robocopy source package failed') }
 Get-ChildItem (Join-Path $StageRoot 'maaracing_master') -Recurse -File |
     Where-Object { $_.Name -in @('CODE_WIKI.md', 'RULES.md') } |
@@ -751,10 +753,10 @@ foreach ($k in $keptDirs) {
 if ($keptDirs.Count -eq 0) {
     $errors.Add('SHIP-EXCLUSION-FAIL: 全部活动模块均被剔除，拒绝发出空壳包')
 }
-# 标注数据守卫：infinite_drive 的 data/（标注图 + 训练索引）是本机数据，robocopy 的 /XD data
-# 一旦失效会把几百 MB 图片带进发布包——stage 里出现即报错。
+# 标注数据迁移守卫：训练数据已改用点前缀目录 .data/（robocopy 按 .* 排除）。若源码树仍残留
+# 旧路径 data/（未被排除），宁可报错要求迁移，也不把几百 MB 本机图片静默打进包。
 if (Test-Path (Join-Path $StageRoot 'maaracing_master\plugins\infinite_drive\data')) {
-    $errors.Add('SHIP-DATA-FAIL: 标注数据 plugins\infinite_drive\data 出现在 stage，拒绝发布')
+    $errors.Add('SHIP-DATA-FAIL: 本机训练数据仍在旧路径 plugins\infinite_drive\data，请迁移到 .data 后重打包')
 }
 
 # ---------- 4. _version.py ----------
@@ -894,10 +896,10 @@ if ($Configuration -eq 'Release' -and -not $DisableReleaseOptimizations) {
                 ForEach-Object { $errors.Add('DEV-TREE-LEAK: ' + $_.FullName) }
         }
     }
-    # 本机 harness 状态目录（.mimosa/）只存在于开发工作树，不得随包发出
-    Get-ChildItem $StageRoot -Recurse -Directory -Filter '.mimosa' -EA SilentlyContinue |
+    # 点前缀本机目录（.mimosa/、.data/ 等）不得随源码包发出
+    Get-ChildItem (Join-Path $StageRoot 'maaracing_master') -Recurse -Directory -Force -Filter '.*' -EA SilentlyContinue |
         ForEach-Object {
-            $errors.Add('DEV-TREE-LEAK: harness 状态目录入包 -> ' +
+            $errors.Add('DEV-TREE-LEAK: 点前缀本机目录入包 -> ' +
                 $_.FullName.Substring($StageRoot.Length).TrimStart('\'))
         }
     # 默认包不得含可选权重；排除逻辑失效时当场失败
