@@ -135,6 +135,16 @@ def test_check_update_reports_network_failure_when_no_source_usable():
 # --------------------------------------------------------------------------
 
 
+def test_cnb_raw_urls_use_git_raw_route():
+    """CNB 匿名原始文件必须走 /-/git/raw/；/-/raw/ 实测返回 200 HTML 错误页而非 JSON。"""
+    cls = sc.SidecarService
+    assert cls._CNB_RAW_BASE.endswith("/-/git/raw/master")
+    for url in (cls._CNB_RELEASE_URL, *cls._RELEASE_URLS, *cls._ANNOUNCEMENT_URLS):
+        assert "/-/raw/" not in url, f"CNB 地址退回网页路由: {url}"
+    for url in (cls._CNB_RELEASE_URL, cls._ANNOUNCEMENT_URLS[0]):
+        assert url.startswith("https://cnb.cool/") and "/-/git/raw/master/docs/" in url
+
+
 def test_fetch_announcement_skips_invalid_source_and_uses_next():
     urls = sc.SidecarService._ANNOUNCEMENT_URLS
     svc = _service({
