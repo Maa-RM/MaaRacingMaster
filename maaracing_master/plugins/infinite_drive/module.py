@@ -63,6 +63,7 @@ from maaracing_master.core.builtin_steps import (
     STARTUP_IMAGE_DIR,
     STARTUP_PIPELINE,
 )
+from maaracing_master.core.hall_prepare import prepare_hall
 from maaracing_master.core.hall_return import return_to_hall
 from maaracing_master.core.logger import LogGroupHost, logger
 from maaracing_master.core.nav_graph import PROBE_BUDGET_S, NavGraph, ProbeOutcome
@@ -665,6 +666,13 @@ class InfiniteDriveModule(LogGroupHost, ActivityModule):
                 logger.log("[极速狂飙] 资源加载失败，模块终止", "ERROR")
                 self._graph = None
                 return False
+            # 先经公共清场消掉遮挡弹窗与车展展示态（共享归一图不含展示态唤醒），
+            # 再归一到赛车大厅；未确认干净时不硬中止，交给原归一流程兜底。
+            if self.ctx.lifecycle.running and not prepare_hall(
+                    graph, accept_anchors=("startup.anchor.hall_race",)):
+                if self.ctx.lifecycle.running:
+                    self._tlog("起跑前清场未确认干净大厅，继续大厅归一",
+                               "WARNING", layer="detail")
             # 模块自包含：上游可能停在经理大厅，先归一到赛车大厅再进玩法入口。
             # 启动前已被停止时不再起跑归一，交给 _run_flow 按停止收口。
             if self.ctx.lifecycle.running and not graph.run(

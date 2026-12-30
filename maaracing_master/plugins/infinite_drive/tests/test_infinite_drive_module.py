@@ -1820,6 +1820,100 @@ def test_start_assembles_startup_bundle_for_hall_return(monkeypatch) -> None:
     assert any("startup" in pipeline for pipeline, _ in plugins), plugins
 
 
+def test_pre_clean_runs_before_hall_normalize(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from maaracing_master.plugins.infinite_drive import module as m
+
+    order: list[str] = []
+    calls = []
+
+    def fake_prepare(graph, **kw):
+        calls.append(kw)
+        order.append("prepare")
+        return True
+
+    class _Graph:
+        last_outcome = "deadline"
+
+        def __init__(self, ctx) -> None:
+            self.ctx = ctx
+
+        def add_plugin(self, *args) -> None:
+            pass
+
+        def set_log_group(self, gid) -> None:
+            pass
+
+        def load(self) -> bool:
+            return True
+
+        def run(self, entry, *args, **kwargs) -> bool:
+            order.append("run")
+            return False
+
+        def request_stop(self) -> None:
+            pass
+
+        def shutdown(self) -> bool:
+            return True
+
+    monkeypatch.setattr(m, "prepare_hall", fake_prepare)
+    monkeypatch.setattr(m, "NavGraph", _Graph)
+    monkeypatch.setattr(m, "logger", MagicMock())
+    ctx = SimpleNamespace(connect=lambda: True, check_window_aspect=lambda: True,
+                          lifecycle=SimpleNamespace(running=True))
+    assert m.InfiniteDriveModule(ctx).start() is False
+    assert order[:2] == ["prepare", "run"]
+    assert calls and calls[0]["accept_anchors"]
+
+
+def test_pre_clean_skipped_when_already_stopped(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from maaracing_master.plugins.infinite_drive import module as m
+
+    called = []
+
+    def fake_prepare(graph, **kw):
+        called.append(True)
+        return False
+
+    class _Graph:
+        last_outcome = "stopped"
+
+        def __init__(self, ctx) -> None:
+            self.ctx = ctx
+
+        def add_plugin(self, *args) -> None:
+            pass
+
+        def set_log_group(self, gid) -> None:
+            pass
+
+        def load(self) -> bool:
+            return True
+
+        def run(self, entry, *args, **kwargs) -> bool:
+            return False
+
+        def request_stop(self) -> None:
+            pass
+
+        def shutdown(self) -> bool:
+            return True
+
+    monkeypatch.setattr(m, "prepare_hall", fake_prepare)
+    monkeypatch.setattr(m, "NavGraph", _Graph)
+    monkeypatch.setattr(m, "logger", MagicMock())
+    ctx = SimpleNamespace(connect=lambda: True, check_window_aspect=lambda: True,
+                          lifecycle=SimpleNamespace(running=False))
+    m.InfiniteDriveModule(ctx).start()
+    assert called == [], "起跑前已被用户停止时不应再跑公共清场"
+
+
 def _pipeline_graph() -> dict:
     import json
 
