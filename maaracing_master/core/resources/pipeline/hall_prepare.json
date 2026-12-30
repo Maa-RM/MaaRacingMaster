@@ -1,0 +1,292 @@
+{
+    "hall_prepare.clear": {
+        "attach": {
+            "_entry": true,
+            "_label": "公共清场·清遮挡单步：按序清月卡福利/签到/奖励继续/车展展示态，命中任一即回 step_done 收工；都不命中由兜底直接收 step_done"
+        },
+        "recognition": {"type": "DirectHit", "param": {}},
+        "action": {"type": "DoNothing", "param": {}},
+        "next": [
+            "hall_prepare.clear_monthly",
+            "hall_prepare.clear_signin",
+            "hall_prepare.clear_continue",
+            "hall_prepare.wake_showcase",
+            "hall_prepare.step_done"
+        ],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 8000,
+        "rate_limit": 0
+    },
+    "hall_prepare.exit": {
+        "attach": {
+            "_entry": true,
+            "_label": "公共清场·退出单步：只在无遮挡且所有调用方可接手锚点均未命中时执行，按模板退出控件逐层退"
+        },
+        "recognition": {"type": "DirectHit", "param": {}},
+        "action": {"type": "DoNothing", "param": {}},
+        "next": [
+            "hall_prepare.exit_close_x",
+            "hall_prepare.exit_back",
+            "hall_prepare.exit_home",
+            "hall_prepare.step_done"
+        ],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 8000,
+        "rate_limit": 0
+    },
+    "hall_prepare.step_done": {
+        "attach": {
+            "_end": true,
+            "_label": "单步收工：无 next 自然结束任务，由 Python 重新探屏后决定下一轮"
+        },
+        "recognition": {"type": "DirectHit", "param": {}},
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2000,
+        "rate_limit": 0
+    },
+    "hall_prepare.spec.daily_welfare": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "月卡弹窗页面身份锚点：右侧每日福利区「每日福利」文案。用于把点击「领取奖励」限定在月卡弹窗上，防续费态或别处同名按钮"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["每日福利"],
+                    "roi": [0.64, 0.36, 0.78, 0.45],
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "hall_prepare.spec.monthly_card": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "月卡可领福利判据：每日福利锚点与启动链 claim_daily 同帧成立，取领取按钮框；识别经子项引用零复制"
+        },
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "hall_prepare.spec.daily_welfare",
+                    "startup.popup.claim_daily"
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "hall_prepare.spec.showcase": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "大厅展示态判据：比赛按钮模板与广告卡「了解更多」同帧成立（与启动链 hall.idle 同规格，经子项引用）"
+        },
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "startup.spec.race_btn",
+                    "startup.spec.showcase_cta"
+                ],
+                "box_index": 0
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "hall_prepare.spec.blocker": {
+        "attach": {
+            "_anchor_only": true,
+            "_module_driven": true,
+            "_label": "公共清场遮挡总判据：Python 起跑清场循环用 probe 只读驱动（_module_driven），判有无需要原地清掉的遮挡"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": [
+                    "hall_prepare.spec.monthly_card",
+                    "startup.popup.claim_signin",
+                    "startup.spec.reward_title",
+                    "hall_prepare.spec.showcase"
+                ]
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
+    "hall_prepare.clear_monthly": {
+        "attach": {
+            "_label": "清月卡福利：点识别到的免费「领取奖励」框中心"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": ["hall_prepare.spec.monthly_card"]}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {"wait_after_ms": 1200}
+            }
+        },
+        "next": ["hall_prepare.step_done"],
+        "on_error": ["hall_prepare.step_done"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 3000,
+        "rate_limit": 0
+    },
+    "hall_prepare.clear_signin": {
+        "attach": {
+            "_label": "清签到福利：点启动链 claim_signin 规格命中的「立即领取」框中心"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": ["startup.popup.claim_signin"]}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {"wait_after_ms": 1200}
+            }
+        },
+        "next": ["hall_prepare.step_done"],
+        "on_error": ["hall_prepare.step_done"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 3000,
+        "rate_limit": 0
+    },
+    "hall_prepare.clear_continue": {
+        "attach": {
+            "_label": "清奖励结算弹窗：认奖励标题模板，点底部继续固定区（与启动链 popup.continue 一致）"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": ["startup.spec.reward_title"]}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Input",
+                "custom_action_param": {"point": [0.5, 0.94], "wait_after_ms": 1000}
+            }
+        },
+        "next": ["hall_prepare.step_done"],
+        "on_error": ["hall_prepare.step_done"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 3000,
+        "rate_limit": 0
+    },
+    "hall_prepare.wake_showcase": {
+        "attach": {
+            "_label": "唤醒车展展示态：点中上空白退出动画，回清场自身终点重判（不回启动链确认链）"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": ["hall_prepare.spec.showcase"]}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Input",
+                "custom_action_param": {"point": [0.5, 0.3], "wait_after_ms": 900}
+            }
+        },
+        "next": ["hall_prepare.step_done"],
+        "on_error": ["hall_prepare.step_done"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 3000,
+        "rate_limit": 0
+    },
+    "hall_prepare.exit_close_x": {
+        "attach": {
+            "_label": "退出退路·关闭叉：按启动链 close_x 模板规格点框中心"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": ["startup.spec.close_x"]}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {"wait_after_ms": 800}
+            }
+        },
+        "next": ["hall_prepare.step_done"],
+        "on_error": ["hall_prepare.step_done"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 3000,
+        "rate_limit": 0
+    },
+    "hall_prepare.exit_back": {
+        "attach": {
+            "_label": "退出退路·返回上一级：按启动链 back 模板规格点框中心，不盲点固定坐标"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": ["startup.spec.back"]}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {"wait_after_ms": 1000}
+            }
+        },
+        "next": ["hall_prepare.step_done"],
+        "on_error": ["hall_prepare.step_done"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 3000,
+        "rate_limit": 0
+    },
+    "hall_prepare.exit_home": {
+        "attach": {
+            "_label": "退出退路·回主页：返回控件不在时的终局出口，只判主页模板再点框中心"
+        },
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": ["startup.spec.home"]}
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {"wait_after_ms": 1200}
+            }
+        },
+        "next": ["hall_prepare.step_done"],
+        "on_error": ["hall_prepare.step_done"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 3000,
+        "rate_limit": 0
+    }
+}
