@@ -18,6 +18,7 @@ from maaracing_master.core.builtin_steps import (
     STARTUP_IMAGE_DIR,
     STARTUP_PIPELINE,
 )
+from maaracing_master.core.hall_prepare import prepare_hall
 from maaracing_master.core.hall_return import return_to_hall
 from maaracing_master.core.logger import LogGroupHost, logger
 from maaracing_master.core.nav_graph import NavGraph
@@ -202,6 +203,16 @@ class MotorcadeModule(LogGroupHost, ActivityModule):
             if not graph.load():
                 self._tlog("资源加载失败，未开始", "ERROR", layer="report")
                 return False
+            # 先经公共清场消掉遮挡月卡/签到/奖励弹窗与车展展示态，再归一到赛车大厅；
+            # 避免共享归一图遇展示态无节点可唤醒而空转超时。
+            ready = prepare_hall(graph, accept_anchors=("startup.anchor.hall_race",))
+            if not self._running():
+                self._tlog("已停止，收菜未完成", "INFO", layer="report")
+                outcome = "incomplete"
+                return False
+            if not ready:
+                self._tlog("起跑前清场未确认干净大厅，继续大厅归一",
+                           "WARNING", layer="detail")
             # 模块自包含：上游可能停在经理大厅，先归一到赛车大厅再收菜。
             if not graph.run(STARTUP_HALL_NORMALIZE, reached="startup.done",
                              deadline_s=STARTUP_HALL_NORMALIZE_S):

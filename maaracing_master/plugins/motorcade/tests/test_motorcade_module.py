@@ -90,6 +90,60 @@ def env(monkeypatch):
     return ctx, graphs
 
 
+def test_pre_clean_runs_before_hall_normalize(env, monkeypatch):
+    calls = []
+
+    def fake_prepare(graph, **kw):
+        calls.append(kw)
+        return True
+
+    monkeypatch.setattr(m, "prepare_hall", fake_prepare, raising=False)
+    orig_run = _FakeGraph.run
+    order = []
+
+    def tracked_run(self, entry, *args, **kwargs):
+        order.append(entry)
+        return orig_run(self, entry, *args, **kwargs)
+
+    monkeypatch.setattr(_FakeGraph, "run", tracked_run)
+    mod = m.MotorcadeModule(env[0])
+    assert mod.start() is True
+    assert len(calls) == 1 and "startup.anchor.hall_race" in calls[0]["accept_anchors"]
+    assert order[0] == "startup.hall.normalize"
+
+
+def test_pre_clean_stop_aborts_before_normalize(env, monkeypatch):
+    def stop_in_prepare(graph, **kw):
+        graph.ctx.lifecycle.running = False
+        return False
+
+    monkeypatch.setattr(m, "prepare_hall", stop_in_prepare, raising=False)
+    mod = m.MotorcadeModule(env[0])
+    assert mod.start() is False
+    assert graphs_empty_or_no_normalize(env[1])
+
+
+def graphs_empty_or_no_normalize(graphs):
+    return all(g.run_args is None or g.run_args[0] != "startup.hall.normalize"
+               for g in graphs)
+
+
+def test_pre_clean_timeout_still_runs_hall_normalize(env, monkeypatch):
+    monkeypatch.setattr(m, "prepare_hall", lambda graph, **kw: False,
+                        raising=False)
+    entries = []
+    orig_run = _FakeGraph.run
+
+    def tracked_run(self, entry, *args, **kwargs):
+        entries.append(entry)
+        return orig_run(self, entry, *args, **kwargs)
+
+    monkeypatch.setattr(_FakeGraph, "run", tracked_run)
+    mod = m.MotorcadeModule(env[0])
+    assert mod.start() is True
+    assert "startup.hall.normalize" in entries
+
+
 def test_start_reached_returns_true(env):
     ctx, graphs = env
     mod = m.MotorcadeModule(ctx)

@@ -17,3 +17,14 @@ sys.dont_write_bytecode = True
 _REPO = Path(__file__).resolve().parents[4]
 if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _default_prepare_hall(monkeypatch):
+    """业务卡/商店用例默认跳过起跑清场；清场专项用例在测试内再覆盖。"""
+    from maaracing_master.plugins.motorcade import module as m
+
+    monkeypatch.setattr(m, "prepare_hall", lambda graph, **kw: True,
+                        raising=False)
