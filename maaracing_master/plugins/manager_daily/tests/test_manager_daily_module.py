@@ -327,16 +327,18 @@ class _Graph:
     last: _Graph | None = None
 
     def __init__(self, ctx):
+        self.ctx = ctx
         self.results = list(type(self).plan)
         self.last_outcome = None
         self.log_group = None
         self.syncs = []
         self.entries = []
         self.clicks = []
+        self.plugins = []
         type(self).last = self
 
-    def add_plugin(self, *args, **kwargs) -> None:
-        pass
+    def add_plugin(self, pipeline_dir, image_dir) -> None:
+        self.plugins.append((pipeline_dir, image_dir))
 
     def set_log_group(self, gid) -> None:
         self.log_group = gid
@@ -374,7 +376,60 @@ def env(monkeypatch):
     monkeypatch.setattr(m, "logger", rec)
     monkeypatch.setattr(m, "NavGraph", _Graph)
     monkeypatch.setattr(m, "get_trace_sink", lambda name: trace)
+    monkeypatch.setattr(m, "prepare_hall", lambda graph, **kw: True,
+                        raising=False)
     return rec, trace
+
+
+def test_startup_bundle_mounted_and_pre_clean_before_first_boot(env, monkeypatch):
+    from maaracing_master.core.builtin_steps import STARTUP_PIPELINE
+    order = []
+    calls = []
+
+    def fake_prepare(graph, **kw):
+        calls.append(kw)
+        order.append("prepare")
+        return True
+
+    monkeypatch.setattr(m, "prepare_hall", fake_prepare, raising=False)
+    _Graph.plan = [(True, "reached")] * 8 + [(True, "reached")]
+    mod = m.ManagerDailyModule(_ctx())
+    orig_run = _Graph.run
+
+    def tracked_run(self, entry, *args, **kwargs):
+        order.append("run")
+        return orig_run(self, entry, *args, **kwargs)
+
+    monkeypatch.setattr(_Graph, "run", tracked_run)
+    assert mod.start() is True
+    assert order[0] == "prepare" and order[1] == "run"
+    assert len(calls) == 1 and calls[0]["accept_anchors"], (
+        "起跑前清场必须带业务可接手锚点")
+    assert STARTUP_PIPELINE in [p[0] for p in _Graph.last.plugins]
+
+
+def test_pre_clean_stop_aborts_without_running_business(env, monkeypatch):
+    rec, _trace = env
+
+    def stop_in_prepare(graph, **kw):
+        graph.ctx.lifecycle.running = False
+        return False
+
+    monkeypatch.setattr(m, "prepare_hall", stop_in_prepare, raising=False)
+    _Graph.plan = [(True, "reached")]
+    ctx = _ctx()
+    mod = m.ManagerDailyModule(ctx)
+    assert mod.start() is False
+    assert _Graph.last.entries == []
+    assert rec.ends and rec.ends[-1][1] == "incomplete"
+
+
+def test_pre_clean_timeout_falls_through_to_business_boot(env, monkeypatch):
+    monkeypatch.setattr(m, "prepare_hall", lambda graph, **kw: False,
+                        raising=False)
+    _Graph.plan = [(True, "reached")] * 8 + [(True, "reached")]
+    mod = m.ManagerDailyModule(_ctx())
+    assert mod.start() is True, "清场超时未停止时应降级交棒给原业务入口，不硬中止"
 
 
 def test_four_races_open_one_card_and_end_success(env):
