@@ -389,8 +389,8 @@
                 "custom_action_param": {"wait_after_ms": 1000}
             }
         },
-        "next": ["manager_daily.race_boot"],
-        "on_error": ["manager_daily.boot"],
+        "next": ["manager_daily.race_active_boot"],
+        "on_error": ["manager_daily.race_active_boot"],
         "pre_delay": 0,
         "post_delay": 0,
         "timeout": 3000,
@@ -419,7 +419,7 @@
             }
         },
         "next": ["manager_daily.一场完成"],
-        "on_error": ["manager_daily.boot"],
+        "on_error": ["manager_daily.race_active_boot"],
         "pre_delay": 0,
         "post_delay": 0,
         "timeout": 3000,
@@ -535,15 +535,39 @@
         "timeout": 2000,
         "rate_limit": 0
     },
+    "manager_daily.spec.network_retry_text": {
+        "attach": {
+            "_anchor_only": true,
+            "_label": "赛中「目前网络不顺畅」提示正文规格：与启动链重启提示共用贴右确认框控件（2026-12-30 真机实测 0.599~0.812 / 0.376~0.410），ROI 沿用同框口径。只判不点，按钮复用 startup.spec.restart_button"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["目前网络不顺畅"],
+                    "roi": [0.51, 0.35, 0.92, 0.44],
+                    "min_score": 0.5,
+                    "on_tie": "abstain"
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 200,
+        "rate_limit": 0
+    },
     "manager_daily.race_boot": {
         "attach": {
             "_entry": true,
             "_boot": true,
-            "_label": "比赛段汇聚：奖励弹窗 → 开场跳过 → 加速到 3x → 结算下一步/退出；一场完成即终点"
+            "_label": "比赛段入口汇聚（尚未离开选对手弹窗）：网络提示确认 → 奖励弹窗 → 暂避锋芒 → 开场跳过 → 加速到 3x → 结算下一步/退出。不直接挂「一场完成」，防止刚点「挑战」时选对手弹窗仍在屏幕（实测约 3s）误判完赛；任一赛中节点命中后转入 race_active_boot"
         },
         "recognition": {"type": "DirectHit", "param": {}},
         "action": {"type": "DoNothing", "param": {}},
         "next": [
+            "manager_daily.race.网络提示确认",
             "manager_daily.race.奖励弹窗",
             "manager_daily.race.暂避锋芒",
             "manager_daily.比赛跳过",
@@ -556,9 +580,59 @@
         "timeout": -1,
         "rate_limit": 500
     },
+    "manager_daily.race_active_boot": {
+        "attach": {
+            "_boot": true,
+            "_label": "比赛段在途汇聚（已离开选对手弹窗或已处理赛中弹窗）：同 race_boot，但末尾放行「一场完成」——用于断线/提示后跳过结算页、直接退回选对手或竞技场主页的场景"
+        },
+        "recognition": {"type": "DirectHit", "param": {}},
+        "action": {"type": "DoNothing", "param": {}},
+        "next": [
+            "manager_daily.race.网络提示确认",
+            "manager_daily.race.奖励弹窗",
+            "manager_daily.race.暂避锋芒",
+            "manager_daily.比赛跳过",
+            "manager_daily.比赛加速",
+            "manager_daily.结算下一步",
+            "manager_daily.结算退出",
+            "manager_daily.一场完成"
+        ],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": -1,
+        "rate_limit": 500
+    },
+    "manager_daily.race.网络提示确认": {
+        "attach": {
+            "_label": "赛中「目前网络不顺畅，请检查网络后重试」提示框：同帧认到正文与贴右「确认」钮（复用 startup.spec.restart_button）才点，点完进 race_active_boot"
+        },
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "manager_daily.spec.network_retry_text",
+                    "startup.spec.restart_button"
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": {
+                "custom_action": "MaaRM_Click",
+                "custom_action_param": {"wait_after_ms": 1200}
+            }
+        },
+        "next": ["manager_daily.race_active_boot"],
+        "on_error": ["manager_daily.race_active_boot"],
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 2500,
+        "rate_limit": 500
+    },
     "manager_daily.race.奖励弹窗": {
         "attach": {
-            "_label": "比赛段奖励/胜利横幅：点底部继续区，点完回比赛段汇聚"
+            "_label": "比赛段奖励/胜利横幅：点底部继续区，点完回比赛段在途汇聚"
         },
         "recognition": {
             "type": "Custom",
@@ -578,8 +652,8 @@
                 "custom_action_param": {"point": [0.5, 0.94], "wait_after_ms": 1200}
             }
         },
-        "next": ["manager_daily.race_boot"],
-        "on_error": ["manager_daily.race_boot"],
+        "next": ["manager_daily.race_active_boot"],
+        "on_error": ["manager_daily.race_active_boot"],
         "pre_delay": 0,
         "post_delay": 0,
         "timeout": 3000,
@@ -606,8 +680,8 @@
                 "custom_action_param": {"wait_after_ms": 1500}
             }
         },
-        "next": ["manager_daily.race_boot"],
-        "on_error": ["manager_daily.race_boot"],
+        "next": ["manager_daily.race_active_boot"],
+        "on_error": ["manager_daily.race_active_boot"],
         "pre_delay": 0,
         "post_delay": 0,
         "timeout": 2500,
@@ -635,8 +709,8 @@
                 "custom_action_param": {"wait_after_ms": 800}
             }
         },
-        "next": ["manager_daily.race_boot"],
-        "on_error": ["manager_daily.race_boot"],
+        "next": ["manager_daily.race_active_boot"],
+        "on_error": ["manager_daily.race_active_boot"],
         "pre_delay": 0,
         "post_delay": 0,
         "timeout": 1500,
@@ -664,8 +738,8 @@
                 "custom_action_param": {"wait_after_ms": 500}
             }
         },
-        "next": ["manager_daily.race_boot"],
-        "on_error": ["manager_daily.race_boot"],
+        "next": ["manager_daily.race_active_boot"],
+        "on_error": ["manager_daily.race_active_boot"],
         "pre_delay": 0,
         "post_delay": 0,
         "timeout": 1000,
