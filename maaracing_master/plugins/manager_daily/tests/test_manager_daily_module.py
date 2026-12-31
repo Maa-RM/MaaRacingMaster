@@ -222,6 +222,69 @@ def test_pipeline_handles_confront_dialog() -> None:
     assert "manager_daily.spec.confront_settle" in node["recognition"]["param"]["all_of"]
     assert node["recognition"]["param"]["box_index"] == 1
     assert "manager_daily.race.暂避锋芒" in graph["manager_daily.race_boot"]["next"]
+    assert "manager_daily.race.暂避锋芒" in graph["manager_daily.race_active_boot"]["next"]
+
+
+def test_pipeline_handles_network_retry_and_direct_return() -> None:
+    """赛中「目前网络不顺畅」提示框与跳过结算直回列表/主页的两处出口。
+
+    1. 提示框与启动链重启提示共用贴右确认框控件，必须同帧认正文 + 复用
+       `startup.spec.restart_button`（防错点其他确认钮、也防误点重启框），并排在
+       `race_boot` 与 `race_active_boot` 候选首位；
+    2. 刚点「挑战」时选对手弹窗会在屏幕上多留约 3s，所以入口 `race_boot` 不得直接
+       挂 `一场完成`（防第 0 帧误判完赛）；任一赛中节点命中后切入 `race_active_boot`，
+       由末尾的 `一场完成` 兜住跳过结算页直接回到选对手/竞技场主页的情况。
+    """
+    from maaracing_master.core.builtin_steps import STARTUP_PIPELINE
+
+    graph = json.loads(
+        (PLUGIN_DIR / "resources/pipeline/manager_daily.json").read_text(encoding="utf-8"))
+    startup = json.loads(STARTUP_PIPELINE.read_text(encoding="utf-8"))
+
+    node = graph["manager_daily.race.网络提示确认"]
+    assert node["recognition"]["type"] == "And"
+    assert node["recognition"]["param"]["all_of"] == [
+        "manager_daily.spec.network_retry_text",
+        "startup.spec.restart_button",
+    ]
+    assert node["recognition"]["param"]["box_index"] == 1
+    btn_spec = startup["startup.spec.restart_button"]
+    btn_rec = btn_spec["recognition"]["param"]["custom_recognition_param"]
+    assert btn_rec["expected"] == ["确认"]
+    assert btn_rec["on_tie"] == "abstain"
+    assert btn_rec["roi"] == [0.64, 0.59, 0.92, 0.73]
+
+    spec = graph["manager_daily.spec.network_retry_text"]
+    assert spec["attach"]["_anchor_only"] is True
+    rec = spec["recognition"]["param"]["custom_recognition_param"]
+    assert rec["expected"] == ["目前网络不顺畅"]
+    assert rec["on_tie"] == "abstain"
+    assert rec["roi"] == (
+        startup["startup.spec.restart_text"]["recognition"]["param"]
+        ["custom_recognition_param"]["roi"]
+    )
+
+    boot_next = graph["manager_daily.race_boot"]["next"]
+    active_next = graph["manager_daily.race_active_boot"]["next"]
+    assert boot_next[0] == "manager_daily.race.网络提示确认"
+    assert active_next[0] == "manager_daily.race.网络提示确认"
+    assert "manager_daily.一场完成" not in boot_next
+    assert active_next[-1] == "manager_daily.一场完成"
+    assert "manager_daily.race_active_boot" not in graph["manager_daily.race_active_boot"]["next"]
+    assert graph["manager_daily.race_active_boot"]["attach"].get("_entry") is not True
+
+    for name in (
+        "manager_daily.race.网络提示确认",
+        "manager_daily.race.奖励弹窗",
+        "manager_daily.race.暂避锋芒",
+        "manager_daily.比赛跳过",
+        "manager_daily.比赛加速",
+        "manager_daily.结算下一步",
+    ):
+        assert graph[name]["next"] == ["manager_daily.race_active_boot"], name
+        assert graph[name]["on_error"] == ["manager_daily.race_active_boot"], name
+    assert graph["manager_daily.结算退出"]["next"] == ["manager_daily.一场完成"]
+    assert graph["manager_daily.结算退出"]["on_error"] == ["manager_daily.race_active_boot"]
 
 
 def test_daily_target_completed_skips_races(env, monkeypatch):
