@@ -18,6 +18,7 @@
             "startup.manager_hall.switch",
             "startup.hall.confirm.1",
             "startup.hall.idle",
+            "startup.loading.updating",
             "startup.advance.gate"
         ],
         "pre_delay": 0,
@@ -653,6 +654,29 @@
         "post_delay": 600,
         "timeout": 500,
         "rate_limit": 300
+    },
+    "startup.loading.updating": {
+        "attach": {
+            "_label": "游戏内资源检查/合并等待页：仅在底部状态带认「正在检查资源 / 正在合并资源」（2026-12-30 真机实测 y=0.907~0.943，避开上方轮播小贴士）。只等不点、5s 低频轮询，避免落入未知页 OCR 兜底；命中后由宿主放宽本轮硬上限到启动器补丁等待参数"
+        },
+        "recognition": {
+            "type": "Custom",
+            "param": {
+                "custom_recognition": "MaaRM_Ocr",
+                "custom_recognition_param": {
+                    "expected": ["正在检查资源", "正在合并资源"],
+                    "roi": [0.08, 0.89, 0.92, 0.96],
+                    "min_score": 0.5
+                }
+            }
+        },
+        "action": {"type": "DoNothing", "param": {}},
+        "next": ["startup.boot"],
+        "on_error": ["startup.boot"],
+        "pre_delay": 0,
+        "post_delay": 5000,
+        "timeout": 5000,
+        "rate_limit": 0
     },
     "startup.advance.gate": {
         "attach": {

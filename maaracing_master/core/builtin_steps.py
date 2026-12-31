@@ -45,6 +45,8 @@ STARTUP_HALL_NORMALIZE_S = 60.0
 # 补丁日首启的「计划内重启」终点：认出提示并点「确认」的节点自己就是图的终点，
 # 由步骤接续重拉，不是「到大厅」的终点（图上标 _end，含义是「本图就这么正常结束」）。
 STARTUP_RESTART = "startup.restart.confirm"
+# 游戏内资源检查/合并等待节点：命中后放宽硬上限到启动器补丁等待参数（_PATCH_TIMEOUT_S）。
+STARTUP_UPDATING = "startup.loading.updating"
 
 
 class BuiltinStep:
@@ -403,7 +405,8 @@ class LaunchGameStep(BuiltinStep):
     def _enter_hall(self, session, timeout_s: float, stop_event, log, *,
                     cfg: dict, exe: Path | None = None,
                     deadline_at: float | None = None,
-                    allow_restart: bool = True) -> bool:
+                    allow_restart: bool = True,
+                    origin_at: float | None = None) -> bool:
         """跑启动链到终点；补丁日的「计划内重启」在这里衔接第二次启动。
 
         导航结局（reached/stopped/stalled/deadline/task_failed）与步骤业务结果
@@ -413,8 +416,10 @@ class LaunchGameStep(BuiltinStep):
         2026-12-02：点击后 1s 断采集、2s 判故障）。
 
         硬上限：平常日仍用面板上的 `hall_timeout_s`；补丁日（闸门真装过补丁）用
-        `_PATCH_DAY_BUDGET_S` 覆盖首启装载 + 重启 + 二次启动三段。无进展判据
-        另行按 `_STALL_WINDOW_S` 判「画面冻住且认不出」，与「慢」区分开。
+        `_PATCH_DAY_BUDGET_S` 覆盖首启装载 + 重启 + 二次启动三段；命中
+        `STARTUP_UPDATING`（游戏内资源检查/合并）时复用 `_PATCH_TIMEOUT_S` 放宽
+        同一份总预算。无进展判据另行按 `_STALL_WINDOW_S` 判「画面冻住且认不出」，
+        与「慢」区分开。
         """
         if stop_event is not None and stop_event.is_set():
             _report_log(log, "已停止，不再进入大厅", "WARNING")
@@ -423,11 +428,14 @@ class LaunchGameStep(BuiltinStep):
         t0 = time.monotonic()
         budget = self._PATCH_DAY_BUDGET_S if self._patch_day else timeout_s
         if deadline_at is None:
+            origin_at = t0
             deadline_at = t0 + budget
             remaining = budget
             extra = "（补丁日，含重启衔接）" if self._patch_day else ""
             log(f"开始进入游戏大厅（最多 {budget:.0f}s{extra}）")
         else:
+            if origin_at is None:
+                origin_at = t0
             remaining = max(1.0, deadline_at - t0)
             log(f"重启后继续进入游戏大厅（剩余 {remaining:.0f}s）")
         if not session.start():
@@ -437,10 +445,22 @@ class LaunchGameStep(BuiltinStep):
             self.last_outcome = "failed"
             return False
         graph = session.graph(STARTUP_PIPELINE, STARTUP_IMAGE_DIR)
+        elapsed = max(0.0, t0 - origin_at)
+        updating_budget = max(budget, self._PATCH_TIMEOUT_S) - elapsed
+        extend_deadlines = (
+            {STARTUP_UPDATING: updating_budget}
+            if updating_budget > remaining
+            else None
+        )
         ok = graph.run(STARTUP_ENTRY, reached=STARTUP_DONE,
                        deadline_s=remaining,
                        terminals={STARTUP_RESTART: "restart_pending"},
-                       stall_s=self._STALL_WINDOW_S)
+                       stall_s=self._STALL_WINDOW_S,
+                       extend_deadlines=extend_deadlines)
+        ext_s = getattr(graph, "last_extended_deadline_s", None)
+        if ext_s is not None:
+            deadline_at = max(deadline_at, t0 + float(ext_s))
+        effective_budget = max(budget, deadline_at - origin_at)
         outcome = graph.last_outcome or "task_failed"
 
         if ok and outcome == "reached":
@@ -453,7 +473,8 @@ class LaunchGameStep(BuiltinStep):
                 self.last_outcome = "failed"
                 return False
             return self._restart_and_reenter(session, timeout_s, stop_event, log,
-                                             cfg=cfg, exe=exe, deadline_at=deadline_at)
+                                             cfg=cfg, exe=exe, deadline_at=deadline_at,
+                                             origin_at=origin_at)
         if outcome == "stopped":
             _report_log(log, "已停止，未完成进入大厅", "WARNING")
             self.last_outcome = "stopped"
@@ -477,7 +498,7 @@ class LaunchGameStep(BuiltinStep):
         if outcome == "deadline":
             _report_log(
                 log,
-                f"{budget:.0f}s 内未进入游戏大厅：可手动点进大厅，或临时把本步骤移出任务列表",
+                f"{effective_budget:.0f}s 内未进入游戏大厅：可手动点进大厅，或临时把本步骤移出任务列表",
                 "ERROR",
             )
         elif outcome == "load_failed":
@@ -488,7 +509,8 @@ class LaunchGameStep(BuiltinStep):
         return False
 
     def _restart_and_reenter(self, session, timeout_s: float, stop_event, log, *,
-                             cfg: dict, exe: Path | None, deadline_at: float) -> bool:
+                             cfg: dict, exe: Path | None, deadline_at: float,
+                             origin_at: float | None = None) -> bool:
         """计划内重启的衔接：等旧进程退出 → 重拉 → 重接链路 → 再跑一遍启动图。"""
         log("客户端要求重启（本次更新已合并进客户端）：按计划内重启衔接，"
             "这一步不算失败")
@@ -541,7 +563,8 @@ class LaunchGameStep(BuiltinStep):
             self.last_outcome = "failed"
             return False
         return self._enter_hall(session, timeout_s, stop_event, log, cfg=cfg, exe=exe,
-                                deadline_at=deadline_at, allow_restart=False)
+                                deadline_at=deadline_at, allow_restart=False,
+                                origin_at=origin_at)
 
 
 class CloseGameStep(BuiltinStep):

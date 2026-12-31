@@ -39,25 +39,30 @@ class _App:
 
 
 class _FakeGraph:
-    def __init__(self, run_ok: bool, outcome: str, sink: dict):
+    def __init__(self, run_ok: bool, outcome: str, sink: dict,
+                 extended_deadline_s: float | None = None):
         self._run_ok = run_ok
         self.last_outcome = outcome
+        self.last_extended_deadline_s = extended_deadline_s
         self._sink = sink
 
     def run(self, entry, reached=None, *, deadline_s=None,
-            terminals=None, stall_s=None):
+            terminals=None, stall_s=None, extend_deadlines=None):
         self._sink["run_args"] = (entry, reached, deadline_s)
         self._sink["run_extra"] = {"terminals": terminals, "stall_s": stall_s}
+        self._sink["extend_deadlines"] = extend_deadlines
         return self._run_ok
 
 
 class _Session:
     def __init__(self, start_ok: bool = True, run_ok: bool = True,
-                 outcome: str = "reached", outcomes=None):
+                 outcome: str = "reached", outcomes=None,
+                 extended_deadline_s: float | None = None):
         self.needs = frozenset({"game_link"})
         self.start_ok = start_ok
         # 重启衔接要跑第二张图：按调用序回放各自的结局
         self.outcomes = list(outcomes or [(run_ok, outcome)])
+        self._extended_deadline_s = extended_deadline_s
         self.started = False
         self.relinked = 0
         self.graph_calls = 0
@@ -77,7 +82,7 @@ class _Session:
         self.graph_calls += 1
         self.seen["pipeline"] = Path(pipeline)
         self.seen["image"] = Path(image_dir)
-        return _FakeGraph(run_ok, outcome, self.seen)
+        return _FakeGraph(run_ok, outcome, self.seen, self._extended_deadline_s)
 
 
 @pytest.fixture()
@@ -280,12 +285,14 @@ class _ScriptedSession:
 
     needs = frozenset({"game_link"})
 
-    def __init__(self, outcomes):
+    def __init__(self, outcomes, extended_deadlines=None):
         self._outcomes = list(outcomes)
+        self._extended = list(extended_deadlines or [])
         self.graph_calls = 0
         self.relinked = 0
         self.deadlines: list = []
         self.terminals: list = []
+        self.extend_deadlines: list = []
 
     def start(self):
         return True
@@ -297,20 +304,24 @@ class _ScriptedSession:
     def graph(self, pipeline, image_dir):
         idx = min(self.graph_calls, len(self._outcomes) - 1)
         ok, outcome = self._outcomes[idx]
+        ext = self._extended[idx] if idx < len(self._extended) else None
         self.graph_calls += 1
-        return _ScriptedGraph(ok, outcome, self)
+        return _ScriptedGraph(ok, outcome, self, ext)
 
 
 class _ScriptedGraph:
-    def __init__(self, ok: bool, outcome: str, sink: _ScriptedSession):
+    def __init__(self, ok: bool, outcome: str, sink: _ScriptedSession,
+                 extended_deadline_s: float | None = None):
         self._ok = ok
         self.last_outcome = outcome
+        self.last_extended_deadline_s = extended_deadline_s
         self._sink = sink
 
     def run(self, entry, reached=None, *, deadline_s=None,
-            terminals=None, stall_s=None):
+            terminals=None, stall_s=None, extend_deadlines=None):
         self._sink.deadlines.append(deadline_s)
         self._sink.terminals.append(terminals)
+        self._sink.extend_deadlines.append(extend_deadlines)
         return self._ok
 
 
@@ -498,6 +509,47 @@ def test_hall_run_uses_stall_window_and_terminal_map(window_ready):
         "terminals": {bs.STARTUP_RESTART: "restart_pending"},
         "stall_s": bs.LaunchGameStep._STALL_WINDOW_S,
     }
+    assert session.seen["extend_deadlines"] == {
+        bs.STARTUP_UPDATING: bs.LaunchGameStep._PATCH_TIMEOUT_S,
+    }
+
+
+def test_extended_updating_deadline_reports_effective_budget(window_ready):
+    """命中更新等待节点后超时，日志必须报放宽后的预算而不是原 hall_timeout_s。"""
+    session = _Session(
+        run_ok=False,
+        outcome="deadline",
+        extended_deadline_s=bs.LaunchGameStep._PATCH_TIMEOUT_S,
+    )
+    ok, step, _s, logs = _run({"hall_timeout_s": 300}, session=session)
+    assert ok is False and step.last_outcome == "failed"
+    expected = f"{bs.LaunchGameStep._PATCH_TIMEOUT_S:.0f}s 内未进入游戏大厅"
+    assert any(lv == "ERROR" and expected in m for lv, m in logs)
+
+
+def test_extended_updating_deadline_carries_across_restart(monkeypatch):
+    """首程因资源检查/合并放宽预算后若再触发重启，第二程沿用同一份放宽后的上限。"""
+    clock = [100.0]
+    monkeypatch.setattr(bs.time, "monotonic", lambda: clock[0])
+    windows = [1111, 2222]
+    monkeypatch.setattr(bs.game_process, "detect_game_exe",
+                        lambda: Path("g112-Win64-Shipping.exe"))
+    monkeypatch.setattr(bs.game_process, "game_running", lambda name: False)
+    monkeypatch.setattr(bs.game_process, "spawn",
+                        lambda exe, args: types.SimpleNamespace(pid=1))
+    monkeypatch.setattr(bs.game_process, "wait_for_window",
+                        lambda name, timeout, stop: windows.pop(0))
+
+    ext = bs.LaunchGameStep._PATCH_TIMEOUT_S
+    session = _ScriptedSession(
+        [(False, "restart_pending"), (True, "reached")],
+        extended_deadlines=[ext, None],
+    )
+    ok, step, _s, _logs = _run({"hall_timeout_s": 300}, session=session)
+    assert ok is True and step.last_outcome == "completed"
+    assert session.deadlines == [300.0, ext]
+    assert session.extend_deadlines[0] == {bs.STARTUP_UPDATING: ext}
+    assert session.extend_deadlines[1] is None
 
 
 def test_hall_milestone_marks_report_layer_without_duplicate_duration(window_ready):

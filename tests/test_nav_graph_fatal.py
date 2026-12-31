@@ -199,6 +199,67 @@ def test_node_hits_suppress_stall(settled_maa):
     assert g.last_outcome == "deadline"
 
 
+def test_extend_deadlines_widens_deadline_only_for_declared_node(settled_maa):
+    """命中声明节点时放宽总时限；未声明节点不放宽，放宽后仍受新上限约束，下轮重置。"""
+    import threading
+
+    g = _graph(_Ctx(), _Job(done=False))
+    stop = threading.Event()
+
+    def _hit(node_name: str):
+        while not stop.is_set():
+            g._publish_nav(node_name, phase="hit")
+            time.sleep(0.03)
+
+    # 未声明节点：仍按原 0.15s 截止，且不记放宽值
+    t_other = threading.Thread(target=_hit, args=("startup.other",), daemon=True)
+    t_other.start()
+    try:
+        t0 = time.perf_counter()
+        assert g.run(
+            "startup.boot",
+            deadline_s=0.15,
+            extend_deadlines={"startup.loading.updating": 0.6},
+        ) is False
+        elapsed = time.perf_counter() - t0
+    finally:
+        stop.set()
+        t_other.join(timeout=1.0)
+    assert g.last_outcome == "deadline"
+    assert elapsed < 0.45
+    assert g.last_extended_deadline_s is None
+
+    # 声明节点命中：放宽到 0.6s，且到期仍会停
+    stop2 = threading.Event()
+
+    def _hit_updating():
+        while not stop2.is_set():
+            g._publish_nav("startup.loading.updating", phase="hit")
+            time.sleep(0.03)
+
+    t_upd = threading.Thread(target=_hit_updating, daemon=True)
+    t_upd.start()
+    try:
+        t0 = time.perf_counter()
+        assert g.run(
+            "startup.boot",
+            deadline_s=0.15,
+            extend_deadlines={"startup.loading.updating": 0.6},
+        ) is False
+        elapsed = time.perf_counter() - t0
+    finally:
+        stop2.set()
+        t_upd.join(timeout=1.0)
+    assert g.last_outcome == "deadline"
+    assert elapsed >= 0.55
+    assert g.last_extended_deadline_s == 0.6
+
+    # 下一轮不传 extend_deadlines 时必须重置，不得沿用上一轮的放宽值
+    assert g.run("startup.boot", deadline_s=0.05) is False
+    assert g.last_outcome == "deadline"
+    assert g.last_extended_deadline_s is None
+
+
 # ---------------- 动作桥的致命/可重试分类 ----------------
 
 class _Argv:

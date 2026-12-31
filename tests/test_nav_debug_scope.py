@@ -23,6 +23,7 @@ def _graph(tmp_path):
     g._clicker = None
     g._outcome = None
     g._log_gid = None          # _debug_scope 在「无上层声明」分支会记 DEBUG
+    g._extend_deadlines = {}   # _publish_nav 在 hit 分支读取总时限放宽表
     return g, d
 
 
