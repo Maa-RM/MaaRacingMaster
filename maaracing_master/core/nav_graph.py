@@ -1290,6 +1290,11 @@ class NavGraph:
         self._last_frame_id = 0
         self._last_frame_at = 0.0
         self._last_hit_at = 0.0
+        # 命中声明节点时按宿主给出的总时限放宽本轮 deadline（见 run 的 extend_deadlines）
+        self._extend_deadlines: dict[str, float] = {}
+        self._hit_extend_deadline_s: float | None = None
+        self._hit_extend_node: str | None = None
+        self._last_extended_deadline_s: float | None = None
         # 调试流：导航段的状态快照（节点/模板/分数/框/意图），由 core 自己的
         # 执行器提供给调试流；模块不需要为导航绘制写任何代码。
         self._nav_state: dict = {}
@@ -1319,6 +1324,12 @@ class NavGraph:
         ——它是步骤层的业务判定，导航图根本没参与。
         """
         return self._outcome
+
+    @property
+    def last_extended_deadline_s(self) -> float | None:
+        """上次 run 若因 `extend_deadlines` 放宽过总时限，返回放宽后的总秒数（自该次
+        run 起算）；未放宽则为 None。"""
+        return self._last_extended_deadline_s
 
     @property
     def last_click_error(self) -> str:
@@ -1377,6 +1388,13 @@ class NavGraph:
         # 命中才是进展：未命中只说明当前这帧不是这个节点，不构成心跳。
         if phase == "hit":
             self._last_hit_at = time.monotonic()
+            ext = self._extend_deadlines.get(node)
+            if ext is not None:
+                with self._nav_lock:
+                    if (self._hit_extend_deadline_s is None
+                            or ext > self._hit_extend_deadline_s):
+                        self._hit_extend_deadline_s = ext
+                        self._hit_extend_node = node
         with self._nav_lock:
             self._nav_state["nav"] = {
                 "node": str(node or ""), "phase": phase,
@@ -1777,7 +1795,8 @@ class NavGraph:
     def run(self, entry: str, reached: str | None = None, *,
             deadline_s: float | None = None, save: str | None = None,
             terminals: dict[str, str] | None = None,
-            stall_s: float | None = None) -> bool:
+            stall_s: float | None = None,
+            extend_deadlines: dict[str, float] | None = None) -> bool:
         """跑一条以 entry 为起点的图，阻塞到图结束、失败、停止或超时。
 
         reached：终点确认节点名。图"跑完"不等于"跑对"——中间节点超时后框架
@@ -1799,6 +1818,10 @@ class NavGraph:
         传入的调用方（启动链）才用短得多的窗口判死。心跳取「WGC 帧号变化」与
         「节点命中」二者较晚者——装载慢但画面在动、或画面冻住但还能认出页面，
         都不算无进展；只有画面冻住且认不出东西才判 stalled。
+
+        extend_deadlines：可选「节点名 → 放宽后的整轮总时限（秒，自本次 run 起算）」。
+        命中声明节点时只放大不缩小 `deadline_s`，供启动链识别到游戏内资源检查/合并
+        等待页时切到更宽的兜底预算；结果同步暴露在 `last_extended_deadline_s`。
 
         结局写入 `last_outcome`，判定顺序（确定性，不依赖线程调度）：
           1. 已记录 fatal            → task_failed（job 的成功状态不能覆盖它）
@@ -1822,6 +1845,14 @@ class NavGraph:
         self._outcome = None
         with self._fatal_lock:
             self._fatal = None
+        with self._nav_lock:
+            self._extend_deadlines = {
+                name: max(0.0, float(sec))
+                for name, sec in (extend_deadlines or {}).items()
+            }
+            self._hit_extend_deadline_s = None
+            self._hit_extend_node = None
+            self._last_extended_deadline_s = None
         # 投递前判停（门，不是失败后的判据）：停止请求受理完成后框架收下的任何
         # 新任务都是全新正常任务——「stopping 期间框架忽略新任务」只覆盖请求在途
         # 窗口，受理完成 stopping 即归零。停止在途还起跑，等于在用户叫停后继续
@@ -1835,9 +1866,34 @@ class NavGraph:
             self._log(f"[跳转图] 图加载失败：「{entry}」未起跑", "ERROR")
             return False
         assert self._tasker is not None  # load() 成功即执行器已就位且未被销毁
-        deadline_at = None
-        if deadline_s is not None:
-            deadline_at = time.perf_counter() + max(0.0, float(deadline_s))
+        start_at = time.perf_counter()
+        effective_deadline_s = (
+            max(0.0, float(deadline_s)) if deadline_s is not None else None
+        )
+        deadline_at = (
+            start_at + effective_deadline_s
+            if effective_deadline_s is not None
+            else None
+        )
+
+        def _sync_extended_deadline() -> None:
+            nonlocal deadline_at, effective_deadline_s
+            if deadline_at is None:
+                return
+            with self._nav_lock:
+                ext_s = self._hit_extend_deadline_s
+                ext_node = self._hit_extend_node
+            if ext_s is not None and (
+                effective_deadline_s is None or ext_s > effective_deadline_s
+            ):
+                effective_deadline_s = ext_s
+                deadline_at = start_at + ext_s
+                self._last_extended_deadline_s = ext_s
+                self._log(
+                    f"[跳转图] 命中「{ext_node}」，等待总上限放宽至 {ext_s:.0f}s",
+                    "INFO",
+                )
+
         interrupted: str | None = None  # fatal / stopped / deadline / stalled
         last_health = 0.0
         # 心跳从起跑时刻算起：起跑本身是进展，别让上一段跑图的旧时间戳误判无进展。
@@ -1863,34 +1919,41 @@ class NavGraph:
             # 完成轮询用**自适应短间隔**（见 RUN_POLL_MIN_S 的注释）：毫秒级完成的图
             # 立刻返回，长图靠退避上限兜住 CPU。中断检查每轮都做，语义不变。
             delay = RUN_POLL_MIN_S
-            while not job.status.done:
-                now = time.perf_counter()
-                # 无进展判据要心跳比窗口细：否则「窗口 0.25s、心跳 0.5s」这种组合会
-                # 把一直在动的画面误判成静止。启用时按 0.1s 取帧号（读的是缓存，
-                # 成本可忽略）；未启用时沿用 0.5s 只做健康度告警。
-                health_gap = 0.1 if stall_s is not None else 0.5
-                if now - last_health >= health_gap:
-                    last_health = now
-                    self._check_frame_health()
-                if self._fatal is not None:
-                    interrupted = "fatal"
-                    break
-                # 先判停止再判时限：同一轮同时成立时取 stopped（显式动作优先于计时器）。
-                if not self.ctx.lifecycle.running:
-                    interrupted = "stopped"
-                    break
-                if deadline_at is not None and now >= deadline_at:
-                    interrupted = "deadline"
-                    break
-                if stall_s is not None:
-                    # 心跳 = 「画面在动」与「认出了东西」取较晚者，见 run 的 docstring
-                    progress_at = max(self._last_frame_at, self._last_hit_at)
-                    stall_age = time.monotonic() - progress_at
-                    if stall_age >= float(stall_s):
-                        interrupted = "stalled"
+            try:
+                while not job.status.done:
+                    now = time.perf_counter()
+                    # 无进展判据要心跳比窗口细：否则「窗口 0.25s、心跳 0.5s」这种组合会
+                    # 把一直在动的画面误判成静止。启用时按 0.1s 取帧号（读的是缓存，
+                    # 成本可忽略）；未启用时沿用 0.5s 只做健康度告警。
+                    health_gap = 0.1 if stall_s is not None else 0.5
+                    if now - last_health >= health_gap:
+                        last_health = now
+                        self._check_frame_health()
+                    if self._fatal is not None:
+                        interrupted = "fatal"
                         break
-                time.sleep(delay)
-                delay = min(delay * 2, RUN_POLL_MAX_S)
+                    # 先判停止再判时限：同一轮同时成立时取 stopped（显式动作优先于计时器）。
+                    if not self.ctx.lifecycle.running:
+                        interrupted = "stopped"
+                        break
+                    _sync_extended_deadline()
+                    if deadline_at is not None and now >= deadline_at:
+                        interrupted = "deadline"
+                        break
+                    if stall_s is not None:
+                        # 心跳 = 「画面在动」与「认出了东西」取较晚者，见 run 的 docstring
+                        progress_at = max(self._last_frame_at, self._last_hit_at)
+                        stall_age = time.monotonic() - progress_at
+                        if stall_age >= float(stall_s):
+                            interrupted = "stalled"
+                            break
+                    time.sleep(delay)
+                    delay = min(delay * 2, RUN_POLL_MAX_S)
+                if interrupted is None:
+                    _sync_extended_deadline()
+            finally:
+                with self._nav_lock:
+                    self._extend_deadlines = {}
             if interrupted is None and not self.ctx.lifecycle.running:
                 # 判定顺序补判（见 docstring）：job.done 抢在轮询前退出时，
                 # 这里把被停止的任务兜回 stopped，不落到 ok=job.succeeded。
@@ -1913,7 +1976,11 @@ class NavGraph:
                 return False
             if interrupted == "deadline":
                 self._outcome = "deadline"
-                lim = f" {float(deadline_s):.0f}s" if deadline_s is not None else ""
+                lim = (
+                    f" {effective_deadline_s:.0f}s"
+                    if effective_deadline_s is not None
+                    else ""
+                )
                 self._log(f"[跳转图] 超过总时限{lim}，停止导航", "ERROR")
                 return False
             if interrupted == "stalled":

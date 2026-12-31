@@ -271,6 +271,24 @@ def test_manager_hall_normalization_branch():
 
 
 @pytest.mark.skipif(not PIPELINE.is_file(), reason="启动链真源不存在")
+def test_loading_updating_node_precedes_advance_gate():
+    """游戏内资源检查/合并页必须是已知等待态，排在未知页 OCR 兜底之前。"""
+    graph, _ = _graph()
+    nxt = graph["startup.boot"]["next"]
+    assert nxt.index("startup.hall.idle") < nxt.index("startup.loading.updating") < nxt.index(
+        "startup.advance.gate"
+    )
+    node = graph["startup.loading.updating"]
+    assert node["action"]["type"] == "DoNothing"
+    assert node["next"] == ["startup.boot"]
+    assert node["on_error"] == ["startup.boot"]
+    assert node["post_delay"] >= 3000, "更新等待页应低频轮询，避免无意义高占用 OCR"
+    rec = node["recognition"]["param"]["custom_recognition_param"]
+    assert rec["expected"] == ["正在检查资源", "正在合并资源"]
+    assert rec["roi"][1] >= 0.88, "ROI 必须落在底部状态带，避开上方轮播小贴士"
+
+
+@pytest.mark.skipif(not PIPELINE.is_file(), reason="启动链真源不存在")
 def test_pipeline_is_valid_json_object():
     data = json.loads(PIPELINE.read_text(encoding="utf-8"))
     assert isinstance(data, dict) and data
