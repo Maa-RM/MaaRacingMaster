@@ -119,15 +119,17 @@ class _Graph:
     last: _Graph | None = None
 
     def __init__(self, ctx):
+        self.ctx = ctx
         self.results = list(type(self).plan)
         self.last_outcome = None
         self.log_group = None
         self.syncs = []
         self.entries = []
+        self.plugins = []
         type(self).last = self
 
-    def add_plugin(self, *args, **kwargs) -> None:
-        pass
+    def add_plugin(self, pipeline_dir, image_dir) -> None:
+        self.plugins.append((pipeline_dir, image_dir))
 
     def set_log_group(self, gid) -> None:
         self.log_group = gid
@@ -158,7 +160,57 @@ def rec(monkeypatch):
     r = _Logger()
     monkeypatch.setattr(m, "logger", r)
     monkeypatch.setattr(m, "NavGraph", _Graph)
+    monkeypatch.setattr(m, "prepare_hall", lambda graph, **kw: True,
+                        raising=False)
     return r
+
+
+def test_startup_bundle_mounted_and_pre_clean_before_boot(rec, monkeypatch):
+    from maaracing_master.core.builtin_steps import STARTUP_PIPELINE
+    order = []
+    calls = []
+
+    def fake_prepare(graph, **kw):
+        calls.append(kw)
+        order.append("prepare")
+        return True
+
+    monkeypatch.setattr(m, "prepare_hall", fake_prepare, raising=False)
+    orig_run = _Graph.run
+
+    def tracked_run(self, entry, *args, **kwargs):
+        order.append("run")
+        return orig_run(self, entry, *args, **kwargs)
+
+    monkeypatch.setattr(_Graph, "run", tracked_run)
+    _Graph.plan = [(True, "reached")]
+    mod = m.DailyClaimModule(_ctx())
+    assert mod.start() is True
+    assert order[:2] == ["prepare", "run"]
+    assert len(calls) == 1 and calls[0]["accept_anchors"]
+    assert STARTUP_PIPELINE in [p[0] for p in _Graph.last.plugins]
+
+
+def test_pre_clean_stop_aborts_without_running_business(rec, monkeypatch):
+    def stop_in_prepare(graph, **kw):
+        graph.ctx.lifecycle.running = False
+        return False
+
+    monkeypatch.setattr(m, "prepare_hall", stop_in_prepare, raising=False)
+    _Graph.plan = [(True, "reached")]
+    mod = m.DailyClaimModule(_ctx())
+    assert mod.start() is False
+    assert _Graph.last.entries == []
+    assert rec.ends and rec.ends[-1][1] == "incomplete"
+
+
+def test_pre_clean_timeout_falls_through_to_business_boot(rec, monkeypatch):
+    monkeypatch.setattr(m, "prepare_hall", lambda graph, **kw: False,
+                        raising=False)
+    _Graph.plan = [(True, "reached")]
+    mod = m.DailyClaimModule(_ctx())
+    assert mod.start() is True
+    assert _Graph.last.entries == ["daily_claim.boot"]
 
 
 def test_start_opens_one_card_and_ends_success(rec):

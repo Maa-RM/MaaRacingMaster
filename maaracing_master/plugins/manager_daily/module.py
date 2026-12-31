@@ -22,6 +22,8 @@
 日志记录开启时落盘，写不进去也不影响流程。
 
 **流程**：
+0. 起跑前公共清场（`core.hall_prepare`）：清掉月卡每日福利、签到、奖励弹窗与
+   车展展示态，到入口 / 经理大厅比赛入口 / 竞技场主页 / 选对手页即交棒；不强制切模式；
 1. 赛车大厅 → 经理入口 → 确认切换 → 经理大厅；
 2. 经理大厅 → 比赛主选择 → 竞技场（免费 6 次、强制自动技能）→ 打开选对手弹窗；
 3. 插件读三行「总战力」，优先打**绿色**（战力低于我方）里最低的那行；三行全红时
@@ -61,6 +63,8 @@ import cv2
 import numpy as np
 
 from maaracing_master.core.base import ActivityContext, ActivityModule
+from maaracing_master.core.builtin_steps import STARTUP_IMAGE_DIR, STARTUP_PIPELINE
+from maaracing_master.core.hall_prepare import prepare_hall
 from maaracing_master.core.image_io import to_bgr
 from maaracing_master.core.logger import LogGroupHost, logger
 from maaracing_master.core.nav_graph import NavGraph
@@ -107,6 +111,15 @@ _GREEN_MIN_PIXELS = 300
 _CLICK_TIMEOUT_S = 5.0
 # 读数不可用时的退路：最下面一行的挑战按钮（上一版固定坐标）。
 _FALLBACK_ROW = (0.806, 0.624, (0.77, 0.58, 0.86, 0.68))
+
+# 起跑前公共清场的可接手锚点：这些页面命中说明遮挡已清掉，交给本模块 boot
+# 自己能认的页面接着走（大厅入口 / 经理大厅比赛入口 / 竞技场主页 / 选对手弹窗）。
+PREPARE_ACCEPT_ANCHORS = (
+    "manager_daily.入口",
+    "manager_daily.比赛入口",
+    "manager_daily.spec.arena_main",
+    "manager_daily.选对手就绪",
+)
 
 
 def free_attempts_readout(blocks: list[OcrBlock]) -> tuple[int, int] | None:
@@ -282,10 +295,23 @@ class ManagerDailyModule(LogGroupHost, ActivityModule):
         try:
             graph = NavGraph(self.ctx)
             graph.add_plugin(PIPELINE_DIR, IMAGE_DIR)
+            # 公共清场的月卡/签到/返回等识别规格取自启动链 bundle，不另抄参数
+            graph.add_plugin(STARTUP_PIPELINE, STARTUP_IMAGE_DIR)
             self._graph = graph
             self._sync_log_group()   # 图对象晚于开组创建：补一次组号同步
             trace.set_run_id(f"md-{time.time_ns()}")
             self._tlog(f"开始：按免费剩余次数跑，最多 {TARGET_RACES} 场", layer="report")
+
+            # 起跑交接前统一清掉月卡福利、签到、奖励弹窗与车展展示态；不强制切模式。
+            # 月卡弹窗没有关闭叉且返回键被客户端绑成领福利关窗，清掉它不等于领任务奖励。
+            ready = prepare_hall(graph, accept_anchors=PREPARE_ACCEPT_ANCHORS)
+            if not self.ctx.lifecycle.running:
+                outcome = "incomplete"
+                self._tlog("用户已停止，日常未完成", layer="report")
+                return False
+            if not ready:
+                self._tlog("起跑前清场未确认可接手页面，按原入口继续尝试",
+                           "WARNING", layer="report")
 
             attempt = 0
             while attempt < target:

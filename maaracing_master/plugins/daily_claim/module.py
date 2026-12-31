@@ -9,6 +9,9 @@
 落到同一个每日任务面板。因此本模块不需要模式判定，只需要识别“当前在哪个大厅、
 入口在哪”。其他界面先回当前模式大厅。
 
+起跑前先经 `core.hall_prepare.prepare_hall` 清掉月卡每日福利、签到、奖励弹窗与车展展示态
+（不切模式、不领每日任务奖励；清掉月卡福利只是关闭那张无关闭叉的模态弹窗）。
+
 **幂等**：宝箱已领、没有已完成任务，都算成功快速退出；重复跑不会产生副作用。
 
 **业务卡**：一次运行开一张「每日奖励领取」卡（``logger.group`` + ``fields.module_name``），
@@ -26,6 +29,8 @@ incomplete/failure。「没领到但不算故障」必须走 ``True``，否则�
 from __future__ import annotations
 
 from maaracing_master.core.base import ActivityContext, ActivityModule
+from maaracing_master.core.builtin_steps import STARTUP_IMAGE_DIR, STARTUP_PIPELINE
+from maaracing_master.core.hall_prepare import prepare_hall
 from maaracing_master.core.logger import LogGroupHost, logger
 from maaracing_master.core.nav_graph import NavGraph
 
@@ -34,6 +39,12 @@ from .manifest import ID as _PLUGIN_ID
 
 # 单轮领取总时限（秒，兜底墙钟）：两个大厅入口分支 + 每日任务页 + 弹窗。
 RUN_DEADLINE_S = 300.0
+
+# 起跑前公共清场的可接手锚点：已在任务入口大厅或每日任务页时直接交给业务入口图。
+PREPARE_ACCEPT_ANCHORS = (
+    "daily_claim.任务入口",
+    "daily_claim.每日任务页",
+)
 
 
 class DailyClaimModule(LogGroupHost, ActivityModule):
@@ -88,8 +99,20 @@ class DailyClaimModule(LogGroupHost, ActivityModule):
         try:
             graph = NavGraph(self.ctx)
             graph.add_plugin(PIPELINE_DIR, IMAGE_DIR)
+            # 公共清场的月卡/签到/返回等识别规格取自启动链 bundle，不另抄参数
+            graph.add_plugin(STARTUP_PIPELINE, STARTUP_IMAGE_DIR)
             self._graph = graph
             self._sync_log_group()   # 图对象晚于开组创建：补一次组号同步
+
+            ready = prepare_hall(graph, accept_anchors=PREPARE_ACCEPT_ANCHORS)
+            if not self.ctx.lifecycle.running:
+                outcome = "incomplete"
+                self._tlog("用户已停止，领取未完成", layer="report")
+                return False
+            if not ready:
+                self._tlog("起跑前清场未确认任务入口，按原入口继续尝试",
+                           "WARNING", layer="report")
+
             ok = graph.run("daily_claim.boot", reached="daily_claim.done",
                            deadline_s=RUN_DEADLINE_S)
             if ok:
